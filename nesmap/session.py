@@ -1,0 +1,1172 @@
+"""The editing session: everything an editor does, with no user interface.
+
+ONE AUTHORITATIVE ORCHESTRATION. MAP-3 Rev 2 moves the interface to a browser
+while keeping the Tkinter editor as a retained prototype, and the way to have
+two front ends without two sets of rules is for both to be thin over this.
+Studio's HTTP API is a transport for these methods and nothing more; the engine
+rules themselves stay where they already were -- `validate`, `routes`,
+`shared`, `capacity`, `export`, `compiler` -- and this module only sequences
+them.
+
+IT IMPORTS NO GUI TOOLKIT, which is a requirement rather than a preference:
+Studio has to start on a host with no Tk and no display.
+
+The state machine the assignment asks for is explicit here, because "saved" and
+"validated but not written" and "written but refused" are different things an
+author must be able to tell apart:
+
+    clean -> dirty -> validating -> {saved | failed | draft}
+
+`revision` is the content hash of the open map. A write that names a revision
+the session has moved past is REFUSED rather than merged, which is how a second
+browser tab is stopped from silently overwriting the first.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import pathlib
+import time
+
+from . import (art, capacity, compiler, document, engineio, export, gestures,
+               periods, proposal, routes, shared, validate)
+
+#: The session states, in the order they are reached.
+STATES = ("clean", "dirty", "validating", "saved", "failed", "draft")
+
+
+class SessionError(Exception):
+    """Something the caller asked for cannot be done, with a reason."""
+
+
+class StaleWrite(SessionError):
+    """A write named a revision this session has moved past."""
+
+
+class Session:
+    """One resource tree, one open map, one shared undo timeline."""
+
+    def __init__(self, resource_root, engine, draft_root=None):
+        self.root = pathlib.Path(resource_root).resolve()
+        self.engine = engine
+        self.limits = engine.limits()
+        self.bank_bytes = engine.bank_bytes()
+        self.draft_root = pathlib.Path(
+            draft_root or self.root.parent / f"{self.root.name}-drafts")
+        self.history = document.History()
+        self.state = "clean"
+        self.last_message = ""
+        self.last_refusal = None
+        self.clip = None
+        self.selection = None
+        self.brush = None
+        self.pending_proposal = None
+        self.ts_dirty = False
+        self.art_dirty = False
+        self.legend_dirty = set()
+        self._result = None
+        self._result_for = None
+        self._opened_at = time.time()
+        self._load_tree()
+        self.open_map(self.maps[0]["name"])
+
+    # ------------------------------------------------------------ load --
+    def _load_tree(self):
+        #: The documents this session has opened, by map name. Reading the tree
+        #: discards them, which is right in the two places it happens: at
+        #: startup there are none, and after a successful save the files on disk
+        #: ARE the edits.
+        self.docs = {}
+        self.doc = None
+        self.tileset_path = engineio.resource_root_tileset(self.root)
+        self.tileset = engineio.load_tileset(self.tileset_path)
+        self.tileset_rel = str(pathlib.Path(self.tileset_path)
+                               .relative_to(self.root))
+        self.sheet_rel = self.tileset["tile_sheet"]
+        self.sheet = art.TileSheet.load(self.root / self.sheet_rel)
+        self.maps = engineio.resource_root_maps(self.root)
+        self.by_name = {m["name"]: m for m in self.maps}
+        #: What was on disk when the tree was last read. An EXTERNAL change --
+        #: another process, another checkout, a text editor -- is detected
+        #: against this rather than assumed away.
+        self.disk_hashes = export.tree_hashes(self.root)
+
+    @property
+    def tiles(self) -> dict:
+        return self.sheet.rows
+
+    # --------------------------------------------------------- the map --
+    def open_map(self, name):
+        """Open a map, KEEPING the edits already made to the others.
+
+        A place has three periods and the whole point of the Watermill workflow
+        is to edit one and look at the next. Reloading the document from disk on
+        every switch silently threw the unsaved work away -- the rows went back
+        to what was on disk, while the undo timeline still held edits whose
+        closures pointed at the discarded object. Edited documents are held
+        here instead, and every dirty one is validated and written.
+        """
+        if name not in self.by_name:
+            raise SessionError(f"no map named {name!r}; this project has "
+                               f"{', '.join(sorted(self.by_name))}")
+        self.doc = self.document_for(name)
+        self.selection = None
+        self.pending_proposal = None
+        if self.brush not in (self.doc.map.get("legend") or {}):
+            legend = sorted(self.doc.map.get("legend") or {})
+            self.brush = legend[0] if legend else None
+        self._result = None
+        self._touch()
+        return self.doc.name
+
+    def document_for(self, name) -> "document.MapDocument":
+        """The live document for `name`, loaded once and then kept."""
+        doc = self.docs.get(name)
+        if doc is None:
+            doc = document.MapDocument(
+                engineio.load_map(self.by_name[name]["_source_path"]),
+                self.tileset, history=self.history)
+            self.docs[name] = doc
+        return doc
+
+    def edited_documents(self) -> list:
+        """Every open document with unsaved cell edits, the open one included."""
+        return [d for d in self.docs.values() if d.dirty]
+
+    @property
+    def revision(self) -> str:
+        return self.doc.revision
+
+    @property
+    def dirty(self) -> bool:
+        return (bool(self.edited_documents()) or self.ts_dirty
+                or self.art_dirty or bool(self.legend_dirty))
+
+    def _touch(self):
+        self.state = "dirty" if self.dirty else "clean"
+
+    def require_revision(self, revision):
+        """Refuse a write from a stale tab or an outdated proposal.
+
+        REFUSED, NOT MERGED. Two browser tabs on one project is the ordinary
+        case -- an author opens a second one to look at another period -- and a
+        last-write-wins API silently throws one of them away. The caller is told
+        which revision it had and which the session is at, so it can reload and
+        reapply rather than guess.
+        """
+        if revision is None:
+            return
+        if revision != self.revision:
+            raise StaleWrite(
+                f"this edit was made against revision {revision} of "
+                f"{self.doc.name!r}; the project is now at {self.revision}. "
+                f"Another tab, or a proposal computed earlier, has changed it. "
+                f"Reload to see the current state -- your edit is not lost "
+                f"until you discard it.")
+
+    # ------------------------------------------------------- the brushes -
+    def set_brush(self, ch):
+        if ch not in (self.doc.map.get("legend") or {}):
+            raise SessionError(
+                f"{ch!r} is not in {self.doc.name!r}'s legend. A row character "
+                f"the legend does not define is a build failure, not a blank "
+                f"cell")
+        self.brush = ch
+        return ch
+
+    def legend_entries(self) -> list:
+        """The illustrated palette: every metatile this map can paint."""
+        by_name = {mt["name"]: mt for mt in self.tileset["metatiles"]}
+        out = []
+        for ch, name in sorted((self.doc.map.get("legend") or {}).items(),
+                               key=lambda kv: kv[1]):
+            mt = by_name.get(name)
+            if mt is None:
+                continue
+            out.append({"char": ch, "metatile": name,
+                        "collision": mt.get("collision"),
+                        "terrain": mt.get("terrain"),
+                        "palette": mt.get("palette"),
+                        "tiles": list(mt.get("tiles") or [])})
+        return out
+
+    # --------------------------------------------------------- gestures --
+    def _paint(self, cells, label, revision=None):
+        self.require_revision(revision)
+        if self.brush is None:
+            raise SessionError("no brush selected")
+        changed = self.doc.paint_many([(x, y, self.brush) for x, y in cells])
+        self._result = None
+        self._touch()
+        self.last_message = f"{label}: {changed} cell(s) changed"
+        return {"changed": changed, "label": label}
+
+    def stroke(self, points, revision=None):
+        """A pencil stroke: the cells between consecutive points, joined.
+
+        Joined with Bresenham because a pointer event arrives every few pixels,
+        not every cell, so two consecutive events can be ten cells apart and an
+        unjoined stroke is dotted.
+        """
+        cells, seen = [], set()
+        pts = [tuple(p) for p in points]
+        for (ax, ay), (bx, by) in zip(pts, pts[1:] or pts):
+            for c in gestures.line(ax, ay, bx, by):
+                if c not in seen and gestures.in_bounds(
+                        self.doc.width, self.doc.height, *c):
+                    seen.add(c)
+                    cells.append(c)
+        if len(pts) == 1 and gestures.in_bounds(self.doc.width,
+                                                self.doc.height, *pts[0]):
+            cells = [pts[0]]
+        return self._paint(cells, "pencil", revision)
+
+    def rectangle(self, a, b, filled=True, revision=None):
+        cells = gestures.rectangle(a[0], a[1], b[0], b[1], self.doc.width,
+                                  self.doc.height, filled=filled)
+        return self._paint(cells, "rectangle", revision)
+
+    def fill(self, at, revision=None):
+        """Four-connected fill FROM THE CLICKED CELL."""
+        x, y = at
+        if not gestures.in_bounds(self.doc.width, self.doc.height, x, y):
+            raise SessionError(f"({x},{y}) is outside the "
+                               f"{self.doc.width}x{self.doc.height} map")
+        if self.doc.char_at(x, y) == self.brush:
+            return {"changed": 0,
+                    "label": f"fill: ({x},{y}) already holds "
+                             f"{self.brush!r}"}
+        cells = gestures.flood(self.doc.map["rows"], x, y)
+        return self._paint(cells, f"fill from ({x},{y})", revision)
+
+    def select(self, a, b):
+        self.selection = (a[0], a[1], b[0], b[1])
+        x0, y0, x1, y1 = self.selection
+        return {"selection": list(self.selection),
+                "width": abs(x1 - x0) + 1, "height": abs(y1 - y0) + 1}
+
+    def copy(self):
+        if not self.selection:
+            raise SessionError("nothing selected")
+        x0, y0, x1, y1 = self.selection
+        self.clip = gestures.copy_region(
+            self.doc.map["rows"], x0, y0, x1, y1, self.doc.width,
+            self.doc.height, source=self.doc.name)
+        return {"width": self.clip.width, "height": self.clip.height,
+                "source": self.clip.source}
+
+    def paste_preview(self, at):
+        if not self.clip:
+            raise SessionError("the clipboard is empty")
+        return gestures.paste_cells(self.clip, at[0], at[1], self.doc.width,
+                                    self.doc.height)
+
+    def paste(self, at, revision=None):
+        self.require_revision(revision)
+        if not self.clip:
+            raise SessionError("the clipboard is empty")
+        plan = self.paste_preview(at)
+        legend = self.doc.map.get("legend") or {}
+        unknown = sorted({v for _x, _y, v in plan["cells"] if v not in legend})
+        if unknown:
+            raise SessionError(
+                f"the copied block uses legend character(s) "
+                f"{', '.join(repr(u) for u in unknown)}, which "
+                f"{self.doc.name!r} does not define. Add them to the legend "
+                f"first, or paste into a map that has them")
+        changed = self.doc.paint_many(plan["cells"])
+        self._result = None
+        self._touch()
+        note = (f"; {plan['clipped']} cell(s) fell outside and were CLIPPED"
+                if plan["clipped"] else "")
+        self.last_message = f"pasted {changed} cell(s){note}"
+        return {"changed": changed, "clipped": plan["clipped"],
+                "overhang": list(plan["overhang"])}
+
+    def cancel(self):
+        had = bool(self.selection)
+        self.selection = None
+        self.pending_proposal = None
+        return {"cancelled": had}
+
+    def eyedropper(self, at):
+        x, y = at
+        if not gestures.in_bounds(self.doc.width, self.doc.height, x, y):
+            raise SessionError(f"({x},{y}) is outside the map")
+        return {"brush": self.set_brush(self.doc.char_at(x, y))}
+
+    # --------------------------------------------------------- undo/redo -
+    def undo(self):
+        edit = self.history.undo()
+        self._follow_scope(edit)
+        self._result = None
+        self._touch()
+        self.last_message = f"undo: {edit}" if edit else "nothing to undo"
+        return {"edit": str(edit) if edit else None}
+
+    def redo(self):
+        edit = self.history.redo()
+        self._follow_scope(edit)
+        self._result = None
+        self._touch()
+        self.last_message = f"redo: {edit}" if edit else "nothing to redo"
+        return {"edit": str(edit) if edit else None}
+
+    def _follow_scope(self, edit):
+        """Bring into view the document an undo or redo just changed.
+
+        An edit's closures mutate THE DOCUMENT OBJECT THEY WERE MADE FROM, so
+        undoing a map edit while another map is open changes a document nobody
+        is looking at. Following the scope to the KEPT document is what makes
+        the undo visible; loading a fresh copy from disk, as this once did,
+        showed the file's rows instead of the undone ones.
+        """
+        scope = getattr(edit, "scope", None)
+        if scope and scope != self.doc.name and scope in self.by_name:
+            self.doc = self.document_for(scope)
+
+    # -------------------------------------------------------- landmarks --
+    def move_landmark(self, lid, to, revision=None):
+        self.require_revision(revision)
+        marks = periods.landmarks(self.doc.map)
+        if lid not in marks:
+            raise SessionError(
+                f"{self.doc.name!r} declares no landmark {lid!r}; it has "
+                f"{', '.join(sorted(marks)) or 'none'}")
+        if not gestures.in_bounds(self.doc.width, self.doc.height, *to):
+            raise SessionError(f"({to[0]},{to[1]}) is outside the map")
+        mt = self.doc.metatile_at(*to)
+        was = marks[lid]
+        self.doc.set_landmark(lid, to)
+        self._result = None
+        self._touch()
+        self.last_message = (f"moved {lid!r} from ({was[0]},{was[1]}) to "
+                             f"({to[0]},{to[1]}) on "
+                             f"{mt['name'] if mt else '?'}")
+        return {"landmark": lid, "was": list(was), "now": list(to),
+                "terrain": mt["name"] if mt else None,
+                "collision": mt["collision"] if mt else None}
+
+    # --------------------------------------------------- initial view ----
+    def move_viewport(self, to, revision=None):
+        """Move `init_view`, the top-left of the screen the player sees first.
+
+        Two hardware facts are enforced here rather than left to a refusal:
+        the origin must be even, because the attribute grid is anchored to the
+        nametable and an odd origin shifts every colour cell by half a tile;
+        and the whole 16x15 screen must lie inside the map, because the engine
+        does not clamp the camera on the first frame.
+        """
+        self.require_revision(revision)
+        x, y = int(to[0]), int(to[1])
+        vw = self.limits["viewport_metatiles_x"]
+        vh = self.limits["viewport_metatiles_y"]
+        if x % 2 or y % 2:
+            raise SessionError(
+                f"({x},{y}) is not on an even boundary; the attribute grid is "
+                f"anchored to the nametable, so an odd origin shifts every "
+                f"colour cell by half a tile")
+        if x < 0 or y < 0 or x + vw > self.doc.width \
+                or y + vh > self.doc.height:
+            raise SessionError(
+                f"a {vw}x{vh} screen at ({x},{y}) falls outside the "
+                f"{self.doc.width}x{self.doc.height} map")
+        was = list(self.doc.map.get("init_view") or [0, 0])
+        if was == [x, y]:
+            return {"init_view": was, "changed": False}
+        self.doc.set_field("init_view", [x, y])
+        self._result = None
+        self._touch()
+        self.last_message = (f"initial view moved from ({was[0]},{was[1]}) to "
+                             f"({x},{y})")
+        return {"init_view": [x, y], "was": was, "changed": True}
+
+    # -------------------------------------------------------- proposals --
+    def load_proposal(self, path):
+        prop = proposal.load(path)
+        if prop["map"] != self.doc.name:
+            if prop["map"] in self.by_name:
+                self.open_map(prop["map"])
+            else:
+                raise SessionError(
+                    f"that proposal is for {prop['map']!r}, which this project "
+                    f"does not contain")
+        self.pending_proposal = prop
+        return self.proposal_preview()
+
+    def proposal_preview(self):
+        if not self.pending_proposal:
+            return None
+        pv = proposal.preview(self.pending_proposal, self.doc)
+        return {"summary": pv["summary"], "rationale": pv["rationale"],
+                "changed": pv["changed"], "unchanged": pv["unchanged"],
+                "rejected": pv["rejected"], "applicable": pv["applicable"],
+                "staleness": pv["staleness"],
+                "cells": [{"cell": r["cell"], "before": r["before"],
+                           "after": r["after"], "status": r["status"]}
+                          for r in pv["rows"]]}
+
+    def apply_proposal(self, force=False, revision=None):
+        self.require_revision(revision)
+        if not self.pending_proposal:
+            raise SessionError("no proposal loaded")
+        try:
+            report = proposal.apply(self.pending_proposal, self.doc,
+                                    force=force)
+        except proposal.ProposalError as exc:
+            raise SessionError(str(exc)) from None
+        self.pending_proposal = None
+        self._result = None
+        self._touch()
+        return report
+
+    # ---------------------------------------------------------- artwork --
+    def tile_names(self) -> list:
+        return self.sheet.names
+
+    def tile(self, name) -> list:
+        if not self.sheet.has(name):
+            raise SessionError(f"no tile named {name!r}")
+        return self.sheet.tile(name)
+
+    def set_tile(self, name, rows):
+        before = list(self.tile(name))
+        after = list(rows)
+        if before == after:
+            return {"changed": 0}
+        sheet = self.sheet
+
+        def do(): sheet.set_tile(name, after)
+
+        def undo(): sheet.set_tile(name, before)
+
+        self.history.push(document.Edit("tile", f"paint {name}", do, undo))
+        self.art_dirty = True
+        self._result = None
+        self._touch()
+        return {"changed": sum(1 for a, b in zip(before, after) if a != b)}
+
+    def fill_tile(self, name, at, colour):
+        """Seeded flood in an 8x8 tile. D10: MAP-2 flooded from (0,0)."""
+        rows = list(self.tile(name))
+        sx, sy = at
+        if not gestures.in_bounds(art.TILE_PX, art.TILE_PX, sx, sy):
+            raise SessionError(f"({sx},{sy}) is outside the 8x8 tile")
+        if art.INK[rows[sy][sx]] == colour:
+            return {"changed": 0, "note": f"({sx},{sy}) already holds "
+                                          f"index {colour}"}
+        cells = gestures.flood(rows, sx, sy)
+        ch = " .123"[colour + 1] if colour else "."
+        after = gestures.apply_rows(rows, [(x, y, ch) for x, y in cells])
+        before = list(rows)
+        sheet = self.sheet
+
+        def do(): sheet.set_tile(name, after)
+
+        def undo(): sheet.set_tile(name, before)
+
+        self.history.push(document.Edit(
+            "tile", f"fill {name} from ({sx},{sy}) with index {colour} "
+                    f"({len(cells)} px)", do, undo))
+        self.art_dirty = True
+        self._result = None
+        self._touch()
+        return {"changed": len(cells)}
+
+    def add_tile(self, name, rows=None, after=None):
+        if self.sheet.has(name):
+            raise SessionError(f"tile {name!r} already exists")
+        cap = self.capacity()
+        if cap["tiles"]["free"] < 1:
+            raise SessionError(f"no tile capacity: {cap['tiles']['used']} of "
+                               f"{cap['tiles']['cap']} used. "
+                               f"{cap['tiles']['why']}")
+        rows = list(rows or ["." * art.TILE_PX] * art.TILE_PX)
+        sheet, ts = self.sheet, self.tileset
+        listed = list(ts["tiles"])
+
+        def do():
+            sheet.add_tile(name, rows, after)
+            ts["tiles"] = listed + [name]
+
+        def undo():
+            sheet.remove_tile(name)
+            ts["tiles"] = list(listed)
+
+        self.history.push(document.Edit("tile", f"add tile {name}", do, undo))
+        self.art_dirty = True
+        self.ts_dirty = True
+        self._result = None
+        self._touch()
+        return {"tile": name}
+
+    def rename_tile(self, old, new):
+        if not self.sheet.has(old):
+            raise SessionError(f"no tile named {old!r}")
+        if self.sheet.has(new):
+            raise SessionError(f"tile {new!r} already exists")
+        sheet, ts = self.sheet, self.tileset
+        listed = list(ts["tiles"])
+        metas = copy.deepcopy(ts["metatiles"])
+
+        def do():
+            # A RENAME REWRITES EVERY REFERENCE. Leaving them behind is the
+            # dangling reference, so the rename carries them.
+            sheet.rename_tile(old, new)
+            ts["tiles"] = [new if n == old else n for n in listed]
+            for mt in ts["metatiles"]:
+                mt["tiles"] = [new if t == old else t
+                               for t in mt.get("tiles") or []]
+
+        def undo():
+            sheet.rename_tile(new, old)
+            ts["tiles"] = list(listed)
+            ts["metatiles"][:] = copy.deepcopy(metas)
+
+        self.history.push(document.Edit(
+            "tile", f"rename tile {old} -> {new}", do, undo))
+        self.art_dirty = True
+        self.ts_dirty = True
+        self._result = None
+        self._touch()
+        return {"was": old, "now": new}
+
+    def remove_tile(self, name):
+        users = self.tile_usage().get(name, {}).get("metatiles") or []
+        if users:
+            raise SessionError(
+                f"tile {name!r} is used by {len(users)} metatile(s): "
+                f"{', '.join(users)}. Removing it would leave dangling "
+                f"references -- repoint those quadrants first")
+        rows = list(self.tile(name))
+        sheet, ts = self.sheet, self.tileset
+        listed = list(ts["tiles"])
+
+        def do():
+            sheet.remove_tile(name)
+            ts["tiles"] = [n for n in listed if n != name]
+
+        def undo():
+            sheet.add_tile(name, rows)
+            ts["tiles"] = list(listed)
+
+        self.history.push(document.Edit("tile", f"remove tile {name}", do,
+                                        undo))
+        self.art_dirty = True
+        self.ts_dirty = True
+        self._result = None
+        self._touch()
+        return {"removed": name}
+
+    # ------------------------------------------------------- metatiles ---
+    def metatile(self, name):
+        for mt in self.tileset["metatiles"]:
+            if mt.get("name") == name:
+                return mt
+        raise SessionError(f"no metatile named {name!r}")
+
+    def set_metatile_field(self, name, key, value):
+        if key not in ("tiles", "palette", "collision", "terrain"):
+            raise SessionError(f"{key!r} is not an editable metatile field")
+        mt = self.metatile(name)
+        before = copy.deepcopy(mt.get(key))
+        after = copy.deepcopy(value)
+        if before == after:
+            return {"changed": False}
+        ts = self.tileset
+        note = ""
+        if key == "collision":
+            use = self.metatile_usage().get(name, {})
+            note = (f"; revalidating {len(use.get('maps') or [])} map(s) that "
+                    f"use it")
+        elif key == "palette":
+            note = ("; the INDEXED PIXELS are unchanged -- a palette selects "
+                    "colours, it does not rewrite art")
+
+        def do():
+            for m in ts["metatiles"]:
+                if m.get("name") == name:
+                    m[key] = copy.deepcopy(after)
+
+        def undo():
+            for m in ts["metatiles"]:
+                if m.get("name") == name:
+                    m[key] = copy.deepcopy(before)
+
+        self.history.push(document.Edit(
+            "metatile", f"{name} {key} = {value}{note}", do, undo))
+        self.ts_dirty = True
+        self._result = None
+        self._touch()
+        return {"changed": True, "note": note}
+
+    def add_metatile(self, name, record=None):
+        if any(m.get("name") == name for m in self.tileset["metatiles"]):
+            raise SessionError(f"metatile {name!r} already exists")
+        cap = self.capacity()
+        if cap["metatiles"]["free"] < 1:
+            raise SessionError(f"no metatile capacity: "
+                               f"{cap['metatiles']['why']}")
+        record = record or {
+            "name": name, "tiles": [self.sheet.names[0]] * 4, "palette": 0,
+            "terrain": "grass", "collision": "open"}
+        record["name"] = name
+        ts = self.tileset
+        before = copy.deepcopy(ts["metatiles"])
+
+        def do():
+            # APPENDED, NEVER INSERTED. Metatile order IS the index stored in
+            # every map cell, so inserting one repaints every map above it.
+            ts["metatiles"].append(copy.deepcopy(record))
+
+        def undo():
+            ts["metatiles"][:] = copy.deepcopy(before)
+
+        self.history.push(document.Edit("metatile", f"add metatile {name}",
+                                        do, undo))
+        self.ts_dirty = True
+        self._result = None
+        self._touch()
+        return {"metatile": name}
+
+    def remove_metatile(self, name):
+        use = self.metatile_usage().get(name, {})
+        if use.get("maps"):
+            raise SessionError(
+                f"metatile {name!r} is in the legend of "
+                f"{', '.join(use['maps'])} and {use['total_cells']} cell(s) "
+                f"use it. Removing it would leave dangling legend entries, and "
+                f"every metatile above it would shift index -- silently "
+                f"repainting every map")
+        ts = self.tileset
+        before = copy.deepcopy(ts["metatiles"])
+
+        def do():
+            ts["metatiles"][:] = [m for m in before if m.get("name") != name]
+
+        def undo():
+            ts["metatiles"][:] = copy.deepcopy(before)
+
+        self.history.push(document.Edit("metatile", f"remove metatile {name}",
+                                        do, undo))
+        self.ts_dirty = True
+        self._result = None
+        self._touch()
+        return {"removed": name}
+
+    def set_palette_colour(self, index, entry, value):
+        """Edit a background palette. Entry 0 is the SHARED BACKDROP.
+
+        Real hardware has one backdrop colour for the whole background, so
+        changing entry 0 changes it in all four palettes -- and doing it in one
+        and not the others is refused by the compiler. The session applies it
+        to all four as ONE edit, which is the only coherent thing to do.
+        """
+        if not 0 <= index < len(self.tileset["palettes"]):
+            raise SessionError(f"no palette {index}")
+        if not 0 <= entry < 4:
+            raise SessionError(f"a palette has four entries, not {entry}")
+        try:
+            number = int(str(value), 16)
+        except ValueError:
+            raise SessionError(f"{value!r} is not a hex NES colour") from None
+        if not 0 <= number <= 0x3F:
+            raise SessionError(
+                f"${number:02X} is outside the NES background range "
+                f"$00-$3F")
+        text = f"{number:02X}"
+        ts = self.tileset
+        before = [list(p["colours"]) for p in ts["palettes"]]
+        targets = range(len(ts["palettes"])) if entry == 0 else (index,)
+        label = (f"palette {index} entry {entry} = ${text}"
+                 + ("  (the UNIVERSAL BACKDROP: all four palettes)"
+                    if entry == 0 else ""))
+
+        def do():
+            for i in targets:
+                ts["palettes"][i]["colours"][entry] = text
+
+        def undo():
+            for i, cols in enumerate(before):
+                ts["palettes"][i]["colours"] = list(cols)
+
+        self.history.push(document.Edit("palette", label, do, undo))
+        self.ts_dirty = True
+        self._result = None
+        self._touch()
+        return {"palette": index, "entry": entry, "value": text,
+                "applied_to": list(targets)}
+
+    # ----------------------------------------------- sharing and variants -
+    def merged_maps(self) -> list:
+        """The authored set with EVERY open document substituted in.
+
+        One list, used by validation, the ledger, the route table and every
+        sharing report, so none of them can disagree about what is being
+        edited. Ordered by map id, which is the order the compiler reads.
+        """
+        merged = []
+        for name, m in self.by_name.items():
+            doc = self.docs.get(name)
+            merged.append(engineio.strip_private(doc.map if doc else m))
+        merged.sort(key=lambda m: m.get("id", 0))
+        return merged
+
+    def _authored_maps(self) -> list:
+        return self.merged_maps()
+
+    def tile_usage(self) -> dict:
+        return shared.tile_usage(self.tileset, self._authored_maps())
+
+    def metatile_usage(self) -> dict:
+        return shared.metatile_usage(self.tileset, self._authored_maps())
+
+    def plan_variant(self, tile_name, scope, suffix="_var"):
+        plan = shared.plan_variant(self.tileset, self._authored_maps(),
+                                   tile_name, scope, suffix)
+        problems = shared.check_plan_capacity(plan, self.capacity())
+        return {"plan": {"tile": plan["tile"], "new_tile": plan["new_tile"],
+                         "scope": plan["scope"],
+                         "new_metatiles": [m["name"]
+                                           for m in plan["new_metatiles"]],
+                         "repoints": plan["repoints"],
+                         "untouched_maps": plan["untouched_maps"],
+                         "cost": plan["cost"]},
+                "problems": [str(f) for f in problems],
+                "text": shared.format_plan(plan)}
+
+    def apply_variant(self, tile_name, scope, suffix="_var"):
+        """A local copy for a subset of maps, as ONE undoable operation.
+
+        The alternative -- a project-wide edit -- is what painting the shared
+        tile already does, so this is the other half of the choice.
+        """
+        plan = shared.plan_variant(self.tileset, self._authored_maps(),
+                                   tile_name, scope, suffix)
+        problems = shared.check_plan_capacity(plan, self.capacity())
+        if problems:
+            raise SessionError("; ".join(str(f) for f in problems))
+        rows = list(self.sheet.tile(tile_name))
+        sheet, ts = self.sheet, self.tileset
+        listed = list(ts["tiles"])
+        before_mts = copy.deepcopy(ts["metatiles"])
+        before_legends = {r["map"]: dict(self.by_name[r["map"]]["legend"])
+                          for r in plan["repoints"]}
+
+        def do():
+            sheet.add_tile(plan["new_tile"], rows)
+            ts["tiles"] = listed + [plan["new_tile"]]
+            for mt in plan["new_metatiles"]:
+                ts["metatiles"].append(copy.deepcopy(mt))
+            for r in plan["repoints"]:
+                self._repoint(r["map"], r["char"], r["to"])
+
+        def undo():
+            sheet.remove_tile(plan["new_tile"])
+            ts["tiles"] = list(listed)
+            ts["metatiles"][:] = copy.deepcopy(before_mts)
+            for name, legend in before_legends.items():
+                self._set_legend(name, legend)
+
+        self.history.push(document.Edit(
+            "compound",
+            f"local copy {tile_name} -> {plan['new_tile']} for "
+            f"{', '.join(plan['scope'])}", do, undo))
+        self.art_dirty = True
+        self.ts_dirty = True
+        self._result = None
+        self._touch()
+        return {"new_tile": plan["new_tile"],
+                "new_metatiles": [m["name"] for m in plan["new_metatiles"]],
+                "repoints": plan["repoints"],
+                "untouched_maps": plan["untouched_maps"]}
+
+    def _repoint(self, mapname, char, metatile):
+        legend = dict(self.by_name[mapname].get("legend") or {})
+        legend[char] = metatile
+        self._set_legend(mapname, legend)
+
+    def _set_legend(self, mapname, legend):
+        self.by_name[mapname]["legend"] = dict(legend)
+        # Any OPEN document for that map holds its own copy of the legend, so
+        # it is repointed too -- otherwise the map being looked at would keep
+        # painting the tile the local copy was supposed to replace.
+        doc = self.docs.get(mapname)
+        if doc is not None:
+            doc.map["legend"] = dict(legend)
+        self.legend_dirty.add(mapname)
+
+    # ------------------------------------------- validation and capacity -
+    def validate(self, force=False) -> dict:
+        """The whole set, with the open map's edits substituted in.
+
+        CACHED ON THE REVISION, because the browser asks after every stroke and
+        a four-map set is cheap but not free. The cache key is the content
+        revision plus the artwork dirtiness, so nothing stale is ever served.
+        """
+        key = (tuple(sorted((n, d.revision) for n, d in self.docs.items())),
+               self.ts_dirty, self.art_dirty,
+               tuple(sorted(self.legend_dirty)))
+        if self._result is not None and self._result_for == key and not force:
+            return self._result
+        merged = self.merged_maps()
+        result = validate.validate_set(merged, self.tileset, self.limits,
+                                       self.bank_bytes, tiles=self.tiles)
+        self._result = result
+        self._result_for = key
+        return result
+
+    def findings(self) -> list:
+        return [f.as_dict() for f in self.validate()["findings"]]
+
+    def capacity(self) -> dict:
+        return shared.capacity(self.tileset, self.tiles, self.limits)
+
+    def ledger(self) -> dict:
+        return self.validate()["ledger"]
+
+    def route_table(self) -> list:
+        """The open map's declared routes.
+
+        THE WHOLE SET IS PASSED, not just the open map: an `entrance` route
+        resolves against the transitions of OTHER maps, so analysing one map in
+        isolation silently drops those routes. Measured -- Period I reported
+        two of its three until this was fixed.
+        """
+        result = self.validate()
+        if not result["grids"].get(self.doc.name):
+            return []
+        rows = routes.route_table(self.merged_maps(), self.tileset,
+                                  result["grids"])
+        return [r for r in rows if r["map"] == self.doc.name]
+
+    def route_paths(self) -> list:
+        """Each declared route with the cells of its shortest terrain-only walk.
+
+        TERRAIN-ONLY, and the caller is expected to say so: the flood walks
+        metatile collision and nothing else, so a solid NPC in a one-tile gap
+        can block a route in play and this will not show it.
+        """
+        result = self.validate()
+        grid = result["grids"].get(self.doc.name) or []
+        out = []
+        for r in self.route_table():
+            path = routes.path_between(self.tileset, grid,
+                                       tuple(r["from_cell"]),
+                                       tuple(r["to_cell"])) if grid else []
+            out.append(dict(r, path=[list(c) for c in path]))
+        return out
+
+    def external_changes(self) -> list:
+        """Files that changed on disk since the tree was read.
+
+        A text editor, another checkout or a second Studio writing the same
+        project are all ordinary, and all of them make this session's idea of
+        the tree wrong. Detected rather than assumed away.
+        """
+        try:
+            now = export.tree_hashes(self.root)
+        except Exception:
+            return []
+        return sorted(set(
+            [k for k in now if self.disk_hashes.get(k) != now[k]]
+            + [k for k in self.disk_hashes if k not in now]))
+
+    # -------------------------------------------------------------- save -
+    def _write_fn(self):
+        """A closure that writes EVERY map this session has changed.
+
+        Not just the open one. A place has three periods and they are edited by
+        switching between them, so a writer that only knew about the open
+        document would quietly drop the other two periods' work at the moment
+        of saving -- the one moment an author is entitled to assume nothing is
+        being dropped. The names are taken from the AUTHORED source paths, so
+        nothing the client sends decides a filename.
+        """
+        pending = {}
+        for name in sorted(set(list(self.legend_dirty)
+                               + [d.name for d in self.edited_documents()])):
+            doc = self.docs.get(name)
+            record = doc.map if doc is not None else self.by_name[name]
+            pending[pathlib.Path(self.by_name[name]["_source_path"]).name] = \
+                copy.deepcopy(engineio.strip_private(record))
+        # The open map is written even when nothing in it changed, so a save
+        # always re-emits the document the author is looking at.
+        open_name = pathlib.Path(self.doc.path).name
+        pending.setdefault(
+            open_name, copy.deepcopy(engineio.strip_private(self.doc.map)))
+
+        tileset = copy.deepcopy(engineio.strip_private(self.tileset)) \
+            if self.ts_dirty else None
+        sheet_text = self.sheet.dumps() if self.art_dirty else None
+        ts_rel, sheet_rel = self.tileset_rel, self.sheet_rel
+
+        def write_fn(tree):
+            tree = pathlib.Path(tree)
+            for filename, m in pending.items():
+                engineio.save_map(m, tree / "maps" / filename)
+            if tileset is not None:
+                engineio.write_text_atomic(tree / ts_rel,
+                                           engineio.dump_json(tileset))
+            if sheet_text is not None:
+                engineio.write_text_atomic(tree / sheet_rel, sheet_text)
+        return write_fn
+
+    def save(self, allow_destructive=False, localize=False,
+             revision=None) -> dict:
+        """Stage, gate, promote. THERE IS NO SAVE-ANYWAY PATH TO LIVE FILES.
+
+        A destructive confirmation authorises `allow_destructive` and nothing
+        else; a shared confirmation authorises a LOCAL COPY and nothing else. A
+        route or compiler error has no override at all -- a draft outside the
+        live resources is what is offered instead.
+
+        CROSS-TREE WRITES ARE NOT REACHABLE FROM HERE. `shared_policy` is only
+        ever `refuse` or `localize`; writing through a link into another
+        project is D9 and stays disabled until it is recoverable.
+        """
+        self.require_revision(revision)
+        self.state = "validating"
+        result = self.validate(force=True)
+        if result["errors"]:
+            self.state = "failed"
+            self.last_refusal = {
+                "stage": "validation", "by": "the project's validator",
+                "errors": [str(f) for f in result["errors"]],
+                "findings": [f.as_dict() for f in result["errors"]]}
+            self.last_message = (f"refused by the validator: "
+                                 f"{len(result['errors'])} error(s)")
+            return {"ok": False, **self.last_refusal,
+                    "state": self.state, "message": self.last_message}
+
+        if not self.engine.has_compiler():
+            self.state = "failed"
+            self.last_refusal = {
+                "stage": "compiler", "by": "the engine's asset compiler",
+                "errors": ["the engine's asset compiler is not available, so "
+                           "this project cannot be exported as playable. "
+                           "Point Studio at a jrpg-engine checkout, or keep "
+                           "working and save a DRAFT."]}
+            self.last_message = "no compiler: cannot export"
+            return {"ok": False, **self.last_refusal,
+                    "state": self.state, "message": self.last_message}
+
+        res = compiler.staged_export(
+            self._write_fn(), self.root, self.engine,
+            allow_destructive=allow_destructive,
+            shared_policy="localize" if localize else "refuse",
+            label="studio save")
+
+        if not res["ok"]:
+            self.state = "failed"
+            by = {"destructive": "the destructive-change check",
+                  "validation": "the project's validator",
+                  "compiler": "the engine's asset compiler",
+                  "shared": "the shared-resource check",
+                  "source_drift": "the external-change check",
+                  "staging": "staging"}.get(res.get("stage"), res.get("stage"))
+            self.last_refusal = {
+                "stage": res.get("stage"), "by": by,
+                "errors": [l for l in res["stderr"].splitlines() if l.strip()],
+                "shared": res.get("shared") or [],
+                "links": res.get("links") or [],
+                "drift": res.get("drift") or [],
+                "removed": res.get("removed") or []}
+            self.last_message = f"refused by {by}"
+            return {"ok": False, **self.last_refusal,
+                    "state": self.state, "message": self.last_message}
+
+        for d in self.docs.values():
+            d._saved_revision = d.revision
+        self.ts_dirty = False
+        self.art_dirty = False
+        self.legend_dirty.clear()
+        # The saved state is the new baseline: every recorded "before" refers
+        # to bytes that are no longer on disk, and reloading replaces the
+        # document objects those closures mutate.
+        self.history.clear()
+        name = self.doc.name
+        self._load_tree()
+        self.open_map(name)
+        self.state = "saved"
+        self.last_refusal = None
+        self.last_message = (
+            f"saved {len(res.get('promoted_files') or [])} file(s); every "
+            f"gate passed")
+        return {"ok": True, "state": self.state, "message": self.last_message,
+                "changed": res.get("changed") or [],
+                "added": res.get("added") or [],
+                "modified": res.get("modified") or [],
+                "localized": [l.get("link") for l in res.get("localized") or []
+                              if l.get("localized")],
+                "durability": res.get("durability"),
+                "revision": self.revision}
+
+    def save_draft(self) -> dict:
+        """Write the whole edited project to a clearly labelled draft.
+
+        THE ONLY PLACE AN INVALID PROJECT MAY BE WRITTEN, and it is outside the
+        live resources with a file saying what it is -- a draft found later
+        must not be mistaken for a project.
+        """
+        out = self.draft_root / f"{self.doc.name}-{self.revision}"
+        export.materialize(self.root, out)
+        self._write_fn()(out)
+        result = self.validate()
+        (out / "DRAFT-NOT-A-PROJECT.md").write_text(
+            f"# DRAFT -- NOT A PROJECT\n\n"
+            f"Written by NES Map Toolkit Studio.\n\n"
+            f"* map: `{self.doc.name}`\n"
+            f"* revision: `{self.revision}`\n"
+            f"* source project: `{self.root}`\n"
+            f"* errors at the time of writing: {len(result['errors'])}\n\n"
+            f"## Why it was not a live export\n\n"
+            + ("".join(f"* {f}\n" for f in result["errors"])
+               or "* nothing -- this draft was taken deliberately\n")
+            + "\n**Do not compile or ship this.** It exists so the edits are "
+              "not lost while they are corrected. Fix the errors in Studio and "
+              "save to the live project; then delete this directory.\n")
+        self.state = "draft"
+        self.last_message = f"draft written to {out}"
+        return {"ok": True, "path": str(out), "state": self.state,
+                "errors": len(result["errors"]), "message": self.last_message}
+
+    def reopen(self) -> dict:
+        name = self.doc.name
+        self.ts_dirty = False
+        self.art_dirty = False
+        self.legend_dirty.clear()
+        self.history.clear()
+        self._load_tree()
+        self.open_map(name)
+        self.state = "clean"
+        self.last_refusal = None
+        self.last_message = f"reopened {name} from disk"
+        return self.snapshot()
+
+    # ---------------------------------------------------------- snapshot -
+    def snapshot(self, include_rows=True) -> dict:
+        """Everything a front end needs to draw itself, in one object."""
+        result = self.validate()
+        m = self.doc.map
+        place = periods.place_of(m)
+        group = periods.period_sets(self._authored_maps()).get(place, []) \
+            if place else []
+        return {
+            "project": str(self.root),
+            "engine": self.engine.as_dict(),
+            "maps": [{"name": x["name"], "id": x.get("id"),
+                      "width": x["width"], "height": x["height"]}
+                     for x in self.maps],
+            "periods": [{"period": periods.period_of(x), "map": x["name"],
+                         "title": (periods.editor_meta(x)
+                                   .get("period_title"))}
+                        for x in group],
+            "place": place,
+            "map": {
+                "name": self.doc.name, "id": m.get("id"),
+                "width": self.doc.width, "height": self.doc.height,
+                "revision": self.revision,
+                "rows": list(m["rows"]) if include_rows else None,
+                "legend": dict(m.get("legend") or {}),
+                "spawn": m.get("spawn"),
+                "init_view": m.get("init_view") or [0, 0],
+                "transitions": [{"at": t.get("at"), "to": t.get("to"),
+                                 "enter": t.get("enter"),
+                                 "facing": t.get("facing")}
+                                for t in m.get("transitions") or []],
+                "npcs": [{"at": n.get("at"), "name": n.get("name"),
+                          "facing": n.get("facing"),
+                          "behaviour": n.get("behaviour")}
+                         for n in m.get("npcs") or []],
+                "landmarks": {k: list(v)
+                              for k, v in periods.landmarks(m).items()},
+                "entrances": [{"cell": list(e["cell"]),
+                               "from_map": e["from_map"], "index": e["index"]}
+                              for e in routes.entrances(
+                                  self.doc.name, self._authored_maps())],
+            },
+            # The NES screen, in metatiles, from the ENGINE's mirrored limits
+            # rather than a constant in the front end -- a front end that
+            # guesses it would draw the wrong outline if the engine changed.
+            "viewport": [self.limits["viewport_metatiles_x"],
+                         self.limits["viewport_metatiles_y"]],
+            "palette": self.legend_entries(),
+            "brush": self.brush,
+            "selection": list(self.selection) if self.selection else None,
+            "clip": ({"width": self.clip.width, "height": self.clip.height}
+                     if self.clip else None),
+            "state": self.state,
+            "dirty": {"map": self.doc.dirty, "tileset": self.ts_dirty,
+                      "art": self.art_dirty,
+                      "legend": sorted(self.legend_dirty),
+                      # EVERY map with unsaved edits, not just the open one, so
+                      # the front end can mark the others in its selector
+                      # instead of letting them look saved.
+                      "maps": sorted(d.name
+                                     for d in self.edited_documents())},
+            "history": {"entries": self.history.entries()[-40:],
+                        "can_undo": self.history.can_undo,
+                        "can_redo": self.history.can_redo},
+            "findings": [f.as_dict() for f in result["findings"]],
+            "ok": result["ok"],
+            "capacity": self.capacity(),
+            "ledger": {k: v for k, v in result["ledger"].items()
+                       if k != "maps"},
+            "ledger_maps": [{"name": r["name"], "id": r["id"],
+                             "bytes": r["bytes"], "width": r["width"],
+                             "height": r["height"]}
+                            for r in result["ledger"]["maps"]],
+            "routes": self.route_table(),
+            "proposal": self.proposal_preview(),
+            "external_changes": self.external_changes(),
+            "message": self.last_message,
+            "refusal": self.last_refusal,
+            "compiler_available": self.engine.has_compiler(),
+        }
+
+    def tileset_snapshot(self) -> dict:
+        """The artwork model: palettes, tiles as pixels, metatiles, sharing."""
+        tu = self.tile_usage()
+        mu = self.metatile_usage()
+        return {
+            "name": self.tileset.get("name"),
+            "palettes": [{"name": p.get("name"),
+                          "colours": list(p["colours"]),
+                          "rgb": [list(c) for c in
+                                  art.palette_rgb(self.tileset, i)]}
+                         for i, p in enumerate(self.tileset["palettes"])],
+            "nes_rgb": [list(c) for c in art.NES_RGB],
+            "tiles": [{"name": n, "rows": self.sheet.tile(n),
+                       "index": (self.tileset["tiles"].index(n)
+                                 if n in self.tileset["tiles"] else None),
+                       "usage": {
+                           "metatiles": tu.get(n, {}).get("metatiles", []),
+                           "cells": tu.get(n, {}).get("cells", {}),
+                           "total_cells": tu.get(n, {}).get("total_cells", 0),
+                           "periods": tu.get(n, {}).get("periods", {})}}
+                      for n in self.sheet.names],
+            "metatiles": [{"name": mt.get("name"),
+                           "tiles": list(mt.get("tiles") or []),
+                           "palette": mt.get("palette"),
+                           "collision": mt.get("collision"),
+                           "terrain": mt.get("terrain"),
+                           "usage": {
+                               "maps": mu.get(mt.get("name"), {})
+                                         .get("maps", []),
+                               "cells": mu.get(mt.get("name"), {})
+                                          .get("cells", {}),
+                               "total_cells": mu.get(mt.get("name"), {})
+                                                .get("total_cells", 0),
+                               "periods": mu.get(mt.get("name"), {})
+                                            .get("periods", {})}}
+                          for mt in self.tileset["metatiles"]],
+            "terrains": sorted(set(validate.TERRAIN)
+                               | set(validate.TERRAIN_ALIASES)),
+            "collisions": sorted(validate.COLLISION),
+            "capacity": self.capacity(),
+            "findings": [f.as_dict() for f in
+                         validate.check_tileset(self.tileset, self.tiles,
+                                                self.limits)],
+        }

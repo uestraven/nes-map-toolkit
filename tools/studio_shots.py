@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""Capture the Studio screenshots the review package refers to.
+
+    python3 tools/studio_shots.py --engine ~/workplace/jrpg-engine
+
+Separate from `studio_checks.py` on purpose: the checks assert, these
+illustrate, and a screenshot that is also an assertion tends to be neither. The
+shots are taken from the SAME front end against a throwaway copy of the fixture.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+import shutil
+import sys
+import threading
+import time
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(HERE))
+
+import browser                                            # noqa: E402
+import studio_checks as C                                 # noqa: E402
+from browser import down, move, pause, up                 # noqa: E402
+from nesmap import compiler, export                       # noqa: E402
+from nesmap.studio import server as server_mod            # noqa: E402
+
+OUT = ROOT / "evidence" / "studio"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--engine", required=True)
+    ap.add_argument("--show", action="store_true")
+    a = ap.parse_args()
+    engine_path = pathlib.Path(a.engine).expanduser()
+    OUT.mkdir(parents=True, exist_ok=True)
+
+    work = ROOT / "build" / "studio-shots-project"
+    if work.exists():
+        shutil.rmtree(work)
+    export.materialize(ROOT / "fixtures" / "watermill-art", work)
+
+    srv, studio, url = server_mod.build(
+        work, engine_path, draft_root=ROOT / "build" / "studio-shots-drafts")
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    shots = []
+
+    b = browser.Marionette(headless=not a.show, width=1680, height=1050)
+    b.start()
+    try:
+        print(f"  browser {b.script('navigator.userAgent')}")
+        b.navigate(url)
+        b.wait_for(C.READY, timeout=40, what="startup")
+        time.sleep(1)
+        shots.append(("01-startup", "Watermill Village, Period I, as Studio "
+                                    "opens it"))
+        b.screenshot(OUT / "01-startup.png")
+
+        # Overlays on, so one picture shows what the editor knows.
+        b.script("""
+          var want = ['collision', 'entrances', 'npcs', 'routes'];
+          var boxes = document.querySelectorAll('#overlays input');
+          var labels = document.querySelectorAll('#overlays label');
+          for (var i = 0; i < labels.length; i++) {
+            if (want.indexOf(labels[i].textContent.trim()) >= 0 &&
+                !boxes[i].checked) boxes[i].click();
+          }
+          return 1;
+        """)
+        time.sleep(1.5)
+        shots.append(("02-overlays", "every overlay on: collision, spawn, "
+                                     "entrances, exits, NPCs, landmarks, the "
+                                     "declared routes and the NES screen"))
+        b.screenshot(OUT / "02-overlays.png")
+
+        # A gesture mid-flight: the rectangle preview.
+        C.set_tool(b, "rectangle")
+        C.pick_brush(b, "T")
+        g = b.script(C.CELL_RECT)
+        x0, y0 = g["left"] + 2.5 * g["px"], g["top"] + 5.5 * g["px"]
+        b.pointer([move(x0, y0), down(), pause(60),
+                   move(x0 + 4 * g["px"], y0 + 3 * g["px"], 120), pause(200)])
+        shots.append(("03-rectangle", "a rectangle previewed before release -- "
+                                      "nothing is committed yet"))
+        b.screenshot(OUT / "03-rectangle.png")
+        b.pointer([up()])
+        time.sleep(0.6)
+        C.click_button(b, "btnUndo")
+
+        # The artwork editor on the shared riverbank.
+        C.pick_brush(b, "W")
+        C.click_button(b, "btnArt")
+        b.wait_for("document.getElementById('artDialog').open",
+                   what="art dialog")
+        time.sleep(1.2)
+        shots.append(("04-artwork", "the artwork editor on the shared "
+                                    "riverbank: indexed pixels, the four "
+                                    "colours, native scale, who shares it, and "
+                                    "the local-copy alternative"))
+        b.screenshot(OUT / "04-artwork.png")
+        C.click_button(b, "artClose")
+
+        # A refusal: wall the bridge, press Save, read what it says.
+        C.set_tool(b, "pencil")
+        C.pick_brush(b, "Z")
+        for x in range(14, 18):
+            C.click_cell(b, x, 12)
+        C.click_button(b, "btnSave")
+        b.wait_for("document.getElementById('askDialog').open", timeout=120,
+                   what="the refusal")
+        time.sleep(0.5)
+        shots.append(("05-refusal", "the save refused: the far bank can no "
+                                    "longer be reached, nothing was written, "
+                                    "and a draft is offered instead"))
+        b.screenshot(OUT / "05-refusal.png")
+        C.click_button(b, "askNo")
+        C.click_button(b, "btnReopen")
+        try:
+            C.answer_dialog(b, yes=True, timeout=5)
+        except browser.BrowserError:
+            pass
+        b.wait_for("window.__studio.S.state.dirty.map === false", timeout=30,
+                   what="a clean reopen")
+
+        # A successful save, so the SAVED state is on the record too.
+        C.pick_brush(b, "#")
+        C.drag_cells(b, [(2, 16), (3, 16), (4, 16), (5, 16)])
+        C.click_button(b, "btnSave")
+        b.wait_for("window.__studio.S.state.state === 'saved'", timeout=240,
+                   what="the save")
+        time.sleep(0.8)
+        shots.append(("06-saved", "the same project saved: validated, "
+                                  "compiled, promoted, history cleared"))
+        b.screenshot(OUT / "06-saved.png")
+
+        C.click_button(b, "btnHelp")
+        time.sleep(0.5)
+        shots.append(("07-help", "the key list, reachable from the toolbar"))
+        b.screenshot(OUT / "07-help.png")
+    finally:
+        b.stop()
+        srv.shutdown()
+        srv.server_close()
+
+    (OUT / "README.md").write_text(
+        "# Studio screenshots\n\n"
+        "Captured by `tools/studio_shots.py` from the front end in\n"
+        "`nesmap/studio/static/`, in a real Firefox, against a throwaway copy\n"
+        "of `fixtures/watermill-art`.\n\n"
+        + "".join(f"* `{n}.png` — {d}\n" for n, d in shots))
+    for n, d in shots:
+        print(f"  {n}.png  {d}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

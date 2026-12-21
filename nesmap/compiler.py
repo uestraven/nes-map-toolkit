@@ -85,6 +85,17 @@ class EngineRef:
             ref.ahead_of_origin_main = int(counts.split("\t")[1] or 0)
         return ref
 
+    def has_compiler(self) -> bool:
+        """Whether this reference can actually compile.
+
+        `discover` already refuses a path with no `gen_world_assets.py`, so a
+        constructed EngineRef is usable -- but Studio may be started with no
+        engine at all, and that has to be a REPORTED state rather than a
+        traceback on the first save. See `Session.save`.
+        """
+        return (self.root / "tools" / "gen_world_assets.py").is_file() \
+            and pathlib.Path(self.config).is_file()
+
     def limits(self) -> dict:
         return json.loads(self.config.read_text())["world"]
 

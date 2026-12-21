@@ -7,7 +7,7 @@
   "exit_meaning": "all assertions passed",
   "expected_exit": 0,
   "ok": true,
-  "wall_clock_seconds": 5.3,
+  "wall_clock_seconds": 5.4,
   "timeouts": {
     "mesen_seconds": 400,
     "shell_seconds": 460,
@@ -16,7 +16,7 @@
   "rom": "/local/home/paulcoh/workplace/nes-map-toolkit/build/map1/integration/rom-edited/map1-edited.nes",
   "rom_name": "m0-diagnostics",
   "symbol_profile": "world",
-  "rom_sha256": "d25cdb499d0ed5e4822c9d012371aaf9ddb0528d7abf591abf2ba0cd2964ad53",
+  "rom_sha256": "bff48977f8fdf4eb1ba8d58c45fd002da1894c03b1a72eb0d5cc92bcd286ec1f",
   "emulator": "Mesen 2.1.1 (containerised, reference configuration)",
   "evidence_class": "emulation-verified, authentic execution",
   "meta": {

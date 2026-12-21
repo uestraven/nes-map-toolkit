@@ -1,0 +1,455 @@
+"""The local Studio service: static front end plus a project API, over loopback.
+
+THE SECURITY BOUNDARY, STATED FIRST BECAUSE IT IS THE POINT. This is a local
+tool, and a local tool that opens an HTTP port is a local tool that a web page
+in another tab can reach. So:
+
+  * it binds to **loopback only** -- `127.0.0.1`, never `0.0.0.0`;
+  * every request's **Host header** must be a loopback name on the port we
+    actually bound, which is what stops DNS rebinding from turning a public
+    name into a pointer at this process;
+  * every request's **Origin**, when present, must be this server;
+  * every **mutation** carries a per-session token that is minted at startup
+    and handed to the page in the HTML, so another origin cannot forge one even
+    if it guesses the port;
+  * **no path comes from the client.** Resources are named by validated
+    identifiers -- a map name that must already be in the project, a tile name
+    that must already be in the sheet -- and every file operation is confined
+    to the authorized project root. There is no "open this path" route and no
+    shell.
+  * the compiler is invoked through `nesmap.compiler` with **fixed arguments**;
+    nothing the client sends reaches a command line.
+
+NO THIRD-PARTY PACKAGES, and nothing is fetched at runtime. The front end is
+served from `static/` on disk, so ordinary editing works with the network cable
+out once the repository is in place.
+"""
+
+from __future__ import annotations
+
+import http.server
+import json
+import mimetypes
+import os
+import pathlib
+import re
+import secrets
+import socket
+import socketserver
+import threading
+import time
+import traceback
+import urllib.parse
+
+from .. import compiler, session as session_mod
+
+STATIC = pathlib.Path(__file__).resolve().parent / "static"
+
+#: Host headers we will answer to. A request arriving with anything else is
+#: refused: the only legitimate way to reach this process is by loopback, and a
+#: public DNS name resolving here is the rebinding attack.
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "[::1]", "::1")
+
+#: An identifier the client may send. Deliberately narrow: map names, tile
+#: names and metatile names in this project are all of this shape, and
+#: anything that is not cannot be a path, a glob or an argument.
+SAFE_ID = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+
+MAX_BODY = 4 * 1024 * 1024
+
+
+class ApiError(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+def check_id(value, what="identifier") -> str:
+    if not isinstance(value, str) or not SAFE_ID.match(value):
+        raise ApiError(f"{what} {value!r} is not a valid identifier")
+    return value
+
+
+def check_cell(value, what="cell") -> list:
+    if (not isinstance(value, (list, tuple)) or len(value) != 2
+            or not all(isinstance(v, int) for v in value)):
+        raise ApiError(f"{what} {value!r} must be [x, y] integers")
+    return [int(value[0]), int(value[1])]
+
+
+class Studio:
+    """One project, one session, one token. The service's whole state."""
+
+    def __init__(self, project, engine, draft_root=None):
+        self.project = pathlib.Path(project).resolve()
+        self.engine = engine
+        self.token = secrets.token_urlsafe(24)
+        self.started = time.time()
+        self.lock = threading.RLock()
+        self.session = session_mod.Session(self.project, engine, draft_root)
+        self.port = None
+
+    # ---------------------------------------------------------- routes --
+    def handle(self, route, body) -> dict:
+        """Dispatch one API call. Every route is a method on the session."""
+        s = self.session
+        with self.lock:
+            if route == "state":
+                return s.snapshot(include_rows=bool(body.get("rows", True)))
+            if route == "tileset":
+                return s.tileset_snapshot()
+            if route == "routes":
+                return {"routes": s.route_paths(),
+                        "note": ("TERRAIN-ONLY reachability: the walk follows "
+                                 "metatile collision and nothing else, so a "
+                                 "solid NPC in a one-tile gap can still block "
+                                 "a route in play.")}
+            if route == "info":
+                return self.info()
+
+            # ---- mutations, all of which need the token ----------------
+            rev = body.get("revision")
+            if route == "open_map":
+                return {"map": s.open_map(check_id(body.get("map"), "map"))}
+            if route == "brush":
+                return {"brush": s.set_brush(body.get("char"))}
+            if route == "stroke":
+                pts = [check_cell(p) for p in body.get("points") or []]
+                if not pts:
+                    raise ApiError("a stroke needs at least one point")
+                return s.stroke(pts, rev)
+            if route == "rectangle":
+                return s.rectangle(check_cell(body.get("a")),
+                                   check_cell(body.get("b")),
+                                   filled=bool(body.get("filled", True)),
+                                   revision=rev)
+            if route == "fill":
+                return s.fill(check_cell(body.get("at")), rev)
+            if route == "select":
+                return s.select(check_cell(body.get("a")),
+                                check_cell(body.get("b")))
+            if route == "copy":
+                return s.copy()
+            if route == "paste_preview":
+                return s.paste_preview(check_cell(body.get("at")))
+            if route == "paste":
+                return s.paste(check_cell(body.get("at")), rev)
+            if route == "cancel":
+                return s.cancel()
+            if route == "eyedropper":
+                return s.eyedropper(check_cell(body.get("at")))
+            if route == "undo":
+                return s.undo()
+            if route == "redo":
+                return s.redo()
+            if route == "move_viewport":
+                return s.move_viewport(check_cell(body.get("to")), rev)
+            if route == "move_landmark":
+                return s.move_landmark(check_id(body.get("landmark"),
+                                                "landmark"),
+                                       check_cell(body.get("to")), rev)
+            if route == "save":
+                return s.save(allow_destructive=bool(
+                                  body.get("allow_destructive")),
+                              localize=bool(body.get("localize")),
+                              revision=rev)
+            if route == "save_draft":
+                return s.save_draft()
+            if route == "reopen":
+                return s.reopen()
+
+            # ---- artwork ------------------------------------------------
+            if route == "set_tile":
+                return s.set_tile(check_id(body.get("tile"), "tile"),
+                                  self._rows(body.get("rows")))
+            if route == "fill_tile":
+                return s.fill_tile(check_id(body.get("tile"), "tile"),
+                                   check_cell(body.get("at")),
+                                   self._colour(body.get("colour")))
+            if route == "add_tile":
+                return s.add_tile(check_id(body.get("tile"), "tile"),
+                                  self._rows(body.get("rows"), optional=True),
+                                  after=(check_id(body["after"], "tile")
+                                         if body.get("after") else None))
+            if route == "duplicate_tile":
+                src = check_id(body.get("tile"), "tile")
+                return s.add_tile(check_id(body.get("as"), "tile"),
+                                  list(s.tile(src)), after=src)
+            if route == "rename_tile":
+                return s.rename_tile(check_id(body.get("tile"), "tile"),
+                                     check_id(body.get("to"), "tile"))
+            if route == "remove_tile":
+                return s.remove_tile(check_id(body.get("tile"), "tile"))
+            if route == "metatile_field":
+                return s.set_metatile_field(
+                    check_id(body.get("metatile"), "metatile"),
+                    self._field(body.get("field")), body.get("value"))
+            if route == "add_metatile":
+                return s.add_metatile(check_id(body.get("metatile"),
+                                               "metatile"))
+            if route == "duplicate_metatile":
+                src = check_id(body.get("metatile"), "metatile")
+                import copy as _copy
+                record = _copy.deepcopy(s.metatile(src))
+                return s.add_metatile(check_id(body.get("as"), "metatile"),
+                                      record)
+            if route == "remove_metatile":
+                return s.remove_metatile(check_id(body.get("metatile"),
+                                                  "metatile"))
+            if route == "palette":
+                return s.set_palette_colour(int(body.get("palette", 0)),
+                                            int(body.get("entry", 0)),
+                                            body.get("value"))
+            if route == "plan_variant":
+                return s.plan_variant(check_id(body.get("tile"), "tile"),
+                                      [check_id(x, "map")
+                                       for x in body.get("scope") or []],
+                                      self._suffix(body.get("suffix")))
+            if route == "apply_variant":
+                return s.apply_variant(check_id(body.get("tile"), "tile"),
+                                       [check_id(x, "map")
+                                        for x in body.get("scope") or []],
+                                       self._suffix(body.get("suffix")))
+            raise ApiError(f"no such route {route!r}", 404)
+
+    @staticmethod
+    def _rows(rows, optional=False):
+        if rows is None and optional:
+            return None
+        if (not isinstance(rows, list) or len(rows) != 8
+                or not all(isinstance(r, str) and len(r) == 8 for r in rows)):
+            raise ApiError("rows must be 8 strings of 8 characters")
+        for r in rows:
+            for c in r:
+                if c not in ".0123":
+                    raise ApiError(f"{c!r} is not a colour index; use . 1 2 3")
+        return list(rows)
+
+    @staticmethod
+    def _colour(value):
+        if not isinstance(value, int) or not 0 <= value <= 3:
+            raise ApiError("colour must be an index 0-3")
+        return value
+
+    @staticmethod
+    def _field(value):
+        if value not in ("tiles", "palette", "collision", "terrain"):
+            raise ApiError(f"{value!r} is not an editable metatile field")
+        return value
+
+    @staticmethod
+    def _suffix(value):
+        value = value or "_var"
+        if not re.match(r"^[A-Za-z0-9_]{1,24}$", value):
+            raise ApiError(f"suffix {value!r} is not a valid name fragment")
+        return value
+
+    def info(self) -> dict:
+        s = self.session
+        return {
+            "project": str(self.project),
+            "draft_root": str(s.draft_root),
+            "engine": s.engine.as_dict(),
+            "compiler_available": s.engine.has_compiler(),
+            "port": self.port,
+            "started": self.started,
+            "uptime_seconds": round(time.time() - self.started, 1),
+            "python": os.sys.version.split()[0],
+            "platform": os.sys.platform,
+            "offline": ("Studio serves its own front end from disk and makes "
+                        "no outbound request. Ordinary editing works with the "
+                        "network disconnected."),
+            "security": {
+                "bind": "127.0.0.1 (loopback only)",
+                "host_allowlist": list(LOOPBACK_HOSTS),
+                "mutations": "require the per-session token",
+                "paths": ("confined to the project root; resources are named "
+                          "by validated identifier, never by path"),
+                "cross_tree_writes": ("disabled -- D9 is open, and a write "
+                                      "through a link into another project "
+                                      "could not be recovered"),
+            },
+        }
+
+
+# ------------------------------------------------------------- handler ---
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    server_version = "NESMapStudio"
+    studio: Studio = None               # set on the server
+
+    def log_message(self, fmt, *args):      # quieter, and to stdout
+        if self.server.verbose:
+            print(f"  [studio] {self.address_string()} {fmt % args}")
+
+    # ----------------------------------------------------- the boundary --
+    def _origin_ok(self) -> bool:
+        host = (self.headers.get("Host") or "").strip()
+        name = host.rsplit(":", 1)[0] if ":" in host else host
+        port = host.rsplit(":", 1)[1] if ":" in host else None
+        if name not in LOOPBACK_HOSTS:
+            return False
+        if port is not None and str(self.studio.port) != port:
+            return False
+        origin = self.headers.get("Origin")
+        if origin:
+            parsed = urllib.parse.urlparse(origin)
+            if parsed.hostname not in LOOPBACK_HOSTS:
+                return False
+            if parsed.port and parsed.port != self.studio.port:
+                return False
+        return True
+
+    def _send(self, status, body: bytes, ctype="application/json",
+              extra=None):
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        # A local tool should not be framed, sniffed or cached into
+        # inconsistency; and nothing here is for another origin to read.
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _json(self, status, obj):
+        self._send(status, json.dumps(obj).encode())
+
+    def _error(self, status, message, **extra):
+        self._json(status, {"ok": False, "error": message, **extra})
+
+    # ------------------------------------------------------------- GET --
+    def do_GET(self):
+        if not self._origin_ok():
+            return self._error(403, "Studio answers loopback requests only")
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/":
+            return self._index()
+        if path == "/api/state":
+            return self._api_get("state")
+        if path == "/api/tileset":
+            return self._api_get("tileset")
+        if path == "/api/routes":
+            return self._api_get("routes")
+        if path == "/api/info":
+            return self._api_get("info")
+        return self._static(path)
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def _api_get(self, route):
+        try:
+            return self._json(200, {"ok": True,
+                                    "data": self.studio.handle(route, {})})
+        except ApiError as exc:
+            return self._error(exc.status, str(exc))
+        except Exception as exc:                       # pragma: no cover
+            traceback.print_exc()
+            return self._error(500, f"{type(exc).__name__}: {exc}")
+
+    def _index(self):
+        html = (STATIC / "index.html").read_text()
+        # THE TOKEN IS HANDED TO THE PAGE HERE and nowhere else. Another origin
+        # cannot read this document, so it cannot learn the token, so it cannot
+        # forge a mutation even if it knows the port.
+        html = html.replace("__STUDIO_TOKEN__", self.studio.token)
+        html = html.replace("__STUDIO_PROJECT__",
+                            pathlib.Path(self.studio.project).name)
+        self._send(200, html.encode(), "text/html; charset=utf-8")
+
+    def _static(self, path):
+        rel = path.lstrip("/")
+        # NO CLIENT PATH REACHES THE FILESYSTEM UNCHECKED. The name is matched
+        # against a narrow pattern and then resolved INSIDE the static
+        # directory; anything that escapes is a 404, not a traversal.
+        if not re.match(r"^[A-Za-z0-9_./-]{1,80}$", rel) or ".." in rel:
+            return self._error(404, "not found")
+        target = (STATIC / rel).resolve()
+        try:
+            target.relative_to(STATIC.resolve())
+        except ValueError:
+            return self._error(404, "not found")
+        if not target.is_file():
+            return self._error(404, "not found")
+        ctype = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
+        self._send(200, target.read_bytes(), ctype)
+
+    # ------------------------------------------------------------ POST --
+    def do_POST(self):
+        if not self._origin_ok():
+            return self._error(403, "Studio answers loopback requests only")
+        path = urllib.parse.urlparse(self.path).path
+        if not path.startswith("/api/"):
+            return self._error(404, "not found")
+        route = path[len("/api/"):]
+        if not re.match(r"^[a-z_]{1,32}$", route):
+            return self._error(404, "not found")
+
+        if self.headers.get("X-Studio-Token") != self.studio.token:
+            return self._error(
+                403, "this request has no valid session token. Reload Studio "
+                     "in the tab it was opened in; a page from another origin "
+                     "cannot obtain one.")
+
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_BODY:
+            return self._error(413, "request too large")
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            body = json.loads(raw or b"{}")
+        except json.JSONDecodeError as exc:
+            return self._error(400, f"malformed JSON: {exc}")
+        if not isinstance(body, dict):
+            return self._error(400, "the body must be an object")
+
+        try:
+            data = self.studio.handle(route, body)
+            # EVERY MUTATION ANSWERS WITH THE NEW STATE, so the page can never
+            # be a step behind what it just did.
+            include_rows = bool(body.get("rows", True))
+            return self._json(200, {
+                "ok": True, "data": data,
+                "state": self.studio.session.snapshot(
+                    include_rows=include_rows)})
+        except session_mod.StaleWrite as exc:
+            return self._error(409, str(exc), stale=True,
+                               revision=self.studio.session.revision)
+        except (session_mod.SessionError, ApiError) as exc:
+            status = getattr(exc, "status", 400)
+            return self._error(status, str(exc))
+        except Exception as exc:                       # pragma: no cover
+            traceback.print_exc()
+            return self._error(500, f"{type(exc).__name__}: {exc}")
+
+
+class Server(socketserver.ThreadingTCPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    verbose = False
+
+
+def free_port(preferred=0) -> int:
+    """A port nobody else is on. `0` lets the OS choose, which is the default
+    because a fixed port is a port another tool may already hold."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", preferred))
+        return s.getsockname()[1]
+
+
+def build(project, engine_path, config="config/engine-demo.json",
+          draft_root=None, port=0, verbose=False):
+    """`(server, studio, url)` -- bound but not yet serving."""
+    engine = compiler.EngineRef.discover(pathlib.Path(engine_path).expanduser(),
+                                        config)
+    studio = Studio(project, engine, draft_root)
+    handler = type("BoundHandler", (Handler,), {"studio": studio})
+    server = Server(("127.0.0.1", port), handler)
+    server.verbose = verbose
+    studio.port = server.server_address[1]
+    return server, studio, f"http://127.0.0.1:{studio.port}/"

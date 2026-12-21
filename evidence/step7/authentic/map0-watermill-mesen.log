@@ -1,8 +1,8 @@
 ------------------------------------------------------
 Loading rom: rom.nes
-File CRC32: 0x5506DDF2
-PRG CRC32: 0xCA3FBFC6
-PRG+CHR CRC32: 0xCD5F2756
+File CRC32: 0x164DD1DF
+PRG CRC32: 0xA9B22EFF
+PRG+CHR CRC32: 0x8E142B7B
 [iNes] NES 2.0 file: Yes
 [iNes] Mapper: 4 Sub: 0
 [iNes] PRG ROM: 512 KB

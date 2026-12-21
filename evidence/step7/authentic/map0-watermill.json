@@ -7,7 +7,7 @@
   "exit_meaning": "all assertions passed",
   "expected_exit": 0,
   "ok": true,
-  "wall_clock_seconds": 6.8,
+  "wall_clock_seconds": 7.0,
   "timeouts": {
     "mesen_seconds": 300,
     "shell_seconds": 360,
@@ -16,7 +16,7 @@
   "rom": "/local/home/paulcoh/workplace/nes-map-toolkit/build/rom/map0-watermill.nes",
   "rom_name": "m0-diagnostics",
   "symbol_profile": "world",
-  "rom_sha256": "180d8a002cd57e3f46a4378dd31e6ecb8fdb081851d93f43616e744a6e037fb3",
+  "rom_sha256": "1165ea9e5b9001d4f22be69e4bd52385b29d1db2a35013bc71dde1ec061c8f90",
   "emulator": "Mesen 2.1.1 (containerised, reference configuration)",
   "evidence_class": "emulation-verified, authentic execution",
   "meta": {

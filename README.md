@@ -1,7 +1,7 @@
 # NES Map Toolkit
 
-Reusable map tooling for the `jrpg-engine` world format: a visual editor, a
-byte ledger, author-facing validation, declared required routes, period-aware
+Reusable map tooling for the `jrpg-engine` world format: a local browser map
+editor, a byte ledger, author-facing validation, declared required routes, period-aware
 map sets, an indexed tile and metatile editor with shared-asset analysis, an
 AI-proposal workflow with staleness detection, destructive-edit refusal,
 transactional saves with recovery, and a narrow Tiled interchange adapter.
@@ -13,17 +13,22 @@ test data, retained as regression evidence, and are imported by no module. The
 art fixture's provisional artwork is original and implies no production art
 decision.
 
-Reports: **[MAP-2 closure](docs/MAP2_REPORT.md)** ·
+Reports: **[MAP-3 Rev 2 — Studio](docs/MAP3_STUDIO_REPORT.md)** ·
+**[MAP-2 closure](docs/MAP2_REPORT.md)** ·
 **[MAP-1 closure](docs/MAP1_REPORT.md)** ·
 **[Engine HQ capacity note](docs/MAP1_CAPACITY_NOTE.md)** ·
-**[MAP-0 decision package](docs/MAP0_DECISION_PACKAGE.md)** (retained).
+**[MAP-0 decision package](docs/MAP0_DECISION_PACKAGE.md)** ·
+**[MAP-3 Rev 1 — the Tkinter prototype](docs/MAP3_REV1_TKINTER_PROTOTYPE.md)**
+(both retained).
 
 ## Requirements
 
 * Python 3.9 or newer. **No third-party packages.**
-* The editor needs Python's bundled Tk. On Windows the python.org installer
-  includes it — keep *tcl/tk and IDLE* ticked. On Debian or Ubuntu:
-  `apt install python3-tk`. Everything else in the toolkit works without it.
+* **Studio, the browser editor, needs neither Tk nor a display** — just a
+  current desktop browser. It serves itself over loopback and fetches nothing
+  from a network.
+* The *retained* Tkinter prototype needs Python's bundled Tk (Debian or
+  Ubuntu: `apt install python3-tk`). Nothing else in the toolkit does.
 * A `jrpg-engine` checkout. The toolkit never modifies it: it reads the ROM
   config and the authored resources and runs `tools/gen_world_assets.py` as a
   subprocess.
@@ -37,6 +42,8 @@ python3 tools/link_fixture.py --engine ~/workplace/jrpg-engine
 python3 tests/test_toolkit.py --engine ~/workplace/jrpg-engine   # 61, MAP-0
 python3 tests/test_map1.py    --engine ~/workplace/jrpg-engine   # 40, MAP-1
 python3 tests/test_map2.py    --engine ~/workplace/jrpg-engine   # 51, MAP-2
+python3 tests/test_map3.py    --engine ~/workplace/jrpg-engine   # 25, MAP-3
+python3 tests/test_studio.py  --engine ~/workplace/jrpg-engine   # 32, Studio
 ```
 
 The fixture borrows the engine's tileset, art, sprites, roster and battle
@@ -44,10 +51,18 @@ resources through symlinks, because the engine's compiler validates a
 *complete* resource set before it will emit one map. `link_fixture.py` writes
 those links for your checkout; they are not committed to a fixed path.
 
-To reproduce the whole MAP-0 qualification:
+To reproduce everything, in order, from a clean checkout:
 
 ```sh
 python3 tools/run_all.py --engine ~/workplace/jrpg-engine
+```
+
+27 steps, including Studio's checks A-G driven through a real desktop browser
+(`--skip-browser` leaves those out; `--skip-gui` leaves out the retained Tk
+ones). To run the browser checks alone:
+
+```sh
+python3 tools/studio_checks.py --engine ~/workplace/jrpg-engine
 ```
 
 ## The command line
@@ -87,14 +102,40 @@ refused by default. The author chooses a **local copy** (replace the link with
 this tree's own file; the original untouched) or a **global edit** (write
 through, changing it for every tree that links it).
 
-## The editor
+## Studio — the browser editor
+
+```sh
+./studio
+```
+
+One command. It picks a free loopback port, prints the URL, opens a browser
+when it can, and says how to stop it. `--project`, `--engine` and `--port`
+override the defaults. The Executive walkthrough is
+[`review/START-HERE.md`](review/START-HERE.md); the closure package is
+[`docs/MAP3_STUDIO_REPORT.md`](docs/MAP3_STUDIO_REPORT.md).
+
+Studio binds **loopback only**, checks `Host` and `Origin`, protects every
+mutation with a per-session token, names resources by validated identifier
+rather than by path, and keeps arbitrary filesystem and shell access out of the
+API. Cross-tree writes through shared links are **disabled** pending a
+recoverable design.
+
+Left-drag paints, a whole drag is one undo step, right-click picks up the
+metatile under the cursor. `Ctrl+Z`/`Ctrl+Y` undo and redo, `Ctrl+S` saves
+through the staged export, `Ctrl+C`/`Ctrl+V` copy and paste with a preview,
+`Escape` cancels, `Ctrl+wheel` zooms at the pointer, `F` fits and `N` is native
+scale. Press **Help** for the rest. Switching maps **keeps** your edits, and
+one save writes every period you changed.
+
+### The retained Tkinter prototype
 
 ```sh
 python3 -m nesmap.cli --engine ~/workplace/jrpg-engine edit \
     --root fixtures/watermill-art --map watermill_i
 ```
 
-Press **Tiles & metatiles** for the artwork window: an indexed 8×8 pencil,
+Kept with its regression evidence for comparison. Press **Tiles & metatiles**
+for the artwork window: an indexed 8×8 pencil,
 colour picker, fill, clear, undo/redo, grid toggle and a native-scale preview;
 the selected background palette with its universal backdrop named; a 16×16
 metatile assembled from four named quadrants with its palette, collision and
@@ -120,7 +161,7 @@ cell. The left pane compares the periods of the open map's place.
 | `safety` | destructive-edit refusal — what replacing the old resources with the new ones would throw away |
 | `shared` | who uses each tile and metatile, the tile/metatile/CHR budgets, and local-copy variant plans |
 | `export` | materialized staging, atomic replacement, a journalled transaction and recovery |
-| `artpanel` | the Tk tile and metatile editor |
+| `artpanel` | the Tk tile and metatile editor (retained prototype) |
 | `validate` | author-facing checks that report every problem instead of raising on the first |
 | `document` | the editable map: edits, undo, redo, content revision |
 | `proposal` | AI-proposed changes, preview, and staleness against a content revision |
@@ -128,11 +169,14 @@ cell. The left pane compares the periods of the open map's place.
 | `tiled` | the narrow Tiled interchange adapter |
 | `compiler` | the bridge to the engine's own compiler, and the staged export |
 | `render` | headless map and diff rendering |
-| `editor` | the Tk layer — layout, input and drawing, and no decisions |
+| `session` | the GUI-free editing session: every decision both front ends make |
+| `studio` | the local browser application — a loopback service and its front end |
+| `editor` | the Tk layer — layout, input and drawing, and no decisions (retained prototype) |
 
-The split is load bearing: the editor's Tk layer makes no decision of its own,
-so a machine with no display still proves the whole editing workflow. See
-`tests/test_toolkit.py`.
+The split is load bearing: neither front end makes a decision of its own, so a
+machine with no display still proves the whole editing workflow, and there is
+**one** implementation of the engine's rules rather than one per front end. See
+`tests/test_toolkit.py` and `tests/test_studio.py`.
 
 ## Design rules this toolkit follows
 

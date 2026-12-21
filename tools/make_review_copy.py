@@ -132,11 +132,14 @@ def main() -> int:
         f"* four maps: Watermill Village in three periods, plus the mill "
         f"interior\n\n"
         f"## Opening it\n\n"
-        f"Windows: double-click `review\\Edit-Watermill.cmd`.\n"
-        f"Linux or macOS: run `review/edit-watermill.sh`.\n\n"
+        f"Run `./studio` in the repository root. It serves a local browser\n"
+        f"editor on loopback and prints the URL; Ctrl+C stops it. See\n"
+        f"`review/START-HERE.md`.\n\n"
+        f"`review/edit-watermill.sh` opens the RETAINED Tkinter prototype\n"
+        f"against the same copy, kept for comparison.\n\n"
         f"## If a save is refused\n\n"
         f"Nothing is written and your edits stay open. The editor offers to "
-        f"put a DRAFT in `review/drafts/`; a draft is labelled "
+        f"put a DRAFT outside this project; a draft is labelled "
         f"`DRAFT-NOT-A-RESOURCE-TREE.md` and must not be compiled or shipped.\n\n"
         f"## Re-making it\n\n"
         f"`python3 tools/make_review_copy.py --engine <engine>` refuses to "
@@ -147,8 +150,8 @@ def main() -> int:
         {"source": str(source), "engine": engine.as_dict(),
          "files": fingerprint(out)}, indent=1) + "\n")
     print(f"\nready: {out}")
-    print(f"  Windows: double-click review\\Edit-Watermill.cmd")
-    print(f"  Linux/macOS: review/edit-watermill.sh")
+    print(f"  open it with:  ./studio        (the browser build)")
+    print(f"  see:           review/START-HERE.md")
     return 0
 
 

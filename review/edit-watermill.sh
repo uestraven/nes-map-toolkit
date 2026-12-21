@@ -1,5 +1,9 @@
 #!/bin/sh
-# The same thing for Linux and macOS, so the two launch paths cannot drift.
+# THE RETAINED TKINTER PROTOTYPE (MAP-3 Rev 1). Kept with its regression
+# evidence; it is NOT the review build any more.
+#
+# The browser build is `./studio` from the repository root -- see
+# review/START-HERE.md. Use this one only to compare the two front ends.
 set -eu
 cd "$(dirname "$0")/.."
 PY=${PY:-python3}

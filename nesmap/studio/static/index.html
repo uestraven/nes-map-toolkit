@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<!--
+  NES Map Toolkit Studio.
+
+  Served from disk by the local Python service. NOTHING IS FETCHED FROM A
+  NETWORK: no CDN, no font service, no analytics. Ordinary editing works with
+  the network cable out once the repository is in place.
+
+  The session token is substituted into this document by the server, which is
+  the only place it is ever handed out -- a page from another origin cannot
+  read this document, so it cannot learn the token, so it cannot forge a
+  mutation even if it guesses the port.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Watermill — NES Map Toolkit Studio</title>
+<link rel="stylesheet" href="/studio.css">
+<link rel="icon" href="data:,">
+</head>
+<body>
+<script>window.STUDIO_TOKEN = "__STUDIO_TOKEN__";
+        window.STUDIO_PROJECT = "__STUDIO_PROJECT__";
+// Record every error the page throws, so an automated check can FAIL on a
+// silent exception instead of passing because the element it polled happened
+// to exist. Installed before studio.js so startup faults are caught too.
+window.__errors = [];
+window.addEventListener('error', (e) =>
+  window.__errors.push((e.message || 'error') + ' @ ' +
+                       (e.filename || '?') + ':' + (e.lineno || 0)));
+window.addEventListener('unhandledrejection', (e) =>
+  window.__errors.push('unhandled rejection: ' +
+                       ((e.reason && e.reason.message) || e.reason)));
+</script>
+
+<header id="toolbar">
+  <div class="row">
+    <label for="mapSel">Map</label>
+    <select id="mapSel" aria-label="Open map"></select>
+
+    <label for="periodSel">Period</label>
+    <select id="periodSel" aria-label="Period of this place"></select>
+
+    <span id="stateChip" class="chip" role="status" aria-live="polite">—</span>
+
+    <span class="spacer"></span>
+
+    <button id="btnUndo" type="button" title="Ctrl+Z">Undo</button>
+    <button id="btnRedo" type="button" title="Ctrl+Y">Redo</button>
+    <button id="btnSave" type="button" class="primary" title="Ctrl+S">Save</button>
+    <button id="btnDraft" type="button" title="Write a labelled draft outside the live project">Draft</button>
+    <button id="btnReopen" type="button" title="Discard edits and reload from disk">Reopen</button>
+  </div>
+
+  <div class="row">
+    <span class="group" role="radiogroup" aria-label="Tool">
+      <button class="tool" data-tool="pencil"     type="button" title="1">Pencil <kbd>1</kbd></button>
+      <button class="tool" data-tool="rectangle"  type="button" title="2">Rect <kbd>2</kbd></button>
+      <button class="tool" data-tool="fill"       type="button" title="3">Fill <kbd>3</kbd></button>
+      <button class="tool" data-tool="eyedropper" type="button" title="4">Pick <kbd>4</kbd></button>
+      <button class="tool" data-tool="select"     type="button" title="5">Select <kbd>5</kbd></button>
+    </span>
+    <span class="sep"></span>
+    <button id="btnCopy"   type="button" title="Ctrl+C">Copy</button>
+    <button id="btnPaste"  type="button" title="Ctrl+V">Paste</button>
+    <button id="btnCancel" type="button" title="Escape">Cancel</button>
+    <span class="sep"></span>
+    <label for="zoomOut" class="visually-hidden">Zoom out</label>
+    <button id="zoomOut" type="button" title="Ctrl+wheel down">&minus;</button>
+    <button id="zoomIn"  type="button" title="Ctrl+wheel up">+</button>
+    <button id="btnFit"  type="button" title="F">Fit</button>
+    <button id="btnNative" type="button" title="N — one screen pixel per NES pixel">1:1</button>
+    <span id="zoomChip" class="chip">2&times;</span>
+    <span class="sep"></span>
+    <span class="group" id="overlays" aria-label="Overlays"></span>
+    <span class="spacer"></span>
+    <button id="btnArt" type="button">Artwork…</button>
+    <button id="btnHelp" type="button" aria-haspopup="dialog">Help</button>
+  </div>
+</header>
+
+<main>
+  <section id="palette" aria-label="Metatile palette">
+    <h2>Brush</h2>
+    <div id="brushPreview" class="preview" aria-live="polite"></div>
+    <p id="brushLabel" class="muted">—</p>
+    <label for="paletteFilter" class="visually-hidden">Filter metatiles</label>
+    <input id="paletteFilter" type="search" placeholder="filter metatiles…"
+           autocomplete="off">
+    <div id="paletteList" role="listbox" aria-label="Metatiles in this map's legend"></div>
+  </section>
+
+  <section id="stage" aria-label="Map">
+    <div id="canvasWrap" tabindex="0" role="application"
+         aria-label="Map canvas. Arrow keys scroll, Ctrl plus wheel zooms.">
+      <canvas id="mapCanvas"></canvas>
+    </div>
+    <div id="statusbar">
+      <span id="coords" class="mono">—</span>
+      <span id="message"></span>
+    </div>
+  </section>
+
+  <section id="side" aria-label="Inspector and diagnostics">
+    <h2>Inspector</h2>
+    <div id="inspector" class="panel"></div>
+
+    <h2>Capacity</h2>
+    <div id="capacity" class="panel mono small"></div>
+
+    <h2>Diagnostics <span id="diagCount" class="chip">—</span></h2>
+    <ul id="diagnostics" class="panel list" aria-label="Findings"></ul>
+
+    <h2>Proposal</h2>
+    <div id="proposal" class="panel small">no proposal loaded</div>
+
+    <h2>History</h2>
+    <ul id="history" class="panel list small" aria-label="Undo history"></ul>
+  </section>
+</main>
+
+<!-- ===================================================== artwork dialog -->
+<dialog id="artDialog" aria-label="Tile and metatile editor">
+  <div class="dlg-head">
+    <h2>Artwork</h2>
+    <span class="spacer"></span>
+    <span id="artState" class="chip">—</span>
+    <button id="artClose" type="button">Close</button>
+  </div>
+  <div class="dlg-body">
+    <div class="art-col">
+      <label for="tileSel">Tile</label>
+      <select id="tileSel" aria-label="Tile"></select>
+      <div id="tileCanvasWrap">
+        <canvas id="tileCanvas" width="256" height="256"
+                aria-label="8 by 8 indexed pixels"></canvas>
+      </div>
+      <div class="row tight">
+        <button class="artTool" data-tool="pencil" type="button">Pencil</button>
+        <button class="artTool" data-tool="fill" type="button">Fill</button>
+        <button class="artTool" data-tool="pick" type="button">Pick</button>
+        <label><input type="checkbox" id="tileGrid" checked> grid</label>
+      </div>
+      <p class="muted small">Colour index</p>
+      <div id="swatches" role="radiogroup" aria-label="Colour index"></div>
+      <p id="colourNote" class="muted small"></p>
+      <p class="muted small">Native scale</p>
+      <canvas id="tileNative" width="48" height="48"
+              aria-label="Native scale preview"></canvas>
+      <div class="row tight wrap">
+        <button id="tileNew" type="button">New</button>
+        <button id="tileDup" type="button">Duplicate</button>
+        <button id="tileRename" type="button">Rename</button>
+        <button id="tileRemove" type="button">Remove</button>
+      </div>
+    </div>
+
+    <div class="art-col">
+      <label for="mtSel">Metatile</label>
+      <select id="mtSel" aria-label="Metatile"></select>
+      <canvas id="mtCanvas" width="192" height="192"
+              aria-label="Assembled 16 by 16 metatile"></canvas>
+      <div id="quadrants"></div>
+      <div class="row tight">
+        <label for="mtPalette">Palette</label>
+        <select id="mtPalette" aria-label="Palette"></select>
+      </div>
+      <div class="row tight">
+        <label for="mtCollision">Collision</label>
+        <select id="mtCollision" aria-label="Collision"></select>
+      </div>
+      <div class="row tight">
+        <label for="mtTerrain">Terrain</label>
+        <select id="mtTerrain" aria-label="Terrain"></select>
+      </div>
+      <p class="muted small">On the map</p>
+      <canvas id="mtContext" width="160" height="96"
+              aria-label="The metatile in its neighbourhood on the open map"></canvas>
+      <div class="row tight wrap">
+        <button id="mtNew" type="button">New</button>
+        <button id="mtDup" type="button">Duplicate</button>
+        <button id="mtRemove" type="button">Remove</button>
+      </div>
+    </div>
+
+    <div class="art-col grow">
+      <h3>Palettes</h3>
+      <div id="paletteEditor" class="panel small"></div>
+      <h3>Who shares this</h3>
+      <div id="sharing" class="panel small"></div>
+      <h3>Change one period only</h3>
+      <div id="variant" class="panel small">
+        <p class="muted">A local copy gives the chosen periods their own
+           independent tile and leaves the others exactly as they are. A
+           project-wide edit is what painting the shared tile already does.</p>
+        <div id="variantScope"></div>
+        <div class="row tight">
+          <label for="variantSuffix">Suffix</label>
+          <input id="variantSuffix" value="_weathered" size="12">
+          <button id="variantPlan" type="button">Preview</button>
+          <button id="variantApply" type="button">Make local copy</button>
+        </div>
+        <pre id="variantPlanText" class="mono small"></pre>
+      </div>
+      <h3>Artwork capacity</h3>
+      <div id="artCapacity" class="panel mono small"></div>
+      <h3>Tileset findings</h3>
+      <ul id="artFindings" class="panel list small"></ul>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="helpDialog" aria-label="Keys and shortcuts">
+  <div class="dlg-head"><h2>Keys</h2><span class="spacer"></span>
+    <button id="helpClose" type="button">Close</button></div>
+  <div class="dlg-body"><pre id="helpText" class="mono"></pre></div>
+</dialog>
+
+<dialog id="askDialog" aria-label="Confirm">
+  <div class="dlg-head"><h2 id="askTitle">Confirm</h2></div>
+  <div class="dlg-body"><pre id="askBody" class="mono small"></pre></div>
+  <div class="dlg-foot">
+    <button id="askNo" type="button">No</button>
+    <button id="askYes" type="button" class="primary">Yes</button>
+  </div>
+</dialog>
+
+<script src="/studio.js"></script>
+</body>
+</html>

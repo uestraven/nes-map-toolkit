@@ -3,12 +3,12 @@
     "root": "/local/home/paulcoh/workplace/jrpg-engine",
     "config": "/local/home/paulcoh/workplace/jrpg-engine/config/engine-demo.json",
     "revision": "2e746a18a67477fde58863e6c1812efd7851c316",
-    "describe": "m2f5-complete-21-g2e746a1",
+    "describe": "m2f5-complete-21-g2e746a1-dirty",
     "branch": "m2f6-resonance",
-    "dirty": false,
+    "dirty": true,
     "ahead_of_origin_main": 21
   },
-  "rom_sha256": "b502c5264446e7bc294b575c74e13d687970470dbbbe2774f8c3f2da75bea7ed",
+  "rom_sha256": "a4aa537f23e9779c200a15f03967cc79dfb3e5f05e7de34013de91882b916c57",
   "modified": [
     "maps/watermill_ii.json",
     "tiles/watermill.tiles"

@@ -22,7 +22,7 @@
   "rom": "/local/home/paulcoh/workplace/nes-map-toolkit/build/map3/acceptance/build/map3-accept.nes",
   "rom_name": "m0-diagnostics",
   "symbol_profile": "world",
-  "rom_sha256": "b502c5264446e7bc294b575c74e13d687970470dbbbe2774f8c3f2da75bea7ed",
+  "rom_sha256": "a4aa537f23e9779c200a15f03967cc79dfb3e5f05e7de34013de91882b916c57",
   "emulator": "Mesen 2.1.1 (containerised, reference configuration)",
   "evidence_class": "emulation-verified, authentic execution",
   "meta": {

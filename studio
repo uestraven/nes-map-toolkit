@@ -1,0 +1,11 @@
+#!/bin/sh
+# Start NES Map Toolkit Studio. Run from anywhere:
+#
+#     ./studio
+#
+# It serves a local browser editor on loopback and prints the URL. Ctrl+C stops
+# it. No installation, no network, no display required.
+#
+# Pass --help for the options (--project, --engine, --port, --no-browser).
+cd "$(dirname "$0")" || exit 1
+exec python3 -m nesmap.studio "$@"

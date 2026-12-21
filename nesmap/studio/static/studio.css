@@ -1,0 +1,204 @@
+/* NES Map Toolkit Studio.
+ *
+ * SYSTEM FONTS ONLY. Nothing is fetched from a network, which is a
+ * requirement rather than a preference: ordinary editing has to work offline.
+ *
+ * The map gets most of the screen, and the two side panels are the minimum
+ * width their content needs rather than a fixed fraction -- on a 1366 px
+ * laptop a generous inspector leaves the map a strip. */
+
+:root {
+  --bg: #16181c;
+  --panel: #1f2328;
+  --panel-2: #262b31;
+  --line: #333a42;
+  --ink: #e6e9ec;
+  --muted: #9aa4ae;
+  --accent: #4ea1ff;
+  --ok: #4ec98a;
+  --warn: #e0a33c;
+  --err: #ef5f5f;
+  --mono: ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0; height: 100%;
+  background: var(--bg); color: var(--ink);
+  font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+body { display: flex; flex-direction: column; overflow: hidden; }
+
+h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em;
+     color: var(--muted); margin: 10px 0 4px; }
+h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em;
+     color: var(--muted); margin: 10px 0 3px; }
+p { margin: 3px 0; }
+.muted { color: var(--muted); }
+.small { font-size: 11.5px; }
+.mono, pre { font-family: var(--mono); }
+pre { margin: 0; white-space: pre-wrap; }
+
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap;
+}
+
+/* ------------------------------------------------------------ toolbar */
+#toolbar {
+  background: var(--panel); border-bottom: 1px solid var(--line);
+  padding: 4px 6px; flex: 0 0 auto;
+}
+#toolbar .row {
+  display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
+  padding: 2px 0;
+}
+.row.tight { gap: 3px; margin: 3px 0; }
+.row.wrap { flex-wrap: wrap; }
+.spacer { flex: 1 1 auto; }
+.sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 4px; }
+.group { display: inline-flex; gap: 2px; }
+
+label { color: var(--muted); font-size: 11.5px; }
+
+button, select, input[type="search"], input[type="text"], input {
+  background: var(--panel-2); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 4px;
+  padding: 4px 8px; font: inherit; font-size: 12px;
+}
+button { cursor: pointer; }
+button:hover { background: #2e343b; }
+button:active { background: #384049; }
+button.primary { background: #1f4f84; border-color: #2a6bb0; }
+button.primary:hover { background: #255d9b; }
+button[aria-pressed="true"], .tool.active, .artTool.active {
+  background: #2a5d99; border-color: var(--accent);
+}
+button:disabled { opacity: .45; cursor: default; }
+
+/* VISIBLE FOCUS, everywhere. A keyboard user has to be able to see where they
+ * are, and the default outline disappears against a dark panel. */
+:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px;
+}
+
+kbd {
+  font-family: var(--mono); font-size: 10px; color: var(--muted);
+  border: 1px solid var(--line); border-radius: 3px; padding: 0 3px;
+  margin-left: 3px;
+}
+
+.chip {
+  font-family: var(--mono); font-size: 11px; color: var(--muted);
+  background: var(--panel-2); border: 1px solid var(--line);
+  border-radius: 10px; padding: 2px 8px; white-space: nowrap;
+}
+.chip.dirty  { color: #ffd479; border-color: #6b5520; }
+.chip.saved  { color: var(--ok); border-color: #2c6b4b; }
+.chip.failed { color: var(--err); border-color: #6b2c2c; }
+.chip.draft  { color: var(--accent); border-color: #2a5d99; }
+.chip.validating { color: var(--muted); }
+
+/* --------------------------------------------------------------- body */
+main { flex: 1 1 auto; display: flex; min-height: 0; }
+
+#palette {
+  width: 232px; flex: 0 0 232px; background: var(--panel);
+  border-right: 1px solid var(--line); padding: 6px 8px;
+  display: flex; flex-direction: column; min-height: 0;
+}
+#paletteList {
+  overflow-y: auto; flex: 1 1 auto; margin-top: 4px;
+  border: 1px solid var(--line); border-radius: 4px; background: var(--bg);
+}
+.pal-item {
+  display: flex; gap: 6px; align-items: center; width: 100%;
+  padding: 3px 4px; background: none; border: 0; border-radius: 0;
+  text-align: left; color: var(--ink);
+}
+.pal-item:hover { background: var(--panel-2); }
+.pal-item[aria-selected="true"] { background: #2a5d99; }
+.pal-item canvas { image-rendering: pixelated; border: 1px solid #000; }
+.pal-item .nm { font-family: var(--mono); font-size: 11px; }
+.pal-item .sub { color: var(--muted); font-size: 10px; }
+
+.preview { width: 64px; height: 64px; background: #000;
+           border: 1px solid var(--line); }
+.preview canvas { image-rendering: pixelated; display: block; }
+
+#stage { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0;
+         min-height: 0; }
+#canvasWrap {
+  flex: 1 1 auto; overflow: auto; background: #0b0c0e; position: relative;
+  min-height: 0;
+}
+#mapCanvas { image-rendering: pixelated; display: block; }
+#canvasWrap.panning { cursor: grabbing; }
+#canvasWrap.picking { cursor: crosshair; }
+
+#statusbar {
+  flex: 0 0 auto; display: flex; gap: 12px; align-items: center;
+  background: var(--panel); border-top: 1px solid var(--line);
+  padding: 4px 8px; font-size: 11.5px; min-height: 26px;
+}
+#coords { color: var(--muted); min-width: 30ch; }
+#message { color: var(--ink); overflow: hidden; text-overflow: ellipsis;
+           white-space: nowrap; }
+
+#side {
+  width: 330px; flex: 0 0 330px; background: var(--panel);
+  border-left: 1px solid var(--line); padding: 6px 8px;
+  overflow-y: auto; min-height: 0;
+}
+.panel {
+  background: var(--bg); border: 1px solid var(--line); border-radius: 4px;
+  padding: 5px 6px;
+}
+/* The capacity ledgers are COLUMN-ALIGNED TEXT: a byte count that wraps into
+   a paragraph is a byte count nobody can compare down the column. Wrapping is
+   still allowed for the trailing explanation, which is prose. */
+.panel.mono, #brushLabel { white-space: pre-wrap; }
+ul.list { list-style: none; margin: 0; padding: 3px; max-height: 190px;
+          overflow-y: auto; }
+ul.list li { padding: 2px 3px; border-radius: 3px; font-family: var(--mono);
+             font-size: 11px; }
+ul.list li.clickable { cursor: pointer; }
+ul.list li.clickable:hover { background: var(--panel-2); }
+li.error   { color: var(--err); }
+li.warning { color: var(--warn); }
+li.info    { color: var(--muted); }
+
+#inspector table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+#inspector th { text-align: left; color: var(--muted); font-weight: normal;
+                padding-right: 6px; white-space: nowrap; vertical-align: top; }
+#inspector td { font-family: var(--mono); }
+
+/* ------------------------------------------------------------ dialogs */
+dialog {
+  background: var(--panel); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 6px; padding: 0; max-width: 96vw; max-height: 94vh;
+}
+dialog::backdrop { background: rgba(0, 0, 0, .6); }
+.dlg-head { display: flex; align-items: center; gap: 8px;
+            padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.dlg-head h2 { margin: 0; }
+.dlg-body { padding: 8px 10px; overflow: auto; max-height: 80vh; }
+.dlg-foot { display: flex; justify-content: flex-end; gap: 6px;
+            padding: 8px 10px; border-top: 1px solid var(--line); }
+#artDialog .dlg-body { display: flex; gap: 12px; align-items: flex-start; }
+.art-col { display: flex; flex-direction: column; gap: 3px; min-width: 196px; }
+.art-col.grow { flex: 1 1 auto; min-width: 300px; }
+#tileCanvas, #mtCanvas, #tileNative, #mtContext {
+  image-rendering: pixelated; background: #000; border: 1px solid var(--line);
+}
+#swatches { display: flex; gap: 3px; }
+.swatch { width: 34px; height: 24px; border: 2px solid var(--line);
+          border-radius: 3px; padding: 0; }
+.swatch[aria-pressed="true"] { border-color: #fff; }
+#quadrants { display: grid; grid-template-columns: auto 1fr; gap: 2px 4px;
+             align-items: center; }
+#paletteEditor .pal-row { display: flex; align-items: center; gap: 4px;
+                          margin: 2px 0; }
+#paletteEditor .pe-swatch { width: 22px; height: 18px; border: 1px solid #000; }
+#paletteEditor input { width: 4.5em; font-family: var(--mono); }

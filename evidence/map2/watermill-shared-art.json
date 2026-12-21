@@ -3,9 +3,9 @@
     "root": "/local/home/paulcoh/workplace/jrpg-engine",
     "config": "/local/home/paulcoh/workplace/jrpg-engine/config/engine-demo.json",
     "revision": "2e746a18a67477fde58863e6c1812efd7851c316",
-    "describe": "m2f5-complete-21-g2e746a1",
+    "describe": "m2f5-complete-21-g2e746a1-dirty",
     "branch": "m2f6-resonance",
-    "dirty": false,
+    "dirty": true,
     "ahead_of_origin_main": 21
   },
   "tile": "bank_dry",

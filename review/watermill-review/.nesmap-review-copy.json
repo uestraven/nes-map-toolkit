@@ -4,13 +4,13 @@
   "root": "/local/home/paulcoh/workplace/jrpg-engine",
   "config": "/local/home/paulcoh/workplace/jrpg-engine/config/engine-demo.json",
   "revision": "2e746a18a67477fde58863e6c1812efd7851c316",
-  "describe": "m2f5-complete-21-g2e746a1",
+  "describe": "m2f5-complete-21-g2e746a1-dirty",
   "branch": "m2f6-resonance",
-  "dirty": false,
+  "dirty": true,
   "ahead_of_origin_main": 21
  },
  "files": {
-  "README-REVIEW-COPY.md": "714c31ed48eb06ce920c5a295d46f850f4da4aceeb3423513220740f29d09e21",
+  "README-REVIEW-COPY.md": "109faa533733a9059adb6dade7d17b8cfd7a8dcdb3fc3da2b98b3646a499e8ce",
   "battle/battle.json": "99f6813ad8bd695763c3893b8f21b90d3ec9c9a338d8cb00e63d373a657c015d",
   "battle/chars_briar.battlesprites": "aa48c4f206609f8d0ac7cc8890c22e0fbcd627f96c4710edbbace05dfdb2ccb6",
   "battle/chars_rowan.battlesprites": "32c41c6f81719565b1c3ea26758aa4d4ec23840d7d773c91cfbe1bbbe4fa25e2",

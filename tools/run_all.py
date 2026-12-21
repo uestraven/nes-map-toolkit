@@ -45,7 +45,10 @@ def main() -> int:
     ap.add_argument("--engine", default="~/workplace/jrpg-engine")
     ap.add_argument("--skip-rom", action="store_true")
     ap.add_argument("--skip-mesen", action="store_true")
-    ap.add_argument("--skip-gui", action="store_true")
+    ap.add_argument("--skip-gui", action="store_true",
+                    help="the retained Tkinter prototype's checks")
+    ap.add_argument("--skip-browser", action="store_true",
+                    help="Studio's checks in a real desktop browser")
     a = ap.parse_args()
     engine = pathlib.Path(a.engine).expanduser().resolve()
     py = sys.executable
@@ -92,6 +95,8 @@ def main() -> int:
                       "--force"]))
     steps.append(run("MAP-3: linked directories, durability, gestures",
                      [py, "tests/test_map3.py", "--engine", engine]))
+    steps.append(run("MAP-3 Rev 2: the Studio session and its HTTP boundary",
+                     [py, "tests/test_studio.py", "--engine", engine]))
     steps.append(run("MAP-2 R2: failure injection and recovery",
                      [py, "tools/run_map2_r2.py", "--engine", engine]))
     steps.append(run("MAP-2 item 3: the shared riverbank demonstration",
@@ -211,6 +216,20 @@ def main() -> int:
                              [py, "tools/gui_map3.py", "--engine", engine,
                               "--root", "review/watermill-review",
                               "--out", "evidence/map3/gui"]))
+
+    # MAP-3 Rev 2: a REAL desktop browser. Independent of the Tk steps above --
+    # Studio needs neither Tk nor a display, so this runs headless wherever
+    # Firefox is installed, including the hosts the Tk steps skip.
+    firefox = shutil.which("firefox")
+    if a.skip_browser:
+        print("\nSKIPPED: the Studio browser checks (--skip-browser)")
+    elif not firefox:
+        print("\nSKIPPED: the Studio browser checks -- no firefox on PATH. "
+              "The session and HTTP tests above still cover the logic; what "
+              "is skipped is the front end being wired to it.")
+    else:
+        steps.append(run("MAP-3 Rev 2: checks A-G in a real desktop browser",
+                         [py, "tools/studio_checks.py", "--engine", engine]))
 
     print(f"\n{'=' * 74}\nsummary")
     failed = [s for s in steps if s["returncode"] != 0]
