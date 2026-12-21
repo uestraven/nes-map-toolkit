@@ -30,7 +30,14 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
 from nesmap import art, compiler, document, editor, engineio, proposal, routes
 
-CELL = art.METATILE_PX * editor.CELL_SCALE
+#: MAP-3 made the map view ZOOMABLE, so there is no constant cell size any
+#: more. These drivers ask the app what it currently is, and `canvas_at`
+#: converts through the scroll offset the way the editor itself does -- which
+#: is what keeps them correct when the view is zoomed or scrolled.
+def canvas_at(app, x, y):
+    px = app.cell_px
+    return (int(x * px - app.canvas.canvasx(0) + px // 2),
+            int(y * px - app.canvas.canvasy(0) + px // 2))
 
 
 class FakeBox:
@@ -103,7 +110,7 @@ class Smoke:
     def click(self, x, y, button=1):
         """A real Tk event on the real canvas, at a metatile coordinate."""
         c = self.app.canvas
-        px, py = x * CELL + CELL // 2, y * CELL + CELL // 2
+        px, py = canvas_at(self.app, x, y)
         c.event_generate(f"<Button-{button}>", x=px, y=py)
         if button == 1:
             c.event_generate("<ButtonRelease-1>", x=px, y=py)
@@ -112,14 +119,13 @@ class Smoke:
     def drag(self, cells):
         c = self.app.canvas
         first = cells[0]
-        c.event_generate("<Button-1>", x=first[0] * CELL + CELL // 2,
-                         y=first[1] * CELL + CELL // 2)
+        fx, fy = canvas_at(self.app, *first)
+        c.event_generate("<Button-1>", x=fx, y=fy)
         for (x, y) in cells[1:]:
-            c.event_generate("<B1-Motion>", x=x * CELL + CELL // 2,
-                             y=y * CELL + CELL // 2)
-        last = cells[-1]
-        c.event_generate("<ButtonRelease-1>", x=last[0] * CELL + CELL // 2,
-                         y=last[1] * CELL + CELL // 2)
+            mx, my = canvas_at(self.app, x, y)
+            c.event_generate("<B1-Motion>", x=mx, y=my)
+        lx, ly = canvas_at(self.app, *cells[-1])
+        c.event_generate("<ButtonRelease-1>", x=lx, y=ly)
         self.app.win.update()
 
 
@@ -148,9 +154,9 @@ def run(app, out, prop_path) -> Smoke:
             "the canvas is realised",
             f"{app.canvas.winfo_width()}x{app.canvas.winfo_height()}")
     s.check(doc.name == "watermill_ii", "the requested map is open", doc.name)
-    s.check(len(app.palette_frame.winfo_children()) > 0,
-            "the brush palette was built",
-            f"{len(app.palette_frame.winfo_children())} brushes")
+    s.check(len(app._browser_buttons) > 0,
+            "the illustrated metatile browser was built",
+            f"{len(app._browser_buttons)} brushes")
     s.check(s.shot("01-opened"), "captured the opened editor")
 
     # ---- right-click picks up a brush, left-click paints ----------------
@@ -185,10 +191,15 @@ def run(app, out, prop_path) -> Smoke:
 
     # ---- validation reports the painted water --------------------------
     app.on_validate()
-    text = app.report.get("1.0", "end")
+    text = app.report_text()
     s.check("bank" in text and "bytes" in text,
             "the report pane shows the byte ledger")
-    s.check("error(s)" in text, "the report pane shows a finding count")
+    # MAP-3 split the single report pane into capacity, proposal, diagnostics
+    # and history, so the finding COUNT line is gone and the findings
+    # themselves are listed instead.
+    s.check(app.diag_list.size() > 0,
+            "the diagnostics list is populated",
+            f"{app.diag_list.size()} row(s)")
     s.check(s.shot("03-validated"), "captured the report pane")
 
     # ---- a proposal previews, and a stale one is detected ---------------
@@ -196,7 +207,7 @@ def run(app, out, prop_path) -> Smoke:
     app.pending_proposal = prop
     app.redraw()
     app.refresh_report()
-    pv_text = app.report.get("1.0", "end")
+    pv_text = app.report_text()
     s.check("proposal for" in pv_text,
             "the report pane previews the loaded proposal")
     st = proposal.staleness(prop, doc)
@@ -262,7 +273,7 @@ def run(app, out, prop_path) -> Smoke:
     # ---- MAP-1: the report pane carries routes and warnings -------------
     app.open_map("watermill_iii")
     app.on_validate()
-    text = app.report.get("1.0", "end")
+    text = app.report_text()
     s.check("LANDMARK_INCOMPLETE" in text,
             "the report pane shows the period-local landmark warnings")
     result = app._validate_with(app.doc.map)

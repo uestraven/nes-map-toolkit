@@ -87,6 +87,11 @@ def main() -> int:
                       "--only-shared"]))
     steps.append(run("MAP-2: R1, R2 and the artwork workflow",
                      [py, "tests/test_map2.py", "--engine", engine]))
+    steps.append(run("make the independent review copy",
+                     [py, "tools/make_review_copy.py", "--engine", engine,
+                      "--force"]))
+    steps.append(run("MAP-3: linked directories, durability, gestures",
+                     [py, "tests/test_map3.py", "--engine", engine]))
     steps.append(run("MAP-2 R2: failure injection and recovery",
                      [py, "tools/run_map2_r2.py", "--engine", engine]))
     steps.append(run("MAP-2 item 3: the shared riverbank demonstration",
@@ -146,6 +151,17 @@ def main() -> int:
             cwd=engine))
 
     if a.skip_mesen or a.skip_rom:
+        print("\nSKIPPED: the MAP-3 acceptance ROM (--skip-mesen/--skip-rom)")
+    elif not shutil.which("docker") or not (
+            pathlib.Path.home() / ".local/cc65-2.19/bin/ca65").is_file():
+        print("\nSKIPPED: the MAP-3 acceptance ROM -- needs cc65 and docker")
+    else:
+        steps.append(run(
+            "MAP-3 acceptance: the edited ROM, graphics, traversal, "
+            "collision and transitions",
+            [py, "tools/run_map3_acceptance.py", "--engine", engine]))
+
+    if a.skip_mesen or a.skip_rom:
         print("\nSKIPPED: the MAP-2 art ROM (--skip-mesen/--skip-rom)")
     elif not shutil.which("docker") or not (
             pathlib.Path.home() / ".local/cc65-2.19/bin/ca65").is_file():
@@ -191,6 +207,10 @@ def main() -> int:
                              [py, "tools/gui_map2.py", "--engine", engine,
                               "--root", "fixtures/watermill-art",
                               "--out", "evidence/map2/gui"]))
+            steps.append(run("MAP-3: the acceptance walkthrough and gestures",
+                             [py, "tools/gui_map3.py", "--engine", engine,
+                              "--root", "review/watermill-review",
+                              "--out", "evidence/map3/gui"]))
 
     print(f"\n{'=' * 74}\nsummary")
     failed = [s for s in steps if s["returncode"] != 0]

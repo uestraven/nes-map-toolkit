@@ -22,7 +22,7 @@ from __future__ import annotations
 import copy
 import pathlib
 
-from . import art, shared, validate
+from . import art, gestures, shared, validate
 
 PIXEL_SCALE = 24                 # screen pixels per NES pixel in the canvas
 PREVIEW_SCALE = 1                # native scale, for the honest view
@@ -39,13 +39,17 @@ class ArtEdit:
     requires that to be one undoable operation, not five.
     """
 
-    __slots__ = ("label", "apply_fn", "revert_fn", "kind")
+    __slots__ = ("label", "apply_fn", "revert_fn", "kind", "scope")
 
-    def __init__(self, label, apply_fn, revert_fn, kind="art"):
+    def __init__(self, label, apply_fn, revert_fn, kind="art", scope=None):
         self.label = label
         self.apply_fn = apply_fn
         self.revert_fn = revert_fn
         self.kind = kind
+        # Artwork belongs to no particular map, so the editor does not switch
+        # maps to undo it. A compound variant names the map whose legend it
+        # repointed, because THAT part does belong to one.
+        self.scope = scope
 
     def __str__(self):
         return self.label
@@ -73,8 +77,16 @@ class ArtPanel:
         self.metatile_name = (self.app.tileset["metatiles"] or [{}])[0].get(
             "name")
         self.colour = 1
+        # "pencil" or "fill". The fill tool is what gives `on_fill` a seed --
+        # the D10 fix needs a click, and a click needs a tool to be in.
+        self.tool = "pencil"
         self.show_grid = True
-        self._undo, self._redo = [], []
+        # THE APP'S SHARED TIMELINE, not a second stack. MAP-2 gave the map
+        # document and this panel one each, so undo after "paint a tile, then
+        # paint a cell" took back whichever the focused window owned -- and the
+        # author cannot tell which that is. MAP-3 requires undo consistency
+        # across art and map edits.
+        self.history = parent_app.history
         self._images = {}
         self._drawing = False
         self._stroke_before = None
@@ -89,32 +101,33 @@ class ArtPanel:
         return self.app.tileset
 
     def _commit(self, edit: ArtEdit) -> None:
-        edit.apply_fn()
-        self._undo.append(edit)
-        self._redo.clear()
+        self.history.push(edit)
         self.app.art_dirty = True
         self.refresh()
 
     def undo(self):
-        if not self._undo:
-            return None
-        e = self._undo.pop()
-        e.revert_fn()
-        self._redo.append(e)
-        self.refresh()
+        """Undo walks the SHARED timeline, so it takes back whatever happened
+        last -- a pixel, a cell, or a compound variant -- and the map window is
+        redrawn with it."""
+        e = self.history.undo()
+        self._after(e)
         return e
 
     def redo(self):
-        if not self._redo:
-            return None
-        e = self._redo.pop()
-        e.apply_fn()
-        self._undo.append(e)
-        self.refresh()
+        e = self.history.redo()
+        self._after(e)
         return e
 
-    def history(self) -> list:
-        return [str(e) for e in self._undo]
+    def _after(self, _edit):
+        self.refresh()
+        self.app._cell_images.clear()
+        self.app.redraw()
+        self.app.refresh_report()
+
+    def history_entries(self) -> list:
+        """The shared timeline. NOT called `history`: that name is the History
+        object itself, and an instance attribute shadows a method."""
+        return self.history.entries()
 
     # ------------------------------------------------------------- UI ---
     def _build(self):
@@ -131,8 +144,13 @@ class ArtPanel:
         self.tile_box.bind("<<ComboboxSelected>>",
                            lambda _e: self.select_tile(self.tile_choice.get()))
 
+        self.tool_var = tk.StringVar(value="pencil")
+        for value, text in (("pencil", "pencil"), ("fill", "fill")):
+            ttk.Radiobutton(bar, text=text, value=value,
+                            variable=self.tool_var,
+                            command=self._set_tool).pack(side="left")
         for label, cmd in (("Undo", self.undo), ("Redo", self.redo),
-                           ("Fill", self.on_fill), ("Clear", self.on_clear),
+                           ("Clear", self.on_clear),
                            ("New tile", self.on_new_tile),
                            ("Duplicate", self.on_duplicate_tile),
                            ("Rename", self.on_rename_tile),
@@ -252,6 +270,13 @@ class ArtPanel:
         self.win.bind("f", lambda _e: self.on_fill())
         self.win.bind("c", lambda _e: self.on_clear())
         self.win.bind("g", lambda _e: self._toggle_grid())
+
+    def _set_tool(self):
+        self.tool = self.tool_var.get()
+        self.status.config(
+            text=f"tool: {self.tool}"
+                 + ("  -- click a pixel to flood from THERE"
+                    if self.tool == "fill" else ""))
 
     def _toggle_grid(self):
         self.grid_var.set(0 if self.grid_var.get() else 1)
@@ -460,6 +485,11 @@ class ArtPanel:
         return None
 
     def on_press(self, event):
+        cell = self._cell(event)
+        if self.tool == "fill":
+            if cell:
+                self.on_fill(cell)
+            return
         self._drawing = True
         self._stroke_before = list(self.sheet.tile(self.tile_name))
         self.on_drag(event)
@@ -503,37 +533,35 @@ class ArtPanel:
             x, y = cell
             self.set_colour(art.INK[self.sheet.tile(self.tile_name)[y][x]])
 
-    def on_fill(self):
-        """Flood the region connected to the top-left-most pixel of the current
-        colour's complement -- a 4-connected fill from (0,0) by default.
+    def on_fill(self, seed=None):
+        """Flood from the CLICKED pixel. **THIS IS THE D10 FIX.**
 
-        Deliberately simple: an 8x8 tile has 64 pixels, and a fill that needs a
-        seed point needs a modal interaction nobody wants for 64 pixels. The
-        fill replaces every pixel 4-connected to (0,0) that shares its index.
+        MAP-2's fill had no seed -- it flooded from (0, 0) unconditionally, so
+        filling a shape anywhere else was impossible and the button was a trap.
+        It now takes the seed from the click when the fill tool is armed, and
+        shares `gestures.flood` with the map editor, because the two were
+        always the same problem.
+
+        With no seed and no armed click it falls back to (0, 0) and says so, so
+        a keyboard `f` still does something predictable.
         """
+        sx, sy = seed if seed else (0, 0)
         rows = list(self.sheet.tile(self.tile_name))
-        target = art.INK[rows[0][0]]
-        if target == self.colour:
-            self.status.config(text="fill: (0,0) already has that index")
+        if not gestures.in_bounds(art.TILE_PX, art.TILE_PX, sx, sy):
+            self.status.config(text=f"fill: ({sx},{sy}) is outside the tile")
             return
+        if art.INK[rows[sy][sx]] == self.colour:
+            self.status.config(
+                text=f"fill: ({sx},{sy}) already has index {self.colour}")
+            return
+        cells = gestures.flood(rows, sx, sy)
+        ch = " .123"[self.colour + 1] if self.colour else "."
+        after = gestures.apply_rows(rows, [(x, y, ch) for x, y in cells])
         before = list(rows)
-        grid = [[art.INK[c] for c in r] for r in rows]
-        stack, seen = [(0, 0)], set()
-        while stack:
-            x, y = stack.pop()
-            if (x, y) in seen or not (0 <= x < art.TILE_PX
-                                      and 0 <= y < art.TILE_PX):
-                continue
-            if grid[y][x] != target:
-                continue
-            seen.add((x, y))
-            grid[y][x] = self.colour
-            stack += [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]
-        after = ["".join(" .123"[v + 1] if v else "." for v in row)
-                 for row in grid]
         name = self.tile_name
         self._commit(ArtEdit(
-            f"fill {name} with index {self.colour} ({len(seen)} px)",
+            f"fill {name} from ({sx},{sy}) with index {self.colour} "
+            f"({len(cells)} px)",
             lambda: self.sheet.set_tile(name, after),
             lambda: self.sheet.set_tile(name, before)))
 
@@ -935,7 +963,7 @@ class ArtPanel:
         lines += [f"  {f}" for f in findings]
         lines.append("")
         lines.append("history, newest last:")
-        lines += [f"  {h}" for h in self.history()[-10:]]
+        lines += [f"  {h}" for h in self.history_entries()[-10:]]
         self.report.delete("1.0", "end")
         self.report.insert("1.0", "\n".join(lines))
         self.status.config(

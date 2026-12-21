@@ -1,0 +1,119 @@
+{
+  "script": "/local/home/paulcoh/workplace/nes-map-toolkit/harness/qualify_map3_accept.lua",
+  "declared_mode": "authentic",
+  "reported_mode": "authentic",
+  "args": [
+    "TILES=plank_l:12:ffffffffffffffffff81ff81ff81ff81,rail_l:14:ffffff007e007e00ff8100ff81ff81ff,bank_dry:10:ffffffffffffffffddbbde77dbb7dd6b,grass_a:1:ffefffbefffbff7d0010004100040082",
+    "BRIDGE_ROW=7",
+    "ROUTE=rrrrrrrrrruuuuurrrrrrrdddddrrru",
+    "SPAWN=3,12",
+    "DOOR=23,11"
+  ],
+  "exit_code": 0,
+  "exit_meaning": "all assertions passed",
+  "expected_exit": 0,
+  "ok": true,
+  "wall_clock_seconds": 5.9,
+  "timeouts": {
+    "mesen_seconds": 300,
+    "shell_seconds": 360,
+    "subprocess_seconds": 480
+  },
+  "rom": "/local/home/paulcoh/workplace/nes-map-toolkit/build/map3/acceptance/build/map3-accept.nes",
+  "rom_name": "m0-diagnostics",
+  "symbol_profile": "world",
+  "rom_sha256": "b502c5264446e7bc294b575c74e13d687970470dbbbe2774f8c3f2da75bea7ed",
+  "emulator": "Mesen 2.1.1 (containerised, reference configuration)",
+  "evidence_class": "emulation-verified, authentic execution",
+  "meta": {
+    "mode": "authentic",
+    "frame_budget": "60000",
+    "ppu_tile_plank_l": "ffffffffffffffffff81ff81ff81ff81",
+    "ppu_tile_rail_l": "ffffff007e007e00ff8100ff81ff81ff",
+    "ppu_tile_bank_dry": "ffffffffffffffffddbbde77dbb7dd6b",
+    "ppu_tile_grass_a": "ffefffbefffbff7d0010004100040082",
+    "ppu_tiles_compared": "4",
+    "moved_bridge_crossed": "4",
+    "water_blocks_north": "true",
+    "water_blocks_south": "true",
+    "old_row_blocked": "true",
+    "route_steps_walked": "31",
+    "interior_at": "8,13",
+    "returned_at": "23,12",
+    "failures": "0",
+    "mode_final": "authentic",
+    "mutating_calls": "0",
+    "frames": "1555",
+    "checks": "36"
+  },
+  "report_lines": [
+    "PASS boots on Period I (got 0, want 0)",
+    "PASS spawns at the authored column (got 3, want 3)",
+    "PASS spawns at the authored row (got 12, want 12)",
+    "PASS rendering is enabled",
+    "PASS PPU background tile 12 is the pattern the editor drew for 'plank_l' (got ffffffffffffffffff81ff81ff81ff81, want ffffffffffffffffff81ff81ff81ff81)",
+    "PASS PPU background tile 14 is the pattern the editor drew for 'rail_l' (got ffffff007e007e00ff8100ff81ff81ff, want ffffff007e007e00ff8100ff81ff81ff)",
+    "PASS PPU background tile 10 is the pattern the editor drew for 'bank_dry' (got ffffffffffffffffddbbde77dbb7dd6b, want ffffffffffffffffddbbde77dbb7dd6b)",
+    "PASS PPU background tile 1 is the pattern the editor drew for 'grass_a' (got ffefffbefffbff7d0010004100040082, want ffefffbefffbff7d0010004100040082)",
+    "PASS at least one tile pattern was compared",
+    "INFO screenshot map3-boot: 2944 bytes PNG",
+    "PASS reached Period II with the map selector",
+    "PASS Period II is loaded (got 1, want 1)",
+    "PASS Period II spawns at the authored column (got 3, want 3)",
+    "PASS Period II spawns at the authored row (got 12, want 12)",
+    "PASS moved_bridge: reached the west bank at row 7",
+    "PASS TRAVERSAL: the moved bridge carries the player across all four river columns on row 7 (got 4, want 4)",
+    "INFO screenshot map3-moved-bridge: 4710 bytes PNG",
+    "PASS standing on the moved bridge (got 7, want 7)",
+    "PASS WATER COLLISION: a step north off the bridge is refused",
+    "PASS WATER COLLISION: a step south off the bridge is refused",
+    "PASS reached the west bank at the OLD bridge row",
+    "PASS the old row 12 is water now and refuses the step",
+    "INFO screenshot map3-old-row-blocked: 4719 bytes PNG",
+    "PASS back to Period I to reload Period II cleanly",
+    "PASS Period II reloaded at its spawn",
+    "PASS standing at the spawn column (got 3, want 3)",
+    "PASS standing at the spawn row (got 12, want 12)",
+    "PASS the driver supplied an analysed route",
+    "PASS every step of the analysed route was walkable on hardware (got 31, want 31)",
+    "INFO screenshot map3-at-the-door: 3666 bytes PNG",
+    "PASS TRANSITION: the mill door enters the interior (got 3, want 3)",
+    "PASS rendering is on after the transition",
+    "INFO screenshot map3-interior: 3033 bytes PNG",
+    "PASS TRANSITION: the return door comes back to Period II (got 1, want 1)",
+    "PASS on the authored return row (got 12, want 12)",
+    "INFO screenshot map3-returned: 3670 bytes PNG"
+  ],
+  "checks": 30,
+  "failures": [],
+  "blobs": {
+    "map3-at-the-door": {
+      "bytes": 3666,
+      "crc32": "FAF52D70"
+    },
+    "map3-boot": {
+      "bytes": 2944,
+      "crc32": "A63A422B"
+    },
+    "map3-interior": {
+      "bytes": 3033,
+      "crc32": "B8086669"
+    },
+    "map3-moved-bridge": {
+      "bytes": 4710,
+      "crc32": "E32A56ED"
+    },
+    "map3-old-row-blocked": {
+      "bytes": 4719,
+      "crc32": "E64B6622"
+    },
+    "map3-returned": {
+      "bytes": 3670,
+      "crc32": "C1754478"
+    }
+  },
+  "transport_problems": [],
+  "nvram_seeded_sha256": null,
+  "nvram_result_sha256": "9f1dcbc35c350d6027f98be0f5c8b43b42ca52b7604459c0c42be3aa88913d47",
+  "sram_channel": null
+}

@@ -333,7 +333,7 @@ def staged_export(write_fn, resource_root, engine: EngineRef, scratch=None,
                   allow_destructive: bool = False,
                   shared_policy: str = "refuse", label: str = "",
                   fail_at=None, allow_source_drift: bool = False,
-                  gates=None) -> dict:
+                  allow_cross_tree_follow: bool = False, gates=None) -> dict:
     """Stage, gate and promote. THE one write path into a resource tree.
 
     Delegates the mechanics to `nesmap.export` -- materialized staging, atomic
@@ -351,4 +351,5 @@ def staged_export(write_fn, resource_root, engine: EngineRef, scratch=None,
         gates if gates is not None
         else default_gates(engine, resource_root, allow_destructive),
         label=label, scratch=scratch, shared_policy=shared_policy,
-        fail_at=fail_at, allow_source_drift=allow_source_drift)
+        fail_at=fail_at, allow_source_drift=allow_source_drift,
+        allow_cross_tree_follow=allow_cross_tree_follow)

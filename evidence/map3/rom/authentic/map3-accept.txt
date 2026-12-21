@@ -1,0 +1,36 @@
+PASS boots on Period I (got 0, want 0)
+PASS spawns at the authored column (got 3, want 3)
+PASS spawns at the authored row (got 12, want 12)
+PASS rendering is enabled
+PASS PPU background tile 12 is the pattern the editor drew for 'plank_l' (got ffffffffffffffffff81ff81ff81ff81, want ffffffffffffffffff81ff81ff81ff81)
+PASS PPU background tile 14 is the pattern the editor drew for 'rail_l' (got ffffff007e007e00ff8100ff81ff81ff, want ffffff007e007e00ff8100ff81ff81ff)
+PASS PPU background tile 10 is the pattern the editor drew for 'bank_dry' (got ffffffffffffffffddbbde77dbb7dd6b, want ffffffffffffffffddbbde77dbb7dd6b)
+PASS PPU background tile 1 is the pattern the editor drew for 'grass_a' (got ffefffbefffbff7d0010004100040082, want ffefffbefffbff7d0010004100040082)
+PASS at least one tile pattern was compared
+INFO screenshot map3-boot: 2944 bytes PNG
+PASS reached Period II with the map selector
+PASS Period II is loaded (got 1, want 1)
+PASS Period II spawns at the authored column (got 3, want 3)
+PASS Period II spawns at the authored row (got 12, want 12)
+PASS moved_bridge: reached the west bank at row 7
+PASS TRAVERSAL: the moved bridge carries the player across all four river columns on row 7 (got 4, want 4)
+INFO screenshot map3-moved-bridge: 4710 bytes PNG
+PASS standing on the moved bridge (got 7, want 7)
+PASS WATER COLLISION: a step north off the bridge is refused
+PASS WATER COLLISION: a step south off the bridge is refused
+PASS reached the west bank at the OLD bridge row
+PASS the old row 12 is water now and refuses the step
+INFO screenshot map3-old-row-blocked: 4719 bytes PNG
+PASS back to Period I to reload Period II cleanly
+PASS Period II reloaded at its spawn
+PASS standing at the spawn column (got 3, want 3)
+PASS standing at the spawn row (got 12, want 12)
+PASS the driver supplied an analysed route
+PASS every step of the analysed route was walkable on hardware (got 31, want 31)
+INFO screenshot map3-at-the-door: 3666 bytes PNG
+PASS TRANSITION: the mill door enters the interior (got 3, want 3)
+PASS rendering is on after the transition
+INFO screenshot map3-interior: 3033 bytes PNG
+PASS TRANSITION: the return door comes back to Period II (got 1, want 1)
+PASS on the authored return row (got 12, want 12)
+INFO screenshot map3-returned: 3670 bytes PNG

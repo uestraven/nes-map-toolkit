@@ -537,7 +537,7 @@ def a_stale_proposal_can_be_forced_and_says_so(ctx):
     doc.paint(2, 2, "T")
     report = proposal.apply(prop, doc, force=True)
     ok(report["forced"], "a forced application must record that it was forced")
-    ok("forced" in doc.history()[-1], doc.history())
+    ok("forced" in doc.history_entries()[-1], doc.history_entries())
 
 
 @test

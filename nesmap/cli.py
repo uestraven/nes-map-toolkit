@@ -467,6 +467,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = with_root(sub.add_parser("edit", help="the visual editor"))
     p.add_argument("--map", help="open this map")
+    p.add_argument("--drafts", help="where a refused save may write a draft "
+                                    "(default: <root>-drafts beside the tree)")
     p.set_defaults(fn=cmd_edit)
     return ap
 

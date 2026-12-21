@@ -11,7 +11,7 @@
     {
       "step": "the canvas is realised",
       "ok": true,
-      "detail": "527x744"
+      "detail": "414x675"
     },
     {
       "step": "the requested map is open",
@@ -19,7 +19,7 @@
       "detail": "watermill_ii"
     },
     {
-      "step": "the brush palette was built",
+      "step": "the illustrated metatile browser was built",
       "ok": true,
       "detail": "14 brushes"
     },
@@ -69,9 +69,9 @@
       "detail": ""
     },
     {
-      "step": "the report pane shows a finding count",
+      "step": "the diagnostics list is populated",
       "ok": true,
-      "detail": ""
+      "detail": "2 row(s)"
     },
     {
       "step": "captured the report pane",

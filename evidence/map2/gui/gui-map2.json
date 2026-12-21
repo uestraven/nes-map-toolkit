@@ -76,7 +76,7 @@
     {
       "step": "and it is OUTSIDE the live resources",
       "ok": true,
-      "detail": "/tmp/nesmap-map2-gui-qz5myxtn/drafts/watermill_i-e89b706317753b48"
+      "detail": "/tmp/nesmap-map2-gui-7opf2bob/drafts/watermill_i-e89b706317753b48"
     },
     {
       "step": "the destructive dialog does NOT appear: validation refuses first",
@@ -271,7 +271,7 @@
     {
       "step": "the compound save was not refused",
       "ok": true,
-      "detail": "asked=['This save deletes authored content'] errors=[] first=DESTRUCTIVE EDIT REFUSED -- nothing was written:\n  [ERROR LEGEND_REMAPPED] watermill_iii: legend entry 'W' was repointed from 'riverbank' to 'riverbank_weathered', which changes what 44 already-painte"
+      "detail": "asked=[] errors=[] first="
     },
     {
       "step": "the artwork is saved",
@@ -304,9 +304,14 @@
       "detail": ""
     },
     {
-      "step": "the compound edit is ONE history entry",
+      "step": "the compound edit was ONE history entry",
       "ok": true,
       "detail": "['local copy bank_dry -> bank_dry_weathered for watermill_iii']"
+    },
+    {
+      "step": "and the save cleared the timeline, as MAP-3 requires",
+      "ok": true,
+      "detail": ""
     }
   ],
   "failed": 0,

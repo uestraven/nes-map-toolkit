@@ -136,7 +136,7 @@ def main() -> int:
     doc.undo()
     print(f"  undo the hand edit again so the saved map is the proposal alone; "
           f"revision {doc.revision}")
-    print(f"  history: {doc.history()}")
+    print(f"  history: {doc.history_entries()}")
 
     def validate_with_doc():
         merged = [m if m["name"] != doc.name else engineio.strip_private(doc.map)

@@ -166,14 +166,18 @@ def tree_hashes(root, skip=(JOURNAL_DIR,)) -> dict:
 
 
 def shared_paths(root, candidates) -> dict:
-    """`{relative path: link target}` for every candidate that is, or sits
-    under, a symlink.
+    """For every candidate that is, or sits under, a symlink: which link, and
+    what it points at.
 
-    THE LEAF IS NOT THE ONLY PLACE A LINK CAN BE. `battle/` is a symlinked
-    DIRECTORY, so `battle/battle.json` is not itself a link and still resolves
-    into another tree. A shared check that only tested the final component
-    would have let a write through it, which is exactly the failure this
-    module exists to prevent.
+    `{rel: {"link": <rel path of the linked component>, "target": <resolved>,
+            "is_leaf": bool}}`
+
+    THE LEAF IS NOT THE ONLY PLACE A LINK CAN BE, and MAP-3's R1 is what
+    happens when only the leaf is checked. `battle/` and `tiles/` can be
+    symlinked DIRECTORIES: `tiles/tile` is not itself a link and still resolves
+    into another tree, so replacing it writes through the parent. The FIRST
+    linked component on the path is the one that has to be dealt with, so that
+    is what this reports.
     """
     root = pathlib.Path(root)
     out = {}
@@ -182,39 +186,178 @@ def shared_paths(root, candidates) -> dict:
         for i in range(1, len(parts) + 1):
             here = root.joinpath(*parts[:i])
             if here.is_symlink():
-                out[rel] = str(pathlib.Path(os.readlink(here)))
+                out[rel] = {
+                    "link": str(pathlib.Path(*parts[:i])),
+                    "raw_target": str(pathlib.Path(os.readlink(here))),
+                    "target": str(here.resolve()),
+                    "is_leaf": i == len(parts),
+                }
                 break
     return out
 
 
+def localize(root, link_rel: str, journal: "Journal" = None) -> dict:
+    """Replace a symlink with this tree's OWN independent copy of its contents.
+
+    THIS IS MAP-3's R1 FIX. A `localize` policy that only rewrote a linked LEAF
+    left a linked PARENT in place, and every later write beneath it went
+    straight through into the shared original. So the LINK ITSELF is replaced:
+
+      * a linked FILE becomes a real file holding the same bytes;
+      * a linked DIRECTORY becomes a real directory holding copies of
+        EVERYTHING the target held -- siblings intact, which matters because
+        `tiles/` may hold twenty sheets and only one is being edited.
+
+    The swap is done so an interruption is recoverable: the replacement is
+    built under a temporary name, the LINK is renamed aside, the replacement is
+    renamed into place, and only then is the old link removed. A journal entry
+    records both names, so `recover` can put the link back if the sequence was
+    cut in the middle.
+
+    A directory cannot be `os.replace`d onto a symlink -- `rename(2)` refuses a
+    directory onto a non-directory with ENOTDIR -- which is why the link is
+    moved out of the way first rather than overwritten.
+    """
+    root = pathlib.Path(root)
+    link = root / link_rel
+    if not link.is_symlink():
+        return {"localized": False, "reason": "not a symlink"}
+    target = link.resolve()
+    if not target.exists():
+        raise ExportError(f"{link}: symlink to {os.readlink(link)} does not "
+                          f"resolve; refusing to localize a broken link")
+
+    raw = os.readlink(link)
+    staging = link.parent / f"{link.name}.nesmap-localize"
+    aside = link.parent / f"{link.name}.nesmap-oldlink"
+    for leftover in (staging, aside):
+        if leftover.is_symlink() or leftover.is_file():
+            leftover.unlink()
+        elif leftover.is_dir():
+            shutil.rmtree(leftover)
+
+    if target.is_dir():
+        shutil.copytree(target, staging, symlinks=False)
+    else:
+        shutil.copy2(target, staging)
+
+    if journal is not None:
+        journal.localizations.append({"link": link_rel, "raw_target": raw,
+                                      "aside": str(aside.relative_to(root)),
+                                      "staging": str(
+                                          staging.relative_to(root))})
+        journal.write()
+
+    os.rename(link, aside)          # the link is now out of the way
+    os.rename(staging, link)        # the independent copy takes its name
+    if aside.is_symlink():
+        aside.unlink()
+    if journal is not None:
+        journal.localizations[-1]["done"] = True
+        journal.write()
+    return {"localized": True, "link": link_rel, "was": raw,
+            "target": str(target),
+            "kind": "directory" if target.is_dir() else "file",
+            "entries": sorted(p.name for p in link.iterdir())
+                       if link.is_dir() else None}
+
+
 # ------------------------------------------------- atomic single write ---
 
-def atomic_write_bytes(path, data: bytes) -> None:
+#: Whether this platform can fsync a directory. Windows cannot: it has no
+#: `O_DIRECTORY` and `os.fsync` on a directory handle fails. MAP-3 D4.
+CAN_FSYNC_DIR = hasattr(os, "O_DIRECTORY")
+
+
+def fsync_dir(path) -> bool:
+    """Flush a directory entry. Returns whether it actually happened.
+
+    WITHOUT THIS, A CRASH CAN LOSE THE RENAME ITSELF -- the new file exists and
+    the directory still names the old one, which looks exactly like the write
+    never happened. It is therefore a real durability guarantee and not a
+    flourish, and it is also NOT AVAILABLE EVERYWHERE: Windows has no
+    `O_DIRECTORY` and refuses `fsync` on a directory handle. So this reports
+    what it managed rather than pretending, and `atomic_write_bytes` passes
+    that up to the caller. See `durability_note`.
+    """
+    if not CAN_FSYNC_DIR:
+        return False
+    try:
+        fd = os.open(str(path), os.O_DIRECTORY)
+    except (OSError, AttributeError):
+        return False
+    try:
+        os.fsync(fd)
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def durability_note() -> str:
+    """What this platform can and cannot promise, in one sentence."""
+    if CAN_FSYNC_DIR:
+        return ("the file and its directory entry are both fsynced, so a "
+                "completed replacement survives a crash")
+    return ("this platform cannot fsync a directory (no os.O_DIRECTORY), so "
+            "the FILE's bytes are fsynced and durable but the rename itself "
+            "is only as durable as the filesystem makes it. The replacement "
+            "is still ATOMIC -- a reader sees the old bytes or the new ones, "
+            "never a mix -- and recovery still works, because the journal is "
+            "written the same way")
+
+
+class WriteFailure(ExportError):
+    """A write failed. `after_replace` says whether the target changed.
+
+    THE DISTINCTION IS THE WHOLE POINT. A failure BEFORE the replace leaves the
+    target exactly as it was and the caller may retry freely. A failure AFTER it
+    means the new bytes are in place and only the durability flush did not
+    finish -- retrying would be harmless but the data is already there, and a
+    rollback would be undoing a write that succeeded.
+    """
+
+    def __init__(self, message, after_replace: bool):
+        super().__init__(message)
+        self.after_replace = after_replace
+
+
+def atomic_write_bytes(path, data: bytes) -> dict:
     """Replace one file with `data`, atomically, on the same filesystem.
 
     The temp file is created in the TARGET'S OWN DIRECTORY so `os.replace`
-    cannot cross a mount. Both the file and its directory are fsynced: without
-    the directory fsync the rename itself can be lost on a crash, which is the
-    failure that looks like the write never happened at all.
+    cannot cross a mount. Returns a report naming which durability steps
+    happened, because on Windows one of them cannot.
+
+    REFUSES A SYMLINKED TARGET, and refuses a target whose PARENT chain
+    contains a symlink. MAP-2 handled the first and not the second: replacing a
+    leaf beneath a linked parent still writes through the parent, which is
+    MAP-3's R1. The caller must localize the link first -- see `localize`.
     """
     path = pathlib.Path(path)
+    if path.is_symlink():
+        raise WriteFailure(
+            f"{path} is a symlink to {os.readlink(path)}; writing it would "
+            f"change another tree's file", after_replace=False)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=TMP_SUFFIX)
+    replaced = False
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, path)
+        replaced = True
         tmp = None
+    except OSError as exc:
+        raise WriteFailure(f"{path}: {exc}", after_replace=replaced) from exc
     finally:
         if tmp is not None and os.path.exists(tmp):
             os.unlink(tmp)
-    dirfd = os.open(str(path.parent), os.O_DIRECTORY)
-    try:
-        os.fsync(dirfd)
-    finally:
-        os.close(dirfd)
+    return {"path": str(path), "bytes": len(data),
+            "file_fsynced": True, "dir_fsynced": fsync_dir(path.parent)}
 
 
 # ------------------------------------------------------- the journal ----
@@ -233,6 +376,9 @@ class Journal:
     state: str = "prepared"
     started: float = dataclasses.field(default_factory=time.time)
     label: str = ""
+    #: Symlinks replaced by this tree's own copies, recorded BEFORE the swap
+    #: so an interruption mid-swap can put the link back. MAP-3 R1.
+    localizations: list = dataclasses.field(default_factory=list)
 
     @property
     def dir(self) -> pathlib.Path:
@@ -242,7 +388,7 @@ class Journal:
         self.dir.mkdir(parents=True, exist_ok=True)
         atomic_write_bytes(self.dir / JOURNAL_FILE, json.dumps({
             "state": self.state, "started": self.started, "label": self.label,
-            "entries": self.entries,
+            "entries": self.entries, "localizations": self.localizations,
         }, indent=1).encode())
 
     @classmethod
@@ -253,7 +399,8 @@ class Journal:
             return None
         data = json.loads(path.read_text())
         return cls(root=root, entries=data["entries"], state=data["state"],
-                   started=data.get("started", 0), label=data.get("label", ""))
+                   started=data.get("started", 0), label=data.get("label", ""),
+                   localizations=data.get("localizations", []))
 
     def clear(self) -> None:
         if self.dir.exists():
@@ -280,6 +427,33 @@ def recover(root, fail_at=None) -> dict:
     if j is None:
         return {"recovered": False, "action": "none", "files": []}
 
+    # ---- an interrupted LOCALIZATION comes first ----------------------
+    # The swap is: build a copy, move the link aside, move the copy into place,
+    # drop the link. Cut in the middle, the name may hold the copy with the old
+    # link still beside it, or nothing at all. Both are repaired here BEFORE
+    # any file promotion, because every later path resolves through it.
+    relinked = []
+    for loc in j.localizations:
+        if loc.get("done"):
+            continue
+        link = root / loc["link"]
+        aside = root / loc["aside"]
+        staging = root / loc["staging"]
+        if not link.exists() and not link.is_symlink():
+            # The name is empty: the link was moved aside and the copy never
+            # arrived. Put the link back -- the promotion did not happen.
+            if aside.is_symlink():
+                os.rename(aside, link)
+                relinked.append(loc["link"])
+        elif link.is_symlink() and aside.is_symlink():
+            aside.unlink()
+        if staging.is_dir():
+            shutil.rmtree(staging, ignore_errors=True)
+        elif staging.is_file() or staging.is_symlink():
+            staging.unlink()
+        if aside.is_symlink() and link.exists() and not link.is_symlink():
+            aside.unlink()
+
     touched = []
     if j.state == "prepared":
         # Nothing was replaced. Roll back is a no-op on the targets; just drop
@@ -287,6 +461,7 @@ def recover(root, fail_at=None) -> dict:
         j.clear()
         return {"recovered": True, "action": "discarded",
                 "files": [e["path"] for e in j.entries],
+                "relinked": relinked,
                 "note": ("the promotion had not begun; no live file was "
                          "touched")}
 
@@ -314,6 +489,7 @@ def recover(root, fail_at=None) -> dict:
         j.write()
         j.clear()
         return {"recovered": True, "action": "completed", "files": touched,
+                "relinked": relinked,
                 "note": "the interrupted promotion was finished forward"}
 
     j.clear()
@@ -408,9 +584,13 @@ def promote(live_root, staged_root, changed: list, label: str = "",
 
 # ----------------------------------------------------- the whole export --
 
+SHARED_POLICIES = ("refuse", "localize", "follow")
+
+
 def stage_and_promote(write_fn, live_root, gates, label: str = "",
                       scratch=None, shared_policy: str = "refuse",
-                      fail_at=None, allow_source_drift: bool = False) -> dict:
+                      fail_at=None, allow_source_drift: bool = False,
+                      allow_cross_tree_follow: bool = False) -> dict:
     """Write into a materialized copy, run every gate, then promote the bytes.
 
     `gates` is an ordered list of `(name, callable)`; each callable takes the
@@ -418,26 +598,36 @@ def stage_and_promote(write_fn, live_root, gates, label: str = "",
     export and its name is reported, so a refusal is attributed to the
     validator that produced it rather than to "the export".
 
-    `shared_policy` decides what happens when a file the export would replace
-    is a SYMLINK in the live tree -- shared artwork:
+    THREE VOCABULARIES THAT MAP-2 CONFLATED, SEPARATED HERE:
 
-      * `refuse`   (default) -- stop, and say which files are shared. The
-                   author decides; the toolkit does not decide for them.
-      * `localize` -- replace the LINK with a real file holding the new bytes.
-                   The shared original is untouched. This is MAP-2's
-                   "local copy".
-      * `follow`   -- write through the link, changing the shared original.
-                   MAP-2's "global edit". Never the default, because a global
-                   edit from a local save is the surprise this whole module
-                   exists to prevent.
+      * A GLOBAL EDIT is editing an asset that many metatiles, cells or periods
+        share, INSIDE one independent project. It is ordinary, safe and fully
+        journalled, and it is what the art panel does when it paints a tile.
+        No link is involved and `shared_policy` has nothing to say about it.
+      * A LOCAL COPY (`localize`) is giving this tree its own independent copy
+        of something it was reading through a link, so the original is left
+        alone. The LINK ITSELF is replaced -- see `localize` -- because
+        replacing a leaf beneath a linked parent still writes through the
+        parent. That was MAP-3's R1.
+      * A CROSS-TREE FOLLOW (`follow`) writes THROUGH a link into another
+        project. It is not journalled and not recoverable, because the target
+        is outside this transaction's tree: that is D9. It therefore needs
+        `allow_cross_tree_follow=True` as well as the policy, and the review
+        build does not set it.
     """
+    if shared_policy not in SHARED_POLICIES:
+        raise ExportError(
+            f"unknown shared_policy {shared_policy!r}; expected one of "
+            f"{', '.join(SHARED_POLICIES)}. An unrecognised policy must not "
+            f"fall through to a default that writes")
+
     live_root = pathlib.Path(live_root)
     recovery = recover(live_root)
 
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="nesmap-export-", dir=scratch))
     try:
         staged = tmp / live_root.name
-        mat = materialize(live_root, staged)
+        materialize(live_root, staged)
         before = tree_hashes(live_root)
 
         write_fn(staged)
@@ -452,45 +642,70 @@ def stage_and_promote(write_fn, live_root, gates, label: str = "",
                                  f"the live resource tree was NOT modified")}
 
         after = tree_hashes(staged)
-        changed = sorted(k for k in after if before.get(k) != after[k])
+        # ADDED, MODIFIED AND REMOVED ARE THREE DIFFERENT THINGS and MAP-2
+        # reported only two. A new resource is not a change to an old one: the
+        # destructive gate judges them differently and a reader of the result
+        # needs to know which happened.
+        added = sorted(k for k in after if k not in before)
+        modified = sorted(k for k in after
+                          if k in before and before[k] != after[k])
         removed = sorted(k for k in before if k not in after)
+        changed = sorted(added + modified)
         if removed:
             return {"ok": False, "promoted": False, "stage": "staging",
                     "stderr": (f"the staged tree is missing {len(removed)} "
                                f"file(s) the live tree has: "
                                f"{', '.join(removed[:6])}. Promotion only "
-                               f"replaces files; it does not delete them"),
-                    "stdout": "", "staged_root": str(staged),
-                    "recovery": recovery}
+                               f"adds and replaces files; it does not delete "
+                               f"them"),
+                    "stdout": "", "removed": removed,
+                    "staged_root": str(staged), "recovery": recovery}
         if not changed:
             return {"ok": True, "promoted": False, "stage": "complete",
-                    "stderr": "", "stdout": "", "changed": [],
+                    "stderr": "", "stdout": "", "changed": [], "added": [],
+                    "modified": [], "removed": [],
                     "staged_root": str(staged), "recovery": recovery,
                     "note": "nothing changed, so nothing was promoted"}
 
-        # ---- shared artwork: a link is a decision, not a detail ----------
+        # ---- a link on the path is a decision, not a detail --------------
         shared_map = shared_paths(live_root, changed)
         shared = sorted(shared_map)
+        links = sorted({v["link"] for v in shared_map.values()})
         if shared and shared_policy == "refuse":
             return {"ok": False, "promoted": False, "stage": "shared",
                     "stderr": (
-                        "SHARED ARTWORK. These paths are symlinks in this "
-                        "resource tree, so writing them would change art other "
-                        "trees read:\n"
-                        + "\n".join(f"  {rel} -> {shared_map[rel]}"
-                                    for rel in shared)
-                        + "\n  Choose a LOCAL COPY (replace the link with this "
-                          "tree's own file, leaving the original alone) or a "
-                          "GLOBAL EDIT (write through, changing it for every "
-                          "tree)."),
-                    "stdout": "", "shared": shared,
+                        "SHARED RESOURCES. These paths resolve through a "
+                        "symlink, so writing them would change another "
+                        "project's files:\n"
+                        + "\n".join(
+                            f"  {rel}  (via the link {shared_map[rel]['link']}"
+                            f" -> {shared_map[rel]['raw_target']})"
+                            for rel in shared)
+                        + "\n  Choose a LOCAL COPY -- this tree takes its own "
+                          "independent copy of "
+                        + ", ".join(links)
+                        + ", leaving the original alone -- or a CROSS-TREE "
+                          "FOLLOW, which writes into the other project and is "
+                          "NOT recoverable."),
+                    "stdout": "", "shared": shared, "links": links,
+                    "staged_root": str(staged), "recovery": recovery}
+        if shared and shared_policy == "follow" and not allow_cross_tree_follow:
+            return {"ok": False, "promoted": False, "stage": "shared",
+                    "stderr": (
+                        "CROSS-TREE FOLLOW IS DISABLED. Writing through "
+                        + ", ".join(links)
+                        + " would modify another project, and this "
+                          "transaction cannot journal a file outside its own "
+                          "tree -- so an interruption would not be "
+                          "recoverable (D9). Use a LOCAL COPY, or enable "
+                          "cross-tree follow deliberately."),
+                    "stdout": "", "shared": shared, "links": links,
                     "staged_root": str(staged), "recovery": recovery}
 
         # ---- did the source move under us while we validated? ------------
         if not allow_source_drift:
             now = tree_hashes(live_root)
-            drift = sorted(k for k in before
-                           if now.get(k) != before[k])
+            drift = sorted(k for k in before if now.get(k) != before[k])
             if drift:
                 return {"ok": False, "promoted": False, "stage": "source_drift",
                         "stderr": (
@@ -502,24 +717,56 @@ def stage_and_promote(write_fn, live_root, gates, label: str = "",
                         "stdout": "", "drift": drift,
                         "staged_root": str(staged), "recovery": recovery}
 
+        cross_tree = []
         if shared and shared_policy == "follow":
-            # A global edit writes through the link deliberately, so it is NOT
-            # part of the atomic set -- the target is another tree's file and
-            # this transaction cannot journal it. Each is written atomically on
-            # its own and named in the result.
+            # Deliberate, enabled, and OUTSIDE the transaction: the target is
+            # another tree's file and cannot be journalled here. Each write is
+            # atomic on its own and every one is named in the result.
             for rel in shared:
                 real = (live_root / rel).resolve()
                 atomic_write_bytes(real, (staged / rel).read_bytes())
+                cross_tree.append(str(real))
 
-        promote_set = [rel for rel in changed
-                       if not (shared_policy == "follow" and rel in shared)]
+        localized = []
+        promote_set = list(changed)
+        if shared and shared_policy == "localize":
+            # ---- THE MAP-3 R1 FIX -----------------------------------------
+            # Replace the LINK, not the leaf, and do it inside the journal so
+            # an interruption can put the link back. Afterwards every path
+            # beneath it is an ordinary local file and promotion is ordinary.
+            j = Journal(root=live_root, entries=[],
+                        label=f"{label} (localize)")
+            j.clear()
+            j.write()
+            try:
+                for link_rel in links:
+                    localized.append(localize(live_root, link_rel, j))
+            finally:
+                j.clear()
+            still = shared_paths(live_root, changed)
+            if still:
+                return {"ok": False, "promoted": False, "stage": "shared",
+                        "stderr": (
+                            "localization did not detach every path: "
+                            + ", ".join(sorted(still))
+                            + ". Refusing to promote rather than write through "
+                              "a link"),
+                        "stdout": "", "shared": sorted(still),
+                        "staged_root": str(staged), "recovery": recovery}
+        elif shared and shared_policy == "follow":
+            promote_set = [rel for rel in changed if rel not in shared]
+
         result = promote(live_root, staged, promote_set, label=label,
                          fail_at=fail_at)
         return {"ok": True, "promoted": True, "stage": "complete",
-                "stderr": "", "stdout": "", "changed": changed,
-                "shared": shared, "shared_policy": shared_policy,
+                "stderr": "", "stdout": "",
+                "changed": changed, "added": added, "modified": modified,
+                "removed": removed,
+                "shared": shared, "links": links,
+                "shared_policy": shared_policy,
+                "localized": localized, "cross_tree_writes": cross_tree,
                 "promoted_files": result["promoted"],
-                "global_edits": shared if shared_policy == "follow" else [],
+                "durability": durability_note(),
                 "staged_root": str(staged), "recovery": recovery,
                 "hashes": {k: after[k] for k in changed}}
     finally:

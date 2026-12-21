@@ -1,0 +1,387 @@
+{
+  "display": ":99",
+  "tk_version": "8.6",
+  "python": "3.10.12",
+  "platform": "linux",
+  "can_fsync_dir": true,
+  "durability": "the file and its directory entry are both fsynced, so a completed replacement survives a crash",
+  "steps": [
+    {
+      "step": "Period II is open",
+      "ok": true,
+      "detail": "watermill_ii"
+    },
+    {
+      "step": "the period selector shows which period this is",
+      "ok": true,
+      "detail": "2: watermill_ii"
+    },
+    {
+      "step": "and offers all three periods of the place",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the illustrated metatile browser is populated",
+      "ok": true,
+      "detail": "15 brushes"
+    },
+    {
+      "step": "captured the editor on Period II",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "native scale",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "fit map chose 1x",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "zoom to 3x",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "captured every overlay at 3x",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the view is scrolled",
+      "ok": true,
+      "detail": "canvasx(0)=384.0"
+    },
+    {
+      "step": "the coordinate readout is right when zoomed AND scrolled",
+      "ok": true,
+      "detail": "( 20, 19)  '.' grass  open"
+    },
+    {
+      "step": "eyedropper picked up the cell under the cursor at 3x",
+      "ok": true,
+      "detail": "brush 'H'"
+    },
+    {
+      "step": "a pencil DRAG painted the whole stroke",
+      "ok": true,
+      "detail": "[3, 4, 5, 6, 7]"
+    },
+    {
+      "step": "and it is ONE history entry",
+      "ok": true,
+      "detail": "['paint 9 cells (hand)']"
+    },
+    {
+      "step": "one undo took the stroke back",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "a rectangle filled its box",
+      "ok": true,
+      "detail": "25 cells"
+    },
+    {
+      "step": "as ONE entry",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "contiguous fill from the CLICKED cell spread",
+      "ok": true,
+      "detail": "288 cells now hold ','"
+    },
+    {
+      "step": "including the seed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "and it did not cross the river or the path",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "undone",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "a selection was made",
+      "ok": true,
+      "detail": [
+        18,
+        14,
+        20,
+        15
+      ]
+    },
+    {
+      "step": "copied a 3x2 block",
+      "ok": true,
+      "detail": "3x2 block from watermill_ii"
+    },
+    {
+      "step": "and the block differs from where it is going",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "paste is previewing, not committed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "captured the paste preview",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "Escape cancelled the paste and the selection",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "and nothing was written to the document",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "a committed paste did change the map",
+      "ok": true,
+      "detail": "clip=[['.', '.', '.'], ['F', 'F', 'F']] target=['.', '.', '.']"
+    },
+    {
+      "step": "as ONE entry",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "back to the saved state before acceptance",
+      "ok": true,
+      "detail": "saved"
+    },
+    {
+      "step": "the bridge is painted on row 7",
+      "ok": true,
+      "detail": "'HHHH'"
+    },
+    {
+      "step": "and row 12 is water again",
+      "ok": true,
+      "detail": "'W~~W'"
+    },
+    {
+      "step": "the route to the un-moved landmark now fails",
+      "ok": true,
+      "detail": "['ROUTE_UNREACHABLE']"
+    },
+    {
+      "step": "captured the editor refusing the un-moved landmark",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "moved bridge_west deliberately",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "moving the landmarks with the terrain clears it",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "step": "all 2 required routes walk",
+      "ok": true,
+      "detail": "[('landmark:mill_door', 31), ('landmark:bridge_west', 16)]"
+    },
+    {
+      "step": "and the walk to the mill door is longer via row 7",
+      "ok": true,
+      "detail": "31 steps"
+    },
+    {
+      "step": "captured the route overlay",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "undone all the way back to the saved state",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the bridge is on row 12 again",
+      "ok": true,
+      "detail": "'HHHH'"
+    },
+    {
+      "step": "redo put it back on row 7",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "landmark included",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the save passed every gate",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "step": "and cleared the unsaved state",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "ONLY Period II was written",
+      "ok": true,
+      "detail": "['maps/watermill_ii.json']"
+    },
+    {
+      "step": "closing and reopening the map shows the saved change",
+      "ok": true,
+      "detail": "a8b18a197c9b53db -> a8b18a197c9b53db"
+    },
+    {
+      "step": "the moved bridge is still there after reopening",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the timeline was cleared by the save: every recorded 'before' referred to bytes that are no longer on disk",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "captured after save and reopen",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "watermill_i is byte-identical",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "watermill_iii is byte-identical",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "mill_interior is byte-identical",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "Period I open",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "Period I's only crossing is gone",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the save is REFUSED, attributed to the validator",
+      "ok": true,
+      "detail": "[\"Refused by the toolkit's validator -- nothing was written\"]"
+    },
+    {
+      "step": "with the accurate diagnostic",
+      "ok": true,
+      "detail": "[ERROR ROUTE_UNREACHABLE] watermill_i cell (23,11): REQUIRED route from spawn (3,12) to landmark:mil"
+    },
+    {
+      "step": "EVERY live hash unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "and the edits are retained",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "a labelled draft was written outside the tree",
+      "ok": true,
+      "detail": "['watermill_i-e89b706317753b48']"
+    },
+    {
+      "step": "and it is clearly labelled",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "captured the refusal",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "selecting the diagnostic reported its cell",
+      "ok": true,
+      "detail": "ROUTE_UNREACHABLE at (23,11): REQUIRED route from spawn (3,12) to landmark:mill_door (23,11) cannot be walked. 330 metatiles are r"
+    },
+    {
+      "step": "undone back to the legal crossing",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "Period I is back to its authored bytes",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the pixel fill marked the artwork dirty",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "and went on the SHARED timeline",
+      "ok": true,
+      "detail": "['fill plank_l from (1,1) with index 3 (6 px)']"
+    },
+    {
+      "step": "seeded at the clicked pixel, not (0,0) -- D10",
+      "ok": true,
+      "detail": "['fill plank_l from (1,1) with index 3 (6 px)']"
+    },
+    {
+      "step": "captured the pixel fill",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the artwork save passed the same gates",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "step": "the tile sheet was written through the same save path",
+      "ok": true,
+      "detail": "['tiles/watermill.tiles']"
+    },
+    {
+      "step": "and the artwork is saved",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "captured after the art save",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "failed": 0,
+  "result": "PASS"
+}

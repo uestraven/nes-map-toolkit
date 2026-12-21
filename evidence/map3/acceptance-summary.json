@@ -1,0 +1,32 @@
+{
+  "engine": {
+    "root": "/local/home/paulcoh/workplace/jrpg-engine",
+    "config": "/local/home/paulcoh/workplace/jrpg-engine/config/engine-demo.json",
+    "revision": "2e746a18a67477fde58863e6c1812efd7851c316",
+    "describe": "m2f5-complete-21-g2e746a1",
+    "branch": "m2f6-resonance",
+    "dirty": false,
+    "ahead_of_origin_main": 21
+  },
+  "rom_sha256": "b502c5264446e7bc294b575c74e13d687970470dbbbe2774f8c3f2da75bea7ed",
+  "modified": [
+    "maps/watermill_ii.json",
+    "tiles/watermill.tiles"
+  ],
+  "added": [],
+  "durability": "the file and its directory entry are both fsynced, so a completed replacement survives a crash",
+  "untouched": {
+    "watermill_i": true,
+    "watermill_iii": true,
+    "mill_interior": true
+  },
+  "ppu_tiles": [
+    "plank_l:12:ffffffffffffffffff81ff81ff81ff81",
+    "rail_l:14:ffffff007e007e00ff8100ff81ff81ff",
+    "bank_dry:10:ffffffffffffffffddbbde77dbb7dd6b",
+    "grass_a:1:ffefffbefffbff7d0010004100040082"
+  ],
+  "analysed_route": "rrrrrrrrrruuuuurrrrrrrdddddrrru",
+  "analysed_route_steps": 31,
+  "result": "PASS"
+}

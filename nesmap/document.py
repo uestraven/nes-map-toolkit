@@ -36,19 +36,101 @@ def revision(authored: dict) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
+class History:
+    """ONE undo timeline for map edits AND artwork edits.
+
+    MAP-2 gave the map document and the art panel a stack each, so undo after
+    "paint a tile, then paint a cell" took back whichever the focused window
+    owned -- and the author has no idea which that is. MAP-3 requires undo
+    consistency across art and map edits, so both push here and `undo` walks
+    the single sequence in the order things actually happened.
+
+    An edit is opaque to this class: it only has to know how to apply and
+    revert itself. That is what lets one entry cover a tile, the tile list, the
+    metatile list and several map legends at once -- the compound local-copy
+    operation -- as a single step.
+    """
+
+    def __init__(self, limit: int = 500):
+        self._undo = []
+        self._redo = []
+        self.limit = limit
+        self._listeners = []
+
+    def listen(self, fn) -> None:
+        """Called after every push, undo, redo or clear."""
+        self._listeners.append(fn)
+
+    def _notify(self):
+        for fn in self._listeners:
+            fn()
+
+    def push(self, edit) -> None:
+        edit.apply_fn()
+        self._undo.append(edit)
+        if len(self._undo) > self.limit:
+            del self._undo[0]
+        self._redo.clear()
+        self._notify()
+
+    @property
+    def can_undo(self) -> bool:
+        return bool(self._undo)
+
+    @property
+    def can_redo(self) -> bool:
+        return bool(self._redo)
+
+    def undo(self):
+        if not self._undo:
+            return None
+        edit = self._undo.pop()
+        edit.revert_fn()
+        self._redo.append(edit)
+        self._notify()
+        return edit
+
+    def redo(self):
+        if not self._redo:
+            return None
+        edit = self._redo.pop()
+        edit.apply_fn()
+        self._undo.append(edit)
+        self._notify()
+        return edit
+
+    def clear(self) -> None:
+        self._undo.clear()
+        self._redo.clear()
+        self._notify()
+
+    def entries(self) -> list:
+        return [str(e) for e in self._undo]
+
+    def pending(self) -> list:
+        return [str(e) for e in reversed(self._redo)]
+
+
 class Edit:
     """One reversible change, with enough recorded to undo it exactly."""
 
-    __slots__ = ("kind", "label", "apply_fn", "revert_fn", "cells", "source")
+    __slots__ = ("kind", "label", "apply_fn", "revert_fn", "cells", "source",
+                 "scope")
 
     def __init__(self, kind, label, apply_fn, revert_fn, cells=(),
-                 source="hand"):
+                 source="hand", scope=None):
         self.kind = kind
         self.label = label
         self.apply_fn = apply_fn
         self.revert_fn = revert_fn
         self.cells = tuple(cells)
         self.source = source            # "hand" | "proposal" | "import"
+        # WHICH DOCUMENT THIS EDIT BELONGS TO. An edit's closures mutate the
+        # object they were made from, so undoing a map edit while a DIFFERENT
+        # map is open would silently rewrite a document nobody is looking at.
+        # The editor reads this and switches back first. `None` means the edit
+        # belongs to no particular map -- artwork, for instance.
+        self.scope = scope
 
     def __str__(self):
         return f"{self.label} ({self.source})"
@@ -62,12 +144,15 @@ class MapDocument:
     have said it was.
     """
 
-    def __init__(self, authored: dict, tileset: dict, path=None):
+    def __init__(self, authored: dict, tileset: dict, path=None,
+                 history: History = None):
         self.map = authored
         self.tileset = tileset
         self.path = path or authored.get("_source_path")
-        self._undo = []
-        self._redo = []
+        # A SHARED timeline when one is supplied, a private one otherwise, so
+        # the headless tests and the CLI keep working unchanged while the
+        # editor gives every window the same history.
+        self.history = history if history is not None else History()
         self._saved_revision = revision(authored)
         self._mt_index = {mt["name"]: i
                           for i, mt in enumerate(tileset["metatiles"])}
@@ -122,9 +207,7 @@ class MapDocument:
 
     # ------------------------------------------------------------- edits --
     def _commit(self, edit: Edit) -> None:
-        edit.apply_fn()
-        self._undo.append(edit)
-        self._redo.clear()
+        self.history.push(edit)
 
     def paint(self, x: int, y: int, ch: str, source="hand") -> bool:
         """Set one cell's legend character. Returns False if it was already it.
@@ -154,7 +237,7 @@ class MapDocument:
         def undo(): self.map["rows"][y] = before
 
         self._commit(Edit("paint", f"paint ({x},{y}) {before[x]!r}->{ch!r}",
-                          do, undo, [(x, y)], source))
+                          do, undo, [(x, y)], source, scope=self.name))
         return True
 
     def paint_many(self, cells, source="hand") -> int:
@@ -185,7 +268,8 @@ class MapDocument:
         def undo(): self.map["rows"] = list(rows_before)
 
         self._commit(Edit("paint_many", f"paint {len(changes)} cells", do,
-                          undo, [(x, y) for x, y, _ in changes], source))
+                          undo, [(x, y) for x, y, _ in changes], source,
+                          scope=self.name))
         return len(changes)
 
     def set_field(self, key: str, value, source="hand") -> None:
@@ -207,7 +291,8 @@ class MapDocument:
             else:
                 self.map.pop(key, None)
 
-        self._commit(Edit("field", f"set {key}", do, undo, (), source))
+        self._commit(Edit("field", f"set {key}", do, undo, (), source,
+                          scope=self.name))
 
     def set_landmark(self, lid: str, at, source="hand") -> None:
         meta = copy.deepcopy(periods.editor_meta(self.map))
@@ -217,30 +302,22 @@ class MapDocument:
     # ----------------------------------------------------- undo and redo --
     @property
     def can_undo(self) -> bool:
-        return bool(self._undo)
+        return self.history.can_undo
 
     @property
     def can_redo(self) -> bool:
-        return bool(self._redo)
+        return self.history.can_redo
 
     def undo(self):
-        if not self._undo:
-            return None
-        edit = self._undo.pop()
-        edit.revert_fn()
-        self._redo.append(edit)
-        return edit
+        return self.history.undo()
 
     def redo(self):
-        if not self._redo:
-            return None
-        edit = self._redo.pop()
-        edit.apply_fn()
-        self._undo.append(edit)
-        return edit
+        return self.history.redo()
 
-    def history(self) -> list:
-        return [str(e) for e in self._undo]
+    def history_entries(self) -> list:
+        """The shared timeline. Kept as a method named like the old one so
+        existing callers read the SAME history the editor shows."""
+        return self.history.entries()
 
     # ------------------------------------------------------------- save ---
     def save(self, path=None) -> dict:
@@ -256,6 +333,5 @@ class MapDocument:
         the state it was recorded against.
         """
         self.map = engineio.load_map(self.path)
-        self._undo.clear()
-        self._redo.clear()
+        self.history.clear()
         self._saved_revision = revision(self.map)

@@ -1,0 +1,92 @@
+{
+  "$comment": "Character definitions for the M2-C persistent party state. ORIGINAL WORK, game-owned content per decision record 0002: the ENGINE compiles whatever roster a resource root supplies, and these particular four are demonstration content for the 30-60 minute demo game. They establish no story, and the names are deliberately plain engineering names rather than characters.",
+  "$scope_comment": "Assignment 019 \u00a74 forbids finalizing combat formulas, equipment effects, status mechanics and progression curves. So a definition carries a STARTING value for each mutable field and NOTHING ELSE -- no growth curve, no equipment effect table, no status duration. A future assignment adds those; nothing here presumes their shape.",
+  "name": "roster",
+  "$name_comment": "Names are drawn with the M2-B production text renderer, whose repertoire is ASCII 32-94: upper case, digits, space and the punctuation between them. There is no lower case glyph. NAME_MAX is fixed at 8 so the table has a constant stride; a shorter name is padded with spaces by the generator, not at runtime.",
+  "$starting_party_comment": "Which characters a new session begins with, in slot order. FOUR SINCE M2-D, and the change is deliberate: the battle scene draws one authored character DESIGN per party slot, so a two-member roster would leave the Executive unable to evaluate designs 2 and 3 or the front/back row pairing at all -- and \u00a712 asks them to assess character appearance and row positioning by playing. Four is the approved maximum party size, so this is the demo at its full size rather than a special case. Fewer than four remains legal and the EMPTY-SLOT cases are covered by instrumented tests that force holes (EmulatedBattlePartySizes, and M2-C's party_clear/party_remove) rather than by the authored data.",
+  "starting_party": [
+    "ROWAN",
+    "SABLE",
+    "BRIAR",
+    "WREN"
+  ],
+  "characters": [
+    {
+      "$comment": "Character id 0. The starting member; the only one whose sprite the engine currently has artwork for.",
+      "name": "ROWAN",
+      "level": 1,
+      "hp_max": 48,
+      "mp_max": 12,
+      "attack": 9,
+      "defense": 7,
+      "agility": 6,
+      "magic": 3,
+      "resistance": 5,
+      "luck": 4,
+      "equipment": {
+        "weapon": 1,
+        "armor": 1,
+        "accessory": 0
+      },
+      "sprite": 0
+    },
+    {
+      "$comment": "Character id 1. Lower HP, higher magic -- the shape a four-member party needs to make combat statistics mean anything, without committing to a formula.",
+      "name": "SABLE",
+      "level": 1,
+      "hp_max": 34,
+      "mp_max": 30,
+      "attack": 5,
+      "defense": 5,
+      "agility": 8,
+      "magic": 11,
+      "resistance": 9,
+      "luck": 7,
+      "equipment": {
+        "weapon": 2,
+        "armor": 1,
+        "accessory": 0
+      },
+      "sprite": 0
+    },
+    {
+      "$comment": "Character id 2. Not in the starting party: a definition that exists in ROM but is not instantiated is the case party_add has to handle, and it is why the generator keeps the character table and the starting roster separate.",
+      "name": "BRIAR",
+      "level": 1,
+      "hp_max": 60,
+      "mp_max": 4,
+      "attack": 11,
+      "defense": 10,
+      "agility": 3,
+      "magic": 1,
+      "resistance": 7,
+      "luck": 3,
+      "equipment": {
+        "weapon": 3,
+        "armor": 2,
+        "accessory": 0
+      },
+      "sprite": 0
+    },
+    {
+      "$comment": "Character id 3. Deliberately carries the LARGEST values in the roster so that the 16-bit HP and MP fields are exercised by authored content and not only by a test that writes them directly. 999 is the conventional JRPG ceiling and needs ten bits.",
+      "name": "WREN",
+      "level": 9,
+      "hp_max": 999,
+      "mp_max": 999,
+      "attack": 40,
+      "defense": 38,
+      "agility": 35,
+      "magic": 42,
+      "resistance": 4,
+      "luck": 9,
+      "equipment": {
+        "weapon": 4,
+        "armor": 3,
+        "accessory": 1
+      },
+      "sprite": 0
+    }
+  ],
+  "$m2f1_attribute_comment": "PROVISIONAL, UNBALANCED M2-F.1 DATA. `resistance` and `luck` are the RES and LCK of BATTLE_SYSTEM_DESIGN.md \u00a72, allocated by assignment 022-C \u00a78 as the eight approved permanent bytes. The VALUES here are chosen so the four characters are mutually distinguishable by a test -- RES and LCK differ from each other and from every other statistic, so a routine that copied the wrong array would be caught -- and NOT for balance. No growth curve, equipment effect or progression formula is implied or authorized; 022-C \u00a78.3 forbids all three. Every numerical value remains provisional until Headquarters approves a combat model."
+}

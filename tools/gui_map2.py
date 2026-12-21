@@ -26,9 +26,9 @@ import traceback
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
-from nesmap import (art, compiler, document, editor, engineio, export,
-                    proposal, routes, shared)
-from gui_smoke import FakeBox, Smoke, CELL          # noqa: E402
+from nesmap import (art, artpanel, compiler, document, editor, engineio,
+                    export, proposal, routes, shared)
+from gui_smoke import FakeBox, Smoke, canvas_at    # noqa: E402
 
 
 def hashes(root):
@@ -208,11 +208,16 @@ def run(app, out, live, a_root) -> Smoke:
     # times reset the undo snapshot on every pixel, so the undo only took back
     # the last one.
     panel.set_colour(2)
-    panel.pixels.event_generate("<Button-1>", x=12, y=12)
+    panel.pixels.event_generate("<Button-1>", x=artpanel.PIXEL_SCALE // 2,
+                                y=artpanel.PIXEL_SCALE // 2)
     for x in range(1, art.TILE_PX):
-        panel.pixels.event_generate("<B1-Motion>", x=x * 24 + 12, y=12)
-    panel.pixels.event_generate("<ButtonRelease-1>",
-                                x=(art.TILE_PX - 1) * 24 + 12, y=12)
+        panel.pixels.event_generate(
+            "<B1-Motion>", x=x * artpanel.PIXEL_SCALE + artpanel.PIXEL_SCALE
+            // 2, y=artpanel.PIXEL_SCALE // 2)
+    panel.pixels.event_generate(
+        "<ButtonRelease-1>",
+        x=(art.TILE_PX - 1) * artpanel.PIXEL_SCALE + artpanel.PIXEL_SCALE // 2,
+        y=artpanel.PIXEL_SCALE // 2)
     app.win.update()
     s.check(panel.sheet.tile("bank_dry")[0] != before_pixels[0],
             "the shared tile was painted",
@@ -256,6 +261,10 @@ def run(app, out, live, a_root) -> Smoke:
     app.win.update()
     s.check(s.shot("08-period-three-variant", panel.win), "captured the variant")
 
+    # CAPTURED BEFORE THE SAVE. A successful save clears the timeline -- every
+    # recorded "before" refers to bytes that are no longer on disk -- so the
+    # compound entry has to be read while it is still there.
+    history_before_save = list(panel.history_entries())
     box.asked.clear()
     box.errors.clear()
     app.on_save()
@@ -279,9 +288,11 @@ def run(app, out, live, a_root) -> Smoke:
     s.check(s.shot("09-variant-saved", panel.win), "captured the saved variant")
 
     # ---- one undo takes the whole compound edit back --------------------
-    s.check("local copy" in (panel.history()[-1] if panel.history() else ""),
-            "the compound edit is ONE history entry",
-            f"{panel.history()[-2:]}")
+    s.check(any("local copy" in h for h in history_before_save),
+            "the compound edit was ONE history entry",
+            f"{history_before_save[-2:]}")
+    s.check(not app.history.can_undo,
+            "and the save cleared the timeline, as MAP-3 requires")
     return s
 
 
