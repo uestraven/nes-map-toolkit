@@ -82,9 +82,35 @@ are most likely to see:
   whether it blocks the player, and its colour set are underneath.
 * **Capacity** — how much of the cartridge this is using. The numbers come
   from the engine's own limits, and the save is refused if you exceed them.
-* **Diagnostics** — click a finding to jump to the cell it is about.
+* **Issues** — what Studio thinks is wrong, in plain words. Each one says
+  what happened, what it costs you, and what to do about it, with
+  **Show on map**, **Learn more** and **Technical details**.
+* **Guide** — the second tab. It stays open while you paint.
 
-Press **Help** for the full key list.
+Press **?** at any time for the guide, or **Keys** for just the key list.
+
+---
+
+## 2a. The guide, which does not get in the way
+
+Press **?**, or click the **Guide** tab on the right.
+
+* It opens **on the page for whatever tool you are holding** — press `3` for
+  Fill and it shows you Fill.
+* The map stays live beside it. **You can keep painting while you read**, and
+  the page stays where you left it.
+* **Search** takes everyday words (`can't save`, `flood`, `stuck`), technical
+  terms (`metatile`, `collision`), and **the exact code from any error**
+  (`ROUTE_START_BLOCKED`). All three land on the right page.
+* **Escape** goes back to the editing panel. Nothing is lost — your edits,
+  selection, zoom, scroll position and undo history are all exactly where you
+  left them.
+* Every tool page says what it is for, the steps, a worked example on this
+  village, and how to undo or cancel it.
+* The **›** button hides the whole right-hand panel if you want a wider map.
+  A **‹** handle brings it back.
+
+Everything is on your machine. The guide works with the network disconnected.
 
 ---
 
@@ -147,8 +173,12 @@ This is the important one, and it is meant to fail.
 3. Press **Save**.
 
 Studio validates, finds that the far bank can no longer be walked to, and
-**refuses**. It tells you what refused it and why. **Nothing is written.** Your
-edits are still open, and the previous playable export is untouched.
+**refuses**. A card appears at the top of the Issues panel saying, in order:
+
+* **Nothing was written.** The last export on disk is exactly as it was.
+* Your **edits are still open** — undo and redo still work.
+* Whether a **draft** was written, and if so, where.
+* What refused it, with the checker's own words under Technical details.
 
 It then offers a **draft** — a complete copy of your edits, written *outside*
 the project with a file in it saying `DRAFT — NOT A PROJECT` and listing the
@@ -159,6 +189,45 @@ Press **Reopen** to throw the broken edit away and start again from disk.
 Then repeat steps 1–3 with something harmless and watch the Save succeed:
 the chip goes `VALIDATING` and then `SAVED`, and the Undo history is cleared,
 because what is on disk is now the new starting point.
+
+---
+
+## 6a. Read an issue
+
+Try this one deliberately. Pick **\'Z\' stone_wall** and paint over the square
+the green **S** marker is on — the player\'s starting position — and over
+**Carter**, the character standing north-west of the mill.
+
+Two issues appear, not five:
+
+> **Must fix — The starting position is blocked**
+> Watermill Village · Period I · (3,12)
+> The player appears here when the map opens and cannot move: this square is
+> stone_wall (not walkable). Two required paths start here and one path ends
+> here.
+> → Paint this square with a walkable tile such as path or grass.
+
+> **Must fix — Carter cannot stand here**
+> Watermill Village · Period I · (6,10)
+> Carter is standing on stone_wall (not walkable), so the character would be
+> stuck inside it.
+> → Paint the highlighted square with grass, path or another walkable tile.
+
+Five separate checks failed. Four of them are the same square\'s fault, so they
+are shown as one thing to fix with **Technical details — 4 checks** underneath.
+Open it: every one of the five is there in full, with its code, its coordinates
+and the checker\'s own words, and you can copy the lot.
+
+* **Show on map** opens the right map and period, centres the square, outlines
+  it, and tells you its terrain and whether it is walkable.
+* **Learn more** opens the guide page for that kind of problem, beside it.
+
+Repair the starting position first. Carter stays listed — a separate problem is
+still a separate problem. Repair Carter and the list empties.
+
+While you were painting, a **Careful** bar appeared over the bottom of the map
+warning you that the square you were about to cover was the starting position.
+It never stops the gesture and it never moves anything for you.
 
 ---
 
@@ -173,6 +242,11 @@ Stated so you are not surprised:
   another project cannot yet be made safe to interrupt, so it is switched off.
 * It will not reach the network. If your browser shows a connection error, the
   `./studio` terminal has been closed.
+* It will not move a character, repair terrain, or change your map for you.
+  It tells you and leaves the decision alone.
+* Where a problem is one Studio cannot fix — a map file\'s own shape, a doorway
+  that leads nowhere — it says so plainly instead of offering a control that
+  does not exist.
 * It is a **review build**. Terrain automation, object and NPC authoring,
   wider AI authoring and full period management are later milestones.
 

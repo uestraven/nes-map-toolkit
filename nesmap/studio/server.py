@@ -104,6 +104,8 @@ class Studio:
                                  "metatile collision and nothing else, so a "
                                  "solid NPC in a one-tile gap can still block "
                                  "a route in play.")}
+            if route == "issues":
+                return {"issues": s.issues()}
             if route == "info":
                 return self.info()
 
@@ -111,6 +113,12 @@ class Studio:
             rev = body.get("revision")
             if route == "open_map":
                 return {"map": s.open_map(check_id(body.get("map"), "map"))}
+            if route == "preview":
+                # PURE: asks whether a gesture WOULD block something. It
+                # paints nothing, so it needs no revision and takes none.
+                return s.preview_warnings(
+                    [check_cell(c, "cell") for c in body.get("cells") or []],
+                    char=body.get("char"))
             if route == "brush":
                 return {"brush": s.set_brush(body.get("char"))}
             if route == "stroke":
@@ -336,6 +344,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._api_get("tileset")
         if path == "/api/routes":
             return self._api_get("routes")
+        if path == "/api/issues":
+            return self._api_get("issues")
         if path == "/api/info":
             return self._api_get("info")
         return self._static(path)

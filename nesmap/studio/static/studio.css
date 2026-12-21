@@ -128,7 +128,7 @@ main { flex: 1 1 auto; display: flex; min-height: 0; }
 .preview canvas { image-rendering: pixelated; display: block; }
 
 #stage { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0;
-         min-height: 0; }
+         min-height: 0; position: relative; }
 #canvasWrap {
   flex: 1 1 auto; overflow: auto; background: #0b0c0e; position: relative;
   min-height: 0;
@@ -202,3 +202,139 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
                           margin: 2px 0; }
 #paletteEditor .pe-swatch { width: 22px; height: 18px; border: 1px solid #000; }
 #paletteEditor input { width: 4.5em; font-family: var(--mono); }
+
+/* ===================================================== MAP-3-R1 surfaces ===
+   The guide, the issue cards and the preview warning. System fonts only, no
+   asset of any kind, and every interactive thing keeps a visible focus ring:
+   this panel is read as much as clicked, and a keyboard reader has to be able
+   to see where they are. */
+
+/* ----------------------------------------------------------- the panel -- */
+#sideTabs { display: flex; gap: 4px; align-items: center; margin-bottom: 6px;
+            position: sticky; top: -6px; background: var(--panel);
+            padding: 4px 0 4px; z-index: 2; }
+.tab { background: transparent; border: 1px solid transparent;
+       color: var(--muted); padding: 3px 10px; border-radius: 4px 4px 0 0;
+       font-size: 12px; }
+.tab[aria-selected="true"] { color: var(--ink); background: var(--bg);
+                             border-color: var(--line); border-bottom-color: var(--bg); }
+#sideCollapse, #sideShow { padding: 2px 7px; line-height: 1; font-size: 14px; }
+/* A handle on the edge, so a collapsed panel is obviously reopenable rather
+   than apparently gone. */
+#sideShow { position: fixed; right: 0; top: 50%; z-index: 5;
+            border-radius: 4px 0 0 4px; border-right: none; }
+
+/* --------------------------------------------------------- issue cards -- */
+.issue { border: 1px solid var(--line); border-left-width: 3px;
+         border-radius: 4px; padding: 6px 7px; margin-bottom: 6px;
+         background: var(--panel-2); }
+.issue.error   { border-left-color: var(--err); }
+.issue.warning { border-left-color: var(--warn); }
+.issue.info    { border-left-color: var(--muted); }
+.issue h3, #issues .refusal h3 {
+  margin: 0 0 2px; font-size: 12.5px; font-weight: 600; line-height: 1.35;
+  text-transform: none; letter-spacing: 0; color: var(--ink);
+}
+#issues .refusal h3 { color: var(--err); }
+/* TEXT AS WELL AS COLOUR. A severity told only by a left border is a severity
+   nobody who cannot distinguish it can read. */
+.sev { display: inline-block; font-size: 10px; text-transform: uppercase;
+       letter-spacing: .04em; padding: 1px 6px; border-radius: 8px;
+       border: 1px solid currentColor; margin-right: 5px; vertical-align: 1px; }
+.issue.error   .sev { color: var(--err); }
+.issue.warning .sev { color: var(--warn); }
+.issue.info    .sev { color: var(--muted); }
+.issue .where { font-family: var(--mono); font-size: 10.5px;
+                color: var(--muted); margin: 0 0 4px; }
+.issue .why { margin: 0 0 4px; font-size: 11.5px; line-height: 1.4; }
+.issue .fix { margin: 0 0 5px; font-size: 11.5px; line-height: 1.4; }
+.issue .fix::before { content: "→ "; color: var(--ok); }
+.issue .acts { display: flex; gap: 5px; flex-wrap: wrap; }
+.issue .acts button { font-size: 11px; padding: 2px 7px; }
+.issue details { margin-top: 5px; }
+.issue details summary { cursor: pointer; font-size: 11px;
+                         color: var(--muted); }
+.issue details pre { font-size: 10px; margin-top: 4px; max-height: 240px;
+                     overflow: auto; background: var(--bg);
+                     border: 1px solid var(--line); border-radius: 3px;
+                     padding: 4px 5px; user-select: text; }
+.issue .count { font-size: 10.5px; color: var(--muted); }
+#issues .none { color: var(--muted); font-size: 11.5px; }
+
+/* --------------------------------------------------------- the refusal -- */
+#issues .refusal { border: 1px solid var(--err); border-radius: 4px;
+                   padding: 6px 7px; margin-bottom: 7px; }
+#issues .refusal h3 { color: var(--err); }
+#issues .refusal .kept { color: var(--ok); font-size: 11.5px;
+                         line-height: 1.4; margin: 3px 0; }
+
+/* ------------------------------------------------------------ the guide -- */
+#panelGuide #guideSearch { flex: 1 1 auto; }
+#guideResults { max-height: 180px; overflow-y: auto; margin: 5px 0; }
+#guideResults button { display: block; width: 100%; text-align: left;
+                       background: transparent; border: none; color: var(--ink);
+                       padding: 3px 5px; border-radius: 3px; font-size: 11.5px; }
+#guideResults button:hover, #guideResults button.active {
+  background: var(--panel-2); }
+#guideResults .hit { color: var(--muted); font-size: 10px; }
+#guideBody { font-size: 12px; line-height: 1.5; }
+#guideBody h2 { font-size: 13.5px; margin: 0 0 6px; text-transform: none;
+                letter-spacing: 0; }
+#guideBody h3 { font-size: 12px; margin: 10px 0 3px; color: var(--ok);
+                text-transform: none; letter-spacing: .02em; }
+#guideBody p { margin: 0 0 7px; }
+#guideBody ol, #guideBody ul { margin: 0 0 8px; padding-left: 20px; }
+#guideBody li { margin-bottom: 3px; }
+#guideBody .purpose { border-left: 2px solid var(--ok); padding-left: 7px;
+                      margin-bottom: 8px; }
+#guideBody .example { background: var(--panel-2); border-radius: 3px;
+                      padding: 5px 7px; margin-bottom: 8px; }
+#guideBody .example::before { content: "For example  ";
+                              color: var(--muted); font-size: 10px;
+                              text-transform: uppercase; letter-spacing: .04em; }
+#guideBody .undo { color: var(--muted); border-top: 1px solid var(--line);
+                   padding-top: 5px; margin-bottom: 4px; }
+#guideBody .undo::before { content: "Undo / cancel  "; color: var(--ok);
+                           font-size: 10px; text-transform: uppercase;
+                           letter-spacing: .04em; }
+#guideBody table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+#guideBody table td:first-child { font-family: var(--mono); color: var(--ok);
+                                  white-space: nowrap; padding-right: 10px;
+                                  vertical-align: top; }
+#guideBody code { font-family: var(--mono); background: var(--panel-2);
+                  padding: 0 3px; border-radius: 2px; }
+#guideBody .contextual { font-size: 10.5px; color: var(--muted);
+                         margin-bottom: 6px; }
+
+/* -------------------------------------------------- the preview warning -- */
+/* OVERLAID, NOT IN THE FLOW. A bar that claims vertical space when it appears
+   shrinks the canvas, and the map then moves under the pointer in the middle
+   of the very gesture the warning is about. It floats above the map instead,
+   and lets clicks through to the squares underneath. */
+.warnbar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3;
+           pointer-events: none;
+           background: rgba(64, 50, 12, .94); color: #f2d98a;
+           border-top: 1px solid var(--warn); padding: 4px 9px;
+           font-size: 11.5px; line-height: 1.35; }
+.warnbar::before { content: "Careful  "; color: var(--warn); font-size: 10px;
+                   text-transform: uppercase; letter-spacing: .04em; }
+
+/* ------------------------------------------------------- the first card -- */
+#firstRun { background: var(--panel-2); color: var(--ink);
+            border: 1px solid var(--ok); border-radius: 5px;
+            padding: 8px 10px; margin-bottom: 8px; }
+#firstRun h2 { margin: 0 0 6px; font-size: 13px; text-transform: none;
+               letter-spacing: 0; }
+#firstRun p { margin: 0 0 7px; font-size: 11.5px; line-height: 1.45; }
+
+/* --------------------------------------------------------- laptop width -- */
+/* At 1366 the three columns plus a 330px guide leave the canvas too narrow to
+   show a highlighted cell with any context, so the panel narrows and the
+   brush list gives up its labels before the map gives up its width. */
+@media (max-width: 1500px) {
+  #side { width: 290px; flex-basis: 290px; }
+}
+@media (max-width: 1280px) {
+  #palette { width: 150px; flex-basis: 150px; }
+  #side { width: 265px; flex-basis: 265px; }
+}

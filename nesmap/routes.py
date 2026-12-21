@@ -302,7 +302,15 @@ def check_map(m: dict, ts: dict, grid, maps: list) -> list:
                     "ROUTE_START_BLOCKED", "error", name, start,
                     f"route {r['_index']} starts at {slabel} ({start[0]},"
                     f"{start[1]}), which is not walkable terrain",
-                    {"route": r["_index"], "start": list(start)}))
+                    # THE ROUTE'S FULL IDENTITY, not just its index. Two
+                    # declared paths can start on the same square, and a reader
+                    # has to be able to tell which is which; presentation must
+                    # not have to re-derive it from the message.
+                    {"route": r["_index"], "start": list(start),
+                     "start_label": slabel, "start_blocked": True,
+                     "requirement": r["requirement"],
+                     "goal_label": str(r.get("to")),
+                     **({"note": r["note"]} if r.get("note") else {})}))
                 continue
             flood = reachable_from(ts, grid, start)
             for glabel, goal in goals:
@@ -313,15 +321,22 @@ def check_map(m: dict, ts: dict, grid, maps: list) -> list:
 
 
 def _verdict(m, r, slabel, start, glabel, goal, ok, flood, ts, grid) -> list:
-    from .validate import Finding
+    from .validate import Finding, walkable_at
     name = m.get("name")
     req = r["requirement"]
     where = (f"from {slabel} ({start[0]},{start[1]}) to {glabel} "
              f"({goal[0]},{goal[1]})")
+    # `goal_blocked` DISTINGUISHES AN OBSTRUCTED DESTINATION FROM AN
+    # OBSTRUCTED PATH, which are different problems with different repairs: one
+    # is "paint that square", the other is "something in between is in the
+    # way". The verdict is unchanged -- `ok` already decided it -- this only
+    # records which of the two it was, so presentation never has to guess.
     detail = {"route": r["_index"], "requirement": req,
               "start": list(start), "goal": list(goal),
               "start_label": slabel, "goal_label": glabel,
-              "reachable": ok, "reachable_cells": len(flood)}
+              "reachable": ok, "reachable_cells": len(flood),
+              "goal_blocked": not walkable_at(ts, grid, *goal),
+              "start_blocked": not walkable_at(ts, grid, *start)}
     if r.get("note"):
         detail["note"] = r["note"]
 
@@ -398,7 +413,10 @@ def _implicit_check(m: dict, ts: dict, grid, maps: list) -> list:
                 f'requirement "gated" and a gate name',
                 {"implicit": True, "start": list(start),
                  "start_label": slabel, "goal": list(cell),
-                 "destination": t.get("to"), "reachable_cells": len(flood)}))
+                 "destination": t.get("to"), "reachable_cells": len(flood),
+                 "requirement": "required",
+                 "goal_blocked": not walkable_at(ts, grid, *cell),
+                 "start_blocked": False}))   # a blocked start was skipped above
     return out
 
 

@@ -76,10 +76,15 @@ window.addEventListener('unhandledrejection', (e) =>
     <span class="group" id="overlays" aria-label="Overlays"></span>
     <span class="spacer"></span>
     <button id="btnArt" type="button">Artwork…</button>
-    <button id="btnHelp" type="button" aria-haspopup="dialog">Help</button>
+    <button id="btnHelp" type="button">Guide</button>
+    <button id="btnKeys" type="button" aria-haspopup="dialog"
+            title="just the key list">Keys</button>
   </div>
 </header>
 
+<button id="sideShow" type="button" hidden
+        title="Show the inspector, issues and guide"
+        aria-label="Show the right panel">&lsaquo;</button>
 <main>
   <section id="palette" aria-label="Metatile palette">
     <h2>Brush</h2>
@@ -96,29 +101,82 @@ window.addEventListener('unhandledrejection', (e) =>
          aria-label="Map canvas. Arrow keys scroll, Ctrl plus wheel zooms.">
       <canvas id="mapCanvas"></canvas>
     </div>
+    <div id="previewWarn" class="warnbar" hidden role="status"
+         aria-live="polite"></div>
     <div id="statusbar">
       <span id="coords" class="mono">—</span>
       <span id="message"></span>
     </div>
   </section>
 
-  <section id="side" aria-label="Inspector and diagnostics">
-    <h2>Inspector</h2>
-    <div id="inspector" class="panel"></div>
+  <!-- The right strip is TWO PANELS ON ONE SURFACE: the editing panel and the
+       guide. They are shown and hidden, never rebuilt, so switching between
+       them cannot disturb scroll position, selection, zoom, period, edits or
+       the undo history. The map stays live underneath either one. -->
+  <section id="side" aria-label="Inspector, issues and guide">
+    <div id="sideTabs" role="tablist" aria-label="Right panel">
+      <button id="tabWork" class="tab" type="button" role="tab"
+              aria-selected="true" aria-controls="panelWork">Editing</button>
+      <button id="tabGuide" class="tab" type="button" role="tab"
+              aria-selected="false" aria-controls="panelGuide">Guide</button>
+      <span class="spacer"></span>
+      <button id="sideCollapse" type="button" title="Hide this panel (makes
+              the map wider)" aria-label="Hide the right panel">&rsaquo;</button>
+    </div>
 
-    <h2>Capacity</h2>
-    <div id="capacity" class="panel mono small"></div>
+    <div id="panelWork" role="tabpanel" aria-labelledby="tabWork">
+      <!-- Shown once, dismissible, and reopenable from the Guide tab for
+           ever after. IN THE PANEL, NOT OVER THE MAP: a floating card sat on
+           the bottom-right corner of the canvas and swallowed clicks on the
+           squares underneath it, which a browser check caught by failing to
+           paste there. A first-use card that blocks the thing it is
+           introducing is worse than none. -->
+      <div id="firstRun" hidden role="note" aria-labelledby="firstRunTitle">
+        <h2 id="firstRunTitle">New to Studio?</h2>
+        <p>The <b>Guide</b> tab above stays open while you paint. It has a
+           ten-minute walkthrough of this village, a page per tool, and a page
+           for every kind of problem Studio reports.</p>
+        <p class="muted small">Press <b>?</b> at any time. Each issue below
+           also links straight to the page that explains it.</p>
+        <div class="row tight">
+          <button id="firstRunOpen" type="button" class="primary">Open the
+            walkthrough</button>
+          <button id="firstRunClose" type="button">Not now</button>
+        </div>
+      </div>
 
-    <h2>Diagnostics <span id="diagCount" class="chip">—</span></h2>
-    <ul id="diagnostics" class="panel list" aria-label="Findings"></ul>
+      <h2>Issues <span id="diagCount" class="chip">—</span></h2>
+      <div id="issues" class="panel" aria-live="polite"
+           aria-label="Problems to fix"></div>
 
-    <h2>Proposal</h2>
-    <div id="proposal" class="panel small">no proposal loaded</div>
+      <h2>Inspector</h2>
+      <div id="inspector" class="panel"></div>
 
-    <h2>History</h2>
-    <ul id="history" class="panel list small" aria-label="Undo history"></ul>
+      <h2>Capacity</h2>
+      <div id="capacity" class="panel mono small"></div>
+
+      <h2>Proposal</h2>
+      <div id="proposal" class="panel small">no proposal loaded</div>
+
+      <h2>History</h2>
+      <ul id="history" class="panel list small" aria-label="Undo history"></ul>
+    </div>
+
+    <div id="panelGuide" role="tabpanel" aria-labelledby="tabGuide" hidden>
+      <div class="row tight">
+        <label for="guideSearch" class="visually-hidden">Search the guide</label>
+        <input id="guideSearch" type="search" autocomplete="off"
+               placeholder="search: fill, can't save, ROUTE_UNREACHABLE…">
+        <button id="guideBack" type="button" title="Escape">Back</button>
+      </div>
+      <p id="guideHint" class="muted small"></p>
+      <nav id="guideResults" class="panel list small"
+           aria-label="Guide topics"></nav>
+      <article id="guideBody" class="panel" tabindex="-1"></article>
+    </div>
   </section>
 </main>
+
 
 <!-- ===================================================== artwork dialog -->
 <dialog id="artDialog" aria-label="Tile and metatile editor">
@@ -226,6 +284,7 @@ window.addEventListener('unhandledrejection', (e) =>
   </div>
 </dialog>
 
+<script src="/guide.js"></script>
 <script src="/studio.js"></script>
 </body>
 </html>

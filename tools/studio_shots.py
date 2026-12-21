@@ -138,10 +138,65 @@ def main() -> int:
                                   "compiled, promoted, history cleared"))
         b.screenshot(OUT / "06-saved.png")
 
-        C.click_button(b, "btnHelp")
+        C.click_button(b, "btnKeys")
         time.sleep(0.5)
-        shots.append(("07-help", "the key list, reachable from the toolbar"))
-        b.screenshot(OUT / "07-help.png")
+        shots.append(("07-keys", "the key list, reachable from the toolbar"))
+        b.screenshot(OUT / "07-keys.png")
+        b.script("document.getElementById('helpClose').click(); return 1;")
+        time.sleep(0.3)
+
+        # ---- MAP-3-R1 -------------------------------------------------
+        b.script("window.__studio.openGuide('start'); return 1;")
+        time.sleep(0.8)
+        shots.append(("08-guide", "the side guide: searchable, open beside a "
+                                  "live map, on the walkthrough page"))
+        b.screenshot(OUT / "08-guide.png")
+
+        b.script("""
+          document.getElementById('guideSearch').value = 'ROUTE_START_BLOCKED';
+          document.getElementById('guideSearch')
+            .dispatchEvent(new Event('input'));
+          return 1;
+        """)
+        time.sleep(0.6)
+        shots.append(("09-guide-search", "searching by an exact diagnostic "
+                                         "code lands on the right page"))
+        b.screenshot(OUT / "09-guide-search.png")
+        b.script("window.__studio.showPanel('work'); return 1;")
+
+        # The Executive's reported case, as Studio presents it.
+        C.set_tool(b, "pencil")
+        C.pick_brush(b, "Z")
+        C.click_cell(b, 3, 12)
+        C.click_cell(b, 6, 10)
+        time.sleep(1.2)
+        shots.append(("10-issues", "the Executive's five findings as two "
+                                   "primary issues, with the preview warning "
+                                   "on the status line"))
+        b.screenshot(OUT / "10-issues.png")
+
+        b.script("""
+          document.querySelector('#issues .issue details').open = true;
+          return 1;
+        """)
+        time.sleep(0.4)
+        shots.append(("11-technical", "Technical details: every underlying "
+                                      "finding, both routes kept distinct, "
+                                      "copyable"))
+        b.screenshot(OUT / "11-technical.png")
+
+        C.press_issue_button(b, 0, "Show on map")
+        time.sleep(0.8)
+        shots.append(("12-show-on-map", "Show on map centred and highlighted "
+                                        "the square, and named its terrain "
+                                        "and walkability"))
+        b.screenshot(OUT / "12-show-on-map.png")
+
+        C.press_issue_button(b, 0, "Learn more")
+        time.sleep(0.8)
+        shots.append(("13-learn-more", "Learn more opened the matching guide "
+                                       "page beside the issue, map still live"))
+        b.screenshot(OUT / "13-learn-more.png")
     finally:
         b.stop()
         srv.shutdown()

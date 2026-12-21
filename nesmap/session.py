@@ -29,8 +29,8 @@ import hashlib
 import pathlib
 import time
 
-from . import (art, capacity, compiler, document, engineio, export, gestures,
-               periods, proposal, routes, shared, validate)
+from . import (art, capacity, compiler, diagnostics, document, engineio,
+               export, gestures, periods, proposal, routes, shared, validate)
 
 #: The session states, in the order they are reached.
 STATES = ("clean", "dirty", "validating", "saved", "failed", "draft")
@@ -200,7 +200,11 @@ class Session:
         self._result = None
         self._touch()
         self.last_message = f"{label}: {changed} cell(s) changed"
-        return {"changed": changed, "label": label}
+        # The cells the gesture COVERED, which is not the same as the number
+        # that changed: a front end warning about blocked terrain needs to know
+        # which squares, and a flood's extent is not knowable until it has run.
+        return {"changed": changed, "label": label,
+                "cells": [[int(x), int(y)] for x, y in cells]}
 
     def stroke(self, points, revision=None):
         """A pencil stroke: the cells between consecutive points, joined.
@@ -282,7 +286,8 @@ class Session:
                 if plan["clipped"] else "")
         self.last_message = f"pasted {changed} cell(s){note}"
         return {"changed": changed, "clipped": plan["clipped"],
-                "overhang": list(plan["overhang"])}
+                "overhang": list(plan["overhang"]),
+                "cells": [[int(x), int(y)] for x, y, _v in plan["cells"]]}
 
     def cancel(self):
         had = bool(self.selection)
@@ -820,6 +825,118 @@ class Session:
     def findings(self) -> list:
         return [f.as_dict() for f in self.validate()["findings"]]
 
+    # --------------------------------------------- presented diagnostics -
+    def issues(self) -> list:
+        """The findings as a designer reads them: grouped, in plain language.
+
+        PRESENTATION ONLY. `findings()` above is unchanged and remains what the
+        save decision uses; this is the same list, explained. Every underlying
+        finding is still reachable inside an issue's `technical` list, so
+        nothing is hidden by being grouped.
+        """
+        project = diagnostics.Project(self.merged_maps(), self.tileset)
+        presented = diagnostics.present(self.findings(), project=project)
+        return [i.as_dict() for i in diagnostics.group(presented, project)]
+
+    def preview_warnings(self, cells, char=None) -> dict:
+        """Would painting `char` over `cells` block something that matters?
+
+        PURE. Nothing is painted, nothing is recorded, no undo step is made --
+        this answers a question about a gesture that has not happened yet, and
+        is also used to warn after one that has.
+
+        It warns about exactly three things, because they are the three the
+        engine cannot recover from: the player's starting position, a character
+        standing somewhere, and a square another map arrives at. It says
+        nothing when the replacement is walkable, because that is not a
+        problem, and it NEVER repairs or moves anything.
+        """
+        ch = self.brush if char is None else char
+        name = (self.doc.map.get("legend") or {}).get(ch)
+        mt = next((m for m in self.tileset["metatiles"]
+                   if m.get("name") == name), None)
+        if mt is None:
+            return {"warn": False, "reason": "no brush", "hits": []}
+        try:
+            walkable = validate.collision_of(mt) in validate.WALKABLE
+        except KeyError:
+            walkable = False
+        if walkable:
+            return {"warn": False, "terrain": name, "walkable": True,
+                    "hits": []}
+
+        m = self.doc.map
+        spawn = m.get("spawn")
+        npcs = {tuple(n["at"]): n.get("name") for n in (m.get("npcs") or [])
+                if n.get("at")}
+        arrivals = {tuple(e["cell"]): e["from_map"]
+                    for e in routes.entrances(self.doc.name,
+                                              self._authored_maps())}
+        marks = {tuple(v): k for k, v in periods.landmarks(m).items()}
+        required = set()
+        for r in routes.declared_routes(m):
+            if r.get("requirement") != "required":
+                continue
+            for end in ("from", "to"):
+                lab = str(r.get(end) or "")
+                if lab.startswith("landmark:"):
+                    at = periods.landmarks(m).get(lab[len("landmark:"):])
+                    if at:
+                        required.add(tuple(at))
+
+        hits = []
+        for c in cells:
+            cell = (int(c[0]), int(c[1]))
+            if not gestures.in_bounds(self.doc.width, self.doc.height, *cell):
+                continue
+            if spawn and tuple(spawn) == cell:
+                hits.append({"cell": list(cell), "kind": "spawn",
+                             "what": "the player's starting position"})
+            if cell in npcs:
+                hits.append({"cell": list(cell), "kind": "npc",
+                             "what": f"{npcs[cell]} stands here"})
+            if cell in arrivals:
+                hits.append({"cell": list(cell), "kind": "entrance",
+                             "what": f"players arrive here from "
+                                     f"{arrivals[cell]}"})
+            if cell in required and cell not in npcs and (
+                    not spawn or tuple(spawn) != cell):
+                hits.append({"cell": list(cell), "kind": "route",
+                             "what": f"a required path ends at "
+                                     f"{marks.get(cell, 'this square')}"})
+        return {"warn": bool(hits), "terrain": name, "walkable": False,
+                "cells": len(cells), "hits": hits,
+                "summary": self._warn_summary(hits, name, len(cells))}
+
+    @staticmethod
+    def _warn_summary(hits, terrain, total) -> str:
+        """One sentence, however large the gesture.
+
+        A hundred-cell fill must not become a hundred dialogs, so the places
+        are counted and the first few named.
+        """
+        if not hits:
+            return ""
+        kinds = {}
+        for h in hits:
+            kinds.setdefault(h["kind"], []).append(h)
+        parts = []
+        for kind, label in (("spawn", "the starting position"),
+                            ("npc", "a character"),
+                            ("entrance", "an arrival square"),
+                            ("route", "a required path's end")):
+            got = kinds.get(kind)
+            if not got:
+                continue
+            where = ", ".join(f"({h['cell'][0]},{h['cell'][1]})"
+                              for h in got[:3])
+            if len(got) > 3:
+                where += f" and {len(got) - 3} more"
+            parts.append(f"{label} at {where}")
+        cells = f"{total} square" + ("s" if total != 1 else "")
+        return (f"{terrain} is not walkable. Painting {cells} would block "
+                + "; ".join(parts) + ".")
+
     def capacity(self) -> dict:
         return shared.capacity(self.tileset, self.tiles, self.limits)
 
@@ -1110,6 +1227,10 @@ class Session:
                         "can_undo": self.history.can_undo,
                         "can_redo": self.history.can_redo},
             "findings": [f.as_dict() for f in result["findings"]],
+            # The SAME findings, explained and grouped. Presentation never
+            # replaces the list above -- a reader, a log and the save decision
+            # all still see every finding exactly as the validator wrote it.
+            "issues": self.issues(),
             "ok": result["ok"],
             "capacity": self.capacity(),
             "ledger": {k: v for k, v in result["ledger"].items()

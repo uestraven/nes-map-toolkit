@@ -1035,6 +1035,672 @@ def check_g_engine(rep, b, project, engine):
     b.screenshot(SHOTS / "G-engine.png")
 
 
+
+
+# ======================================= MAP-3-R1: the guide and the issues ==
+
+def issues(b):
+    return b.script("return window.__studio.S.state.issues || [];")
+
+
+def blocking(b):
+    return [i for i in issues(b) if i["blocking"]]
+
+
+def issue_card(b, index=0):
+    """The nth issue card's own buttons, by real layout position."""
+    return b.script(f"""
+      var cards = document.querySelectorAll('#issues .issue');
+      var c = cards[{index}];
+      if (!c) return null;
+      c.scrollIntoView({{block: 'center'}});
+      var out = {{headline: c.querySelector('h3').textContent,
+                 sev: c.querySelector('.sev').textContent,
+                 where: (c.querySelector('.where') || {{}}).textContent || '',
+                 why: c.querySelector('.why').textContent,
+                 fix: c.querySelector('.fix').textContent,
+                 summary: c.querySelector('details summary').textContent,
+                 technical: c.querySelector('details pre').textContent,
+                 buttons: {{}}}};
+      c.querySelectorAll('.acts button, details button').forEach(function (btn) {{
+        var r = btn.getBoundingClientRect();
+        out.buttons[btn.textContent.trim()] =
+          {{x: r.left + r.width / 2, y: r.top + r.height / 2}};
+      }});
+      return out;
+    """)
+
+
+def press_issue_button(b, index, label):
+    card = issue_card(b, index)
+    spot = card["buttons"].get(label)
+    if not spot:
+        raise AssertionError(
+            f"card {index} has no {label!r} button; it has "
+            f"{sorted(card['buttons'])}")
+    b.pointer([move(spot["x"], spot["y"]), down(), pause(40), up()])
+    time.sleep(0.6)
+    return card
+
+
+def check_h_guide(rep, b):
+    rep.section("H", "The side guide")
+
+    # It must be reachable without leaving the canvas, and by keyboard.
+    rep.check("a first-use card is shown once and can be reopened",
+              b.script("!document.getElementById('firstRun').hidden"))
+
+    # NOTHING FLOATS OVER THE MAP. A card on the canvas swallows clicks on the
+    # squares beneath it; this check samples the four corners and the centre of
+    # the visible canvas and requires the canvas itself to be what is there.
+    covered = b.script("""
+      var w = document.getElementById('canvasWrap');
+      var r = w.getBoundingClientRect();
+      var pts = [[6, 6], [r.width - 6, 6], [6, r.height - 6],
+                 [r.width - 6, r.height - 6], [r.width / 2, r.height / 2]];
+      var bad = [];
+      pts.forEach(function (p) {
+        var e = document.elementFromPoint(r.left + p[0], r.top + p[1]);
+        var id = e ? (e.id || e.tagName) : 'nothing';
+        if (id !== 'mapCanvas' && id !== 'canvasWrap') bad.push(id);
+      });
+      return bad;
+    """)
+    rep.eq("no panel or card covers any corner of the map", covered, [],
+           f"these are on top of the canvas: {covered}")
+
+    click_button(b, "firstRunClose")
+    rep.check("dismissing it hides it",
+              b.script("document.getElementById('firstRun').hidden"))
+
+    # Establish state that must survive reading the guide.
+    set_tool(b, "pencil")
+    pick_brush(b, "#")
+    drag_cells(b, [(2, 16), (3, 16), (4, 16)])
+    open_map_in_browser(b, "watermill_ii")
+    open_map_in_browser(b, "watermill_i")
+    b.script("""
+      var w = document.getElementById('canvasWrap');
+      w.scrollLeft = 120; w.scrollTop = 90;
+      return 1;
+    """)
+    set_tool(b, "select")
+    drag_cells(b, [(8, 8), (10, 9)])
+    before = {
+        "rows": b.script("window.__studio.S.state.map.rows"),
+        "revision": b.script("window.__studio.S.state.map.revision"),
+        "zoom": state(b, "zoom"),
+        "map": b.script("window.__studio.S.state.map.name"),
+        "selection": b.script("window.__studio.S.state.selection"),
+        "history": b.script("window.__studio.S.state.history.entries"),
+        "scroll": b.script("""
+          var w = document.getElementById('canvasWrap');
+          return [w.scrollLeft, w.scrollTop];
+        """),
+    }
+    rep.check("there is unsaved work and a selection to preserve",
+              before["history"] and before["selection"],
+              json.dumps({k: before[k] for k in ("selection", "history")}))
+
+    # ? opens it, on the page for the tool in hand.
+    b.keys([key_down("?"), key_up("?")])
+    time.sleep(0.6)
+    rep.eq("'?' opens the guide", b.script("window.__studio.S.panel"), "guide")
+    rep.eq("on the page for the tool in hand",
+           b.script("window.__studio.S.guideTopic"), "select")
+    set_tool(b, "fill")
+    time.sleep(0.4)
+    rep.eq("and it follows the tool while it is open",
+           b.script("window.__studio.S.guideTopic"), "fill")
+
+    # The map stays usable underneath.
+    rep.check("the map canvas is still on screen beside the guide",
+              visible(b, 10, 10),
+              "the guide must not replace the map")
+    pick_brush(b, ",")
+    drag_cells(b, [(6, 20), (7, 20)])
+    rep.eq("and can still be painted while the guide is open",
+           row(b, 20)[6:8], ",,", f"row20 {row(b, 20)!r}")
+    rep.eq("the guide stayed on its page while painting",
+           b.script("window.__studio.S.guideTopic"), "fill")
+    b.screenshot(SHOTS / "H-guide.png")
+
+    # Search: everyday words, technical terms, and exact codes.
+    for query, want in (("can't save", "saving"),
+                        ("flood", "fill"),
+                        ("metatile", "artwork"),
+                        ("ROUTE_START_BLOCKED", "routes"),
+                        ("BANK_OVERFLOW", "capacity"),
+                        ("NPC_IN_TERRAIN", "collision")):
+        hits = b.script("return window.__studio.guideSearch(arguments[0])"
+                        ".map(function (h) { return h.topic.id; });", [query])
+        rep.check(f"searching {query!r} finds the {want!r} page",
+                  want in hits[:3], f"got {hits[:5]}")
+
+    # An unambiguous search opens the page rather than only listing it.
+    b.script("""
+      var e = document.getElementById('guideSearch');
+      e.value = 'ROUTE_START_BLOCKED';
+      e.dispatchEvent(new Event('input'));
+      return 1;
+    """)
+    time.sleep(0.5)
+    rep.eq("pasting a diagnostic code opens its page, not just a result",
+           b.script("window.__studio.S.guideTopic"), "routes")
+    rep.check("and the page on screen is that one",
+              "Required paths" in b.script(
+                  "document.getElementById('guideBody').textContent"),
+              b.script("document.getElementById('guideBody')"
+                       ".textContent")[:80])
+    b.script("""
+      var e = document.getElementById('guideSearch');
+      e.value = ''; e.dispatchEvent(new Event('input'));
+      return 1;
+    """)
+    time.sleep(0.3)
+
+    # The search box types into, and its own Escape does not leave the panel.
+    q = b.script("""
+      var e = document.getElementById('guideSearch');
+      e.focus();
+      var r = e.getBoundingClientRect();
+      return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+    """)
+    b.pointer([move(q["x"], q["y"]), down(), pause(30), up()])
+    for ch in "fill":
+        b.keys([key_down(ch), key_up(ch)])
+    time.sleep(0.5)
+    rep.eq("typing in the search box reaches the field",
+           b.script("document.getElementById('guideSearch').value"), "fill")
+    rep.eq("and the tool did NOT change to fill's shortcut",
+           state(b, "tool"), "fill",
+           "typing 'f' and 'i' must not fire F or 1")
+    pick_brush(b, "#")
+    b.script("""
+      var e = document.getElementById('guideSearch');
+      e.focus();
+      return 1;
+    """)
+    for ch in "g3":
+        b.keys([key_down(ch), key_up(ch)])
+    time.sleep(0.4)
+    rep.eq("a shortcut letter typed in the field stays in the field",
+           b.script("document.getElementById('guideSearch').value"), "fillg3")
+    rep.eq("and the tool is untouched", state(b, "tool"), "fill")
+    rep.eq("and the grid is untouched", state(b, "grid"), True)
+
+    # Back to editing, with everything intact.
+    b.keys([key_down("\ue00c"), key_up("\ue00c")])    # Escape in the field
+    time.sleep(0.3)
+    b.script("document.getElementById('guideBody').focus(); return 1;")
+    b.keys([key_down("\ue00c"), key_up("\ue00c")])    # Escape outside it
+    time.sleep(0.4)
+    rep.eq("Escape returns to the editing panel",
+           b.script("window.__studio.S.panel"), "work")
+
+    after = {
+        "rows": b.script("window.__studio.S.state.map.rows"),
+        "zoom": state(b, "zoom"),
+        "map": b.script("window.__studio.S.state.map.name"),
+        "selection": b.script("window.__studio.S.state.selection"),
+        "history": b.script("window.__studio.S.state.history.entries"),
+        "scroll": b.script("""
+          var w = document.getElementById('canvasWrap');
+          return [w.scrollLeft, w.scrollTop];
+        """),
+    }
+    rep.eq("the open map survived", after["map"], before["map"])
+    rep.eq("the zoom survived", after["zoom"], before["zoom"])
+    rep.eq("the scroll position survived", after["scroll"], before["scroll"])
+    rep.eq("the selection survived", after["selection"], before["selection"])
+    rep.check("the undo history survived",
+              after["history"][:len(before["history"])] == before["history"],
+              f"{before['history']} vs {after['history']}")
+    rep.check("and the edits are still there",
+              after["rows"][16][2:5] == "###",
+              f"row16 {after['rows'][16]!r}")
+
+    # Reading, searching and navigating must not touch map data.
+    rev = b.script("window.__studio.S.state.map.revision")
+    rows = b.script("window.__studio.S.state.map.rows")
+    b.script("""
+      window.__studio.openGuide('capacity');
+      window.__studio.openGuide('routes');
+      window.__studio.guideSearch('save');
+      window.__studio.openGuide('start');
+      window.__studio.showPanel('work');
+      return 1;
+    """)
+    time.sleep(0.5)
+    rep.eq("reading the guide changed no map data",
+           b.script("window.__studio.S.state.map.revision"), rev)
+    rep.eq("and no rows", b.script("window.__studio.S.state.map.rows"), rows)
+
+    # Offline: the guide is in the page, not fetched.
+    outside = b.script("""
+      return performance.getEntriesByType('resource')
+        .map(function (e) { return e.name; })
+        .filter(function (n) { return n.indexOf(location.origin) !== 0; });
+    """)
+    rep.eq("the guide fetched nothing from outside this origin", outside, [])
+    rep.check("every topic has a title and a body",
+              b.script("return window.__studio.GUIDE.every(function (t) { "
+                       "return t.title && t.body && t.body.length; });"))
+    rep.check("every tool has its own page",
+              b.script("return ['pencil','rectangle','fill','eyedropper',"
+                       "'select'].every(function (t) { "
+                       "return !!window.__studio.GUIDE_BY_TOOL[t]; });"))
+    tooled = b.script("""
+      return window.__studio.GUIDE.filter(function (t) { return t.tool; })
+        .map(function (t) {
+          var kinds = {};
+          t.body.forEach(function (b) { Object.keys(b).forEach(function (k) {
+            kinds[k] = true; }); });
+          return {id: t.id, has: Object.keys(kinds)};
+        });
+    """)
+    for t in tooled:
+        for need in ("purpose", "steps", "example", "undo"):
+            rep.check(f"the {t['id']} page has a {need}", need in t["has"],
+                      f"{t['id']} has {t['has']}")
+
+    # Laptop width: the guide must not cover the highlighted cell.
+    b.command("WebDriver:SetWindowRect", {"width": 1366, "height": 768})
+    time.sleep(0.8)
+    drawn = b.script("return 1;")
+    b.script("window.__studio.drawMap(); return 1;")
+    rep.check("at 1366x768 the map is still wide enough to work in",
+              b.script("""
+                var w = document.getElementById('canvasWrap');
+                return w.clientWidth >= 16 * 16;
+              """),
+              b.script("document.getElementById('canvasWrap').clientWidth"))
+    b.screenshot(SHOTS / "H-laptop.png")
+    b.command("WebDriver:SetWindowRect", {"width": 1680, "height": 1050})
+    time.sleep(0.8)
+
+    # The panel can be put away entirely, and brought back.
+    click_button(b, "sideCollapse")
+    time.sleep(0.5)
+    rep.check("the panel can be collapsed to widen the map",
+              b.script("document.getElementById('side').hidden"))
+    rep.check("and a handle remains to bring it back",
+              not b.script("document.getElementById('sideShow').hidden"))
+    click_button(b, "sideShow")
+    time.sleep(0.5)
+    rep.check("which restores it",
+              not b.script("document.getElementById('side').hidden"))
+
+    click_button(b, "btnReopen")
+    try:
+        answer_dialog(b, yes=True, timeout=5)
+    except browser.BrowserError:
+        pass
+    b.wait_for("window.__studio.S.state.dirty.map === false", timeout=30,
+               what="a clean reopen after the guide group")
+    rep.check("no console error through the whole guide group",
+              b.console_errors() == [], str(b.console_errors()))
+
+
+def check_i_issues(rep, b, project):
+    """The Executive's reported case, end to end, through the real interface."""
+    rep.section("I", "Diagnostics and repair")
+    before_disk = export.tree_hashes(project)
+    open_map_in_browser(b, "watermill_i")
+
+    # Record the original terrain, so a repair is checked against it.
+    was = {c: b.script(f"""
+             var m = window.__studio.S.state.map;
+             var mt = window.__studio.S.ts.metatiles.find(function (t) {{
+               return t.name === m.legend[m.rows[{c[1]}][{c[0]}]]; }});
+             return mt.name;
+           """) for c in ((3, 12), (6, 10))}
+    rep.eq("the starting square begins as path", was[(3, 12)], "path")
+    rep.eq("Carter's square begins as grass", was[(6, 10)], "grass")
+
+    raw_before = b.script("return (window.__studio.S.state.findings || [])"
+                          ".length;")
+
+    # The case: solid terrain at both.
+    set_tool(b, "pencil")
+    pick_brush(b, "Z")
+    click_cell(b, 3, 12)
+    warn = b.script("document.getElementById('previewWarn').textContent")
+    rep.check("painting over the starting position warns while you do it",
+              "starting position" in warn and "(3,12)" in warn, warn)
+    click_cell(b, 6, 10)
+    warn = b.script("document.getElementById('previewWarn').textContent")
+    rep.check("painting over a character warns too",
+              "character" in warn and "(6,10)" in warn, warn)
+    time.sleep(0.8)
+
+    # Two primary issues, five checks.
+    blk = blocking(b)
+    rep.eq("two primary issues", len(blk), 2,
+           json.dumps([i["headline"] for i in blk]))
+    rep.eq("with all five checks accessible",
+           sum(i["checks"] for i in blk), 5,
+           json.dumps([(i["headline"], i["checks"]) for i in blk]))
+    rep.check("and the count says both numbers",
+              "2 to fix" in b.script("document.getElementById('diagCount')"
+                                     ".textContent"),
+              b.script("document.getElementById('diagCount').textContent"))
+
+    a = issue_card(b, 0)
+    rep.check("issue A is the blocked starting position",
+              "starting position" in a["headline"].lower(), a["headline"])
+    rep.check("it says where", "Period I" in a["where"] and "(3,12)" in a["where"],
+              a["where"])
+    rep.check("it says what it costs",
+              "cannot move" in a["why"] and "paths start here" in a["why"],
+              a["why"])
+    rep.check("it says what to do", "Paint" in a["fix"], a["fix"])
+    rep.eq("its severity is text, not only colour", a["sev"].strip().lower(),
+           "must fix")
+    rep.check("its technical block names all four checks",
+              a["summary"].count("4 checks") == 1
+              and "BLOCKED_SPAWN" in a["summary"], a["summary"])
+    rep.check("and preserves two DISTINCT routes with the same code and cell",
+              a["technical"].count("ROUTE_START_BLOCKED") == 2
+              and "route: #0" in a["technical"]
+              and "route: #2" in a["technical"],
+              a["technical"][:400])
+    rep.check("the original message is preserved verbatim",
+              "not walkable terrain" in a["technical"], a["technical"][:200])
+    b.screenshot(SHOTS / "I-issues.png")
+
+    bcard = issue_card(b, 1)
+    rep.check("issue B names the character",
+              "Carter" in bcard["headline"], bcard["headline"])
+    rep.check("and tells the designer to paint the square",
+              "Paint" in bcard["fix"], bcard["fix"])
+
+    # Show on map, from a DIFFERENT map and zoomed in, must land correctly.
+    open_map_in_browser(b, "watermill_iii")
+    b.script("window.__studio.S.zoom = 4; window.__studio.drawMap(); return 1;")
+    b.script("""
+      var w = document.getElementById('canvasWrap');
+      w.scrollLeft = w.scrollWidth; w.scrollTop = w.scrollHeight;
+      return 1;
+    """)
+    time.sleep(0.4)
+    press_issue_button(b, 0, "Show on map")
+    time.sleep(0.8)
+    rep.eq("Show on map opened the right map",
+           b.script("window.__studio.S.state.map.name"), "watermill_i")
+    rep.eq("and the right period",
+           b.script("""
+             var st = window.__studio.S.state;
+             var p = st.periods.find(function (x) {
+               return x.map === st.map.name; });
+             return p ? p.period : null;
+           """), 1)
+    rep.check("and centred the square, while zoomed in", visible(b, 3, 12),
+              f"zoom {state(b, 'zoom')}")
+    rep.check("and highlighted it",
+              b.script("return JSON.stringify((window.__studio.S.highlight"
+                       " || {}).cell);") == "[3,12]",
+              b.script("return JSON.stringify(window.__studio.S.highlight);"))
+    msg = b.script("document.getElementById('message').textContent")
+    rep.check("and reported the terrain and its walkability",
+              "stone_wall" in msg and "NOT walkable" in msg, msg)
+    rep.check("naming the landmark on that square",
+              "west_approach" in msg, msg)
+    b.screenshot(SHOTS / "I-shown.png")
+
+    # Learn more lands on the right page, beside the issue.
+    press_issue_button(b, 0, "Learn more")
+    rep.eq("Learn more opened the guide", b.script("window.__studio.S.panel"),
+           "guide")
+    rep.eq("on the page for this kind of problem",
+           b.script("window.__studio.S.guideTopic"), "collision")
+    rep.check("and the map is still beside it", visible(b, 3, 12))
+    showPanelWork(b)
+
+    # Repair step by step, exactly as the walkthrough has it.
+    set_tool(b, "pencil")
+    pick_brush(b, "#")
+    click_cell(b, 3, 12)
+    time.sleep(1.0)
+    blk = blocking(b)
+    rep.eq("repairing the start leaves exactly one problem", len(blk), 1,
+           json.dumps([i["headline"] for i in blk]))
+    rep.check("and it is still Carter", "Carter" in blk[0]["headline"],
+              blk[0]["headline"])
+    rep.check("no warning is shown for a walkable repair",
+              b.script("document.getElementById('previewWarn').hidden"),
+              b.script("document.getElementById('previewWarn').textContent"))
+
+    pick_brush(b, ".")
+    click_cell(b, 6, 10)
+    time.sleep(1.0)
+    rep.eq("repairing both leaves a clean baseline", blocking(b), [])
+    rep.eq("the first square is back to its original terrain",
+           b.script("""
+             var m = window.__studio.S.state.map;
+             return m.legend[m.rows[12][3]];
+           """), was[(3, 12)])
+    rep.eq("and so is the second",
+           b.script("""
+             var m = window.__studio.S.state.map;
+             return m.legend[m.rows[10][6]];
+           """), was[(6, 10)])
+
+    # The clean baseline saves.
+    click_button(b, "btnSave")
+    b.wait_for("window.__studio.S.state.state === 'saved' || "
+               "document.getElementById('askDialog').open", timeout=240,
+               what="the save")
+    if b.script("document.getElementById('askDialog').open"):
+        t, body = answer_dialog(b, yes=False)
+        rep.check("the clean baseline saves", False, f"{t}: {body[:200]}")
+    else:
+        rep.eq("the clean baseline saves", state(b, "state.state"), "saved")
+    b.screenshot(SHOTS / "I-saved.png")
+
+    # An independent crossing failure survives the start repair.
+    pick_brush(b, "Z")
+    click_cell(b, 3, 12)
+    for x in range(14, 18):
+        click_cell(b, x, 12)
+    time.sleep(1.0)
+    rep.eq("while the start is blocked only that is reported",
+           len(blocking(b)), 1, json.dumps([i["headline"]
+                                            for i in blocking(b)]))
+    pick_brush(b, "#")
+    click_cell(b, 3, 12)
+    time.sleep(1.2)
+    revealed = blocking(b)
+    rep.check("repairing the start reveals the crossing failure immediately",
+              len(revealed) >= 1,
+              json.dumps([i["headline"] for i in revealed]))
+    rep.check("which is reported as a path failure, not a blocked start",
+              all("cannot be walked" in i["headline"] for i in revealed),
+              json.dumps([i["headline"] for i in revealed]))
+    rep.check("and was NOT merged into the starting position's issue",
+              all(i["checks"] == 1 for i in revealed),
+              json.dumps([(i["headline"], i["checks"]) for i in revealed]))
+    rep.check("required, optional and gated are still distinguished",
+              all(any(f["detail"].get("requirement") == "required"
+                      for f in i["technical"]) for i in revealed),
+              json.dumps([i["technical"][0]["detail"].get("requirement")
+                          for i in revealed]))
+
+    # A refused save, and what it says about the export and the edits.
+    # The bytes on disk are captured BEFORE the refusal so "intact" is a
+    # comparison rather than a claim.
+    disk_before_refusal = export.tree_hashes(project)
+    click_button(b, "btnSave")
+    answer_dialog(b, yes=False, timeout=120)
+    time.sleep(0.6)
+    ref = b.script("""
+      var c = document.querySelector('#issues .refusal');
+      if (!c) return null;
+      return {headline: c.querySelector('h3').textContent,
+              kept: Array.prototype.map.call(c.querySelectorAll('.kept'),
+                function (p) { return p.textContent; }).join(' '),
+              why: Array.prototype.map.call(c.querySelectorAll('.why'),
+                function (p) { return p.textContent; }).join(' ')};
+    """)
+    rep.check("a refused save is explained in the panel, not only a dialog",
+              ref is not None, "no refusal card")
+    if ref:
+        rep.check("it says nothing was written",
+                  "Nothing was written" in ref["kept"], ref["kept"])
+        rep.check("it says the previous export is intact",
+                  "exactly as it was" in ref["kept"], ref["kept"])
+        rep.check("it says the edits are still open",
+                  "edits are still open" in ref["kept"], ref["kept"])
+        rep.check("it says whether a draft was written",
+                  "No draft has been written" in ref["why"], ref["why"])
+        rep.check("and it names what refused it",
+                  "Refused by" in ref["why"], ref["why"])
+    rep.eq("the last valid export is BYTE-IDENTICAL after the refusal",
+           export.tree_hashes(project), disk_before_refusal,
+           "the refusal wrote something")
+    rep.check("the edits are still open after the refusal",
+              b.script("window.__studio.S.state.dirty.map") is True)
+    rep.check("and undo still works",
+              b.script("window.__studio.S.state.history.can_undo") is True)
+    b.screenshot(SHOTS / "I-refusal.png")
+
+    # Draft, and the card updates to say so.
+    click_button(b, "btnSave")
+    answer_dialog(b, yes=True, timeout=120)
+    time.sleep(2.5)
+    ref2 = b.script("""
+      var c = document.querySelector('#issues .refusal');
+      return c ? c.textContent : null;
+    """)
+    rep.check("after taking a draft the card says a draft WAS written",
+              ref2 and "A draft WAS written" in ref2, (ref2 or "")[:300])
+    rep.check("and names it as not a project",
+              ref2 and "NOT A PROJECT" in ref2, (ref2 or "")[:300])
+
+    click_button(b, "btnReopen")
+    try:
+        answer_dialog(b, yes=True, timeout=5)
+    except browser.BrowserError:
+        pass
+    b.wait_for("window.__studio.S.state.dirty.map === false", timeout=30,
+               what="reopen")
+    rep.eq("Reopen leaves a clean project", blocking(b), [])
+
+    # The same coordinates in another period do not merge.
+    for name in ("watermill_i", "watermill_ii"):
+        open_map_in_browser(b, name)
+        pick_brush(b, "Z")
+        click_cell(b, 3, 12)
+    time.sleep(1.2)
+    blk = blocking(b)
+    rep.eq("two periods blocked at the same square are two problems",
+           len(blk), 2, json.dumps([(i["headline"], i["where"]) for i in blk]))
+    rep.check("named by period",
+              sorted(i["locate"]["period"] for i in blk) == [1, 2],
+              json.dumps([i["where"] for i in blk]))
+    rep.check("each keeping its own checks",
+              all(i["checks"] == 4 for i in blk),
+              json.dumps([i["checks"] for i in blk]))
+    b.screenshot(SHOTS / "I-periods.png")
+
+    # Undo and redo keep the issues honest.
+    click_button(b, "btnUndo")
+    time.sleep(1.0)
+    rep.eq("undo removes the problem it caused", len(blocking(b)), 1,
+           json.dumps([i["where"] for i in blocking(b)]))
+    click_button(b, "btnRedo")
+    time.sleep(1.0)
+    rep.eq("redo brings it back", len(blocking(b)), 2)
+
+    click_button(b, "btnReopen")
+    try:
+        answer_dialog(b, yes=True, timeout=5)
+    except browser.BrowserError:
+        pass
+    b.wait_for("window.__studio.S.state.dirty.map === false", timeout=30,
+               what="reopen")
+
+    # A NON-SPATIAL FAILURE and an UNKNOWN CODE, drawn by the real renderer.
+    # Neither can be provoked with a brush -- a bank overflow needs maps this
+    # fixture does not have, and an unknown code needs a checker that does not
+    # exist -- so the two issues are handed to the page's own card renderer and
+    # the resulting DOM is read back. The catalog side of both is covered
+    # headlessly in tests/test_diagnostics.py.
+    synthetic = b.script("""
+      var capacity = {
+        headline: 'The maps do not fit in map storage',
+        where: '', consequence: 'Using 8321 of 8192 — 129 over the limit. ' +
+          'Every map in the project shares one 8,192-byte bank.',
+        repair: 'Make a map smaller, or remove doorways or characters.',
+        severity: 'error', severity_label: 'Must fix', blocking: true,
+        topic: 'capacity', scope: 'set', terms: ['RESMAP', 'map storage'],
+        action: {kind: 'capacity', label: 'Show Capacity',
+                 why: 'this is a budget for the project as a whole'},
+        locate: null, checks: 1, codes: ['BANK_OVERFLOW'],
+        technical: [{code: 'BANK_OVERFLOW', severity: 'error', map: null,
+                     cell: null, message: 'the maps need 8321 bytes',
+                     detail: {used: 8321, cap: 8192}}]};
+      var unknown = {
+        headline: 'Unrecognised problem (SOMETHING_NEW_42)',
+        where: '', consequence: 'Studio does not have a plain-language ' +
+          'explanation for this one.',
+        repair: 'Save a Draft to keep your work and report the code above.',
+        severity: 'error', severity_label: 'Must fix', blocking: true,
+        topic: 'troubleshooting', scope: 'map', terms: [],
+        action: {kind: 'guide', label: 'Learn more', why: 'no single square'},
+        locate: null, checks: 1, codes: ['SOMETHING_NEW_42'],
+        technical: [{code: 'SOMETHING_NEW_42', severity: 'error',
+                     map: 'watermill_i', cell: null,
+                     message: 'Traceback (most recent call last): boom',
+                     detail: {}}]};
+      var box = document.getElementById('issues');
+      box.innerHTML = '';
+      box.append(window.__studio.issueCard(capacity));
+      box.append(window.__studio.issueCard(unknown));
+      var cards = document.querySelectorAll('#issues .issue');
+      return Array.prototype.map.call(cards, function (c) {
+        return {headline: c.querySelector('h3').textContent,
+                why: c.querySelector('.why').textContent,
+                buttons: Array.prototype.map.call(
+                  c.querySelectorAll('.acts button'),
+                  function (x) { return x.textContent.trim(); }),
+                technical: c.querySelector('details pre').textContent};
+      });
+    """)
+    cap, unk = synthetic
+    rep.check("a capacity failure offers the Capacity panel, not a location",
+              "Show Capacity" in cap["buttons"], json.dumps(cap["buttons"]))
+    rep.check("and states actual usage, the limit and the excess",
+              "8321" in cap["why"] and "8192" in cap["why"]
+              and "129 over" in cap["why"], cap["why"])
+    rep.check("in the designer's words",
+              "map storage" in cap["headline"].lower(), cap["headline"])
+    rep.check("an unknown code still reads as something",
+              "SOMETHING_NEW_42" in unk["headline"], unk["headline"])
+    rep.check("without a traceback in the headline",
+              "Traceback" not in unk["headline"], unk["headline"])
+    rep.check("without inventing a fix",
+              "Draft" in b.script("""
+                var cards = document.querySelectorAll('#issues .issue');
+                return cards[1].querySelector('.fix').textContent;
+              """))
+    rep.check("but with the original text preserved in full",
+              "Traceback" in unk["technical"], unk["technical"][:120])
+    rep.check("neither offers Show on map",
+              "Show on map" not in cap["buttons"]
+              and "Show on map" not in unk["buttons"],
+              json.dumps([cap["buttons"], unk["buttons"]]))
+    # Put the real list back.
+    b.script("window.__studio.renderIssues(); return 1;")
+    rep.check("no console error through the whole diagnostics group",
+              b.console_errors() == [], str(b.console_errors()))
+
+
+def showPanelWork(b):
+    b.script("window.__studio.showPanel('work'); return 1;")
+    time.sleep(0.3)
+
+
 # ---------------------------------------------------------------- main ---
 
 def main(argv=None) -> int:
@@ -1054,7 +1720,7 @@ def main(argv=None) -> int:
 
     project = build_project(engine_path, "project")
     rep = Report(a.verbose)
-    want = a.only.upper() or "ABCDEFG"
+    want = a.only.upper() or "ABCDEFGHI"
 
     print(f"NES Map Toolkit Studio -- MAP-3 Rev 2 browser checks")
     print(f"  project {project}")
@@ -1088,6 +1754,10 @@ def main(argv=None) -> int:
                 check_f_integrity(rep, b, st, project)
             if "G" in want:
                 check_g_engine(rep, b, project, engine)
+            if "H" in want:
+                check_h_guide(rep, b)
+            if "I" in want:
+                check_i_issues(rep, b, project)
         finally:
             try:
                 b.screenshot(SHOTS / "Z-final.png")

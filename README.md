@@ -13,7 +13,8 @@ test data, retained as regression evidence, and are imported by no module. The
 art fixture's provisional artwork is original and implies no production art
 decision.
 
-Reports: **[MAP-3 Rev 2 — Studio](docs/MAP3_STUDIO_REPORT.md)** ·
+Reports: **[MAP-3-R1 — guide and diagnostics](docs/MAP3_R1_GUIDE_AND_DIAGNOSTICS.md)** ·
+**[MAP-3 Rev 2 — Studio](docs/MAP3_STUDIO_REPORT.md)** ·
 **[MAP-2 closure](docs/MAP2_REPORT.md)** ·
 **[MAP-1 closure](docs/MAP1_REPORT.md)** ·
 **[Engine HQ capacity note](docs/MAP1_CAPACITY_NOTE.md)** ·
@@ -44,6 +45,7 @@ python3 tests/test_map1.py    --engine ~/workplace/jrpg-engine   # 40, MAP-1
 python3 tests/test_map2.py    --engine ~/workplace/jrpg-engine   # 51, MAP-2
 python3 tests/test_map3.py    --engine ~/workplace/jrpg-engine   # 25, MAP-3
 python3 tests/test_studio.py  --engine ~/workplace/jrpg-engine   # 32, Studio
+python3 tests/test_diagnostics.py --engine ~/workplace/jrpg-engine  # 23, MAP-3-R1
 ```
 
 The fixture borrows the engine's tileset, art, sprites, roster and battle
@@ -57,7 +59,7 @@ To reproduce everything, in order, from a clean checkout:
 python3 tools/run_all.py --engine ~/workplace/jrpg-engine
 ```
 
-27 steps, including Studio's checks A-G driven through a real desktop browser
+28 steps, including Studio's checks A-I driven through a real desktop browser
 (`--skip-browser` leaves those out; `--skip-gui` leaves out the retained Tk
 ones). To run the browser checks alone:
 
@@ -124,8 +126,16 @@ Left-drag paints, a whole drag is one undo step, right-click picks up the
 metatile under the cursor. `Ctrl+Z`/`Ctrl+Y` undo and redo, `Ctrl+S` saves
 through the staged export, `Ctrl+C`/`Ctrl+V` copy and paste with a preview,
 `Escape` cancels, `Ctrl+wheel` zooms at the pointer, `F` fits and `N` is native
-scale. Press **Help** for the rest. Switching maps **keeps** your edits, and
-one save writes every period you changed.
+scale. Press **?** for the guide, which stays open while you paint, and
+**Keys** for the key list alone. Switching maps **keeps** your edits, and one
+save writes every period you changed.
+
+Problems are reported as **issues**, not raw findings: a plain-language
+headline, where it is, what it costs, and a repair this interface actually
+supports, with **Show on map**, **Learn more** and **Technical details** that
+preserves every underlying check verbatim. Nothing is hidden by being grouped,
+and the validator remains the authority -- `nesmap.diagnostics` has no verdict
+of its own.
 
 ### The retained Tkinter prototype
 
@@ -170,6 +180,7 @@ cell. The left pane compares the periods of the open map's place.
 | `compiler` | the bridge to the engine's own compiler, and the staged export |
 | `render` | headless map and diff rendering |
 | `session` | the GUI-free editing session: every decision both front ends make |
+| `diagnostics` | findings in plain language -- the message catalog, the grouping, and no verdict of its own |
 | `studio` | the local browser application — a loopback service and its front end |
 | `editor` | the Tk layer — layout, input and drawing, and no decisions (retained prototype) |
 

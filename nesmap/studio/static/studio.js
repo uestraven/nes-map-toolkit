@@ -74,6 +74,10 @@ const S = {
   mtCache: new Map(),
   artTool: 'pencil',
   colour: 1,
+  refusal: null,        // the last refused save, until dismissed
+  highlight: null,      // {cell, until} -- what "Show on map" pointed at
+  guideTopic: null,     // the page being read, kept across panel switches
+  panel: 'work',
   tileName: null,
   mtName: null,
 };
@@ -357,6 +361,26 @@ function drawPending() {
     ctx.strokeRect(S.hover[0] * px, S.hover[1] * px,
                    S.state.clip.width * px, S.state.clip.height * px);
   }
+  /* WHAT "SHOW ON MAP" POINTED AT. A centred cell is not enough on a 32x24
+   * map at 2x -- the eye needs telling which one. Drawn last so nothing
+   * covers it, and it fades rather than staying for ever. */
+  if (S.highlight) {
+    if (Date.now() > S.highlight.until) {
+      S.highlight = null;
+    } else {
+      const [hx, hy] = S.highlight.cell;
+      ctx.save();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(hx * px - 2, hy * px - 2, px + 4, px + 4);
+      ctx.strokeStyle = '#e0a33c';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(hx * px + 1, hy * px + 1, px - 2, px - 2);
+      ctx.restore();
+      setTimeout(() => { if (S.highlight) drawMap(); }, 700);
+    }
+  }
+
   /* A preview of the strokes still in flight, so painting feels immediate
    * while the request is on the wire. */
   if (S.drag && S.drag.cells && S.drag.cells.length && S.state.brush) {
@@ -427,7 +451,7 @@ function renderAll() {
   renderPalette();
   renderInspector();
   renderCapacity();
-  renderDiagnostics();
+  renderIssues();
   renderProposal();
   renderHistory();
   renderCoords();
@@ -608,39 +632,201 @@ function renderCapacity() {
     `\n${c.tiles.why}`;
 }
 
-function renderDiagnostics() {
-  const ul = $('diagnostics');
-  ul.innerHTML = '';
-  const f = S.state.findings;
-  const errs = f.filter((x) => x.severity === 'error').length;
-  const warns = f.filter((x) => x.severity === 'warning').length;
-  $('diagCount').textContent = `${errs} error · ${warns} warn`;
+/* ======================================================== issue cards ====
+ *
+ * The SAME findings as before, read as a designer reads them. The grouping,
+ * the headline, the consequence and the repair are all computed in
+ * `nesmap/diagnostics.py`, because that is where the project's structure
+ * lives; this function draws them and wires three actions.
+ *
+ * NOTHING IS HIDDEN BY BEING GROUPED. Every underlying finding is under
+ * Technical details, verbatim, with its code, severity, map, coordinates and
+ * full metadata, and the raw list is still in the snapshot, the logs and the
+ * save decision.
+ */
+function renderIssues() {
+  const box = $('issues');
+  const issues = S.state.issues || [];
+  const findings = S.state.findings || [];
+  const errs = findings.filter((x) => x.severity === 'error').length;
+  const warns = findings.filter((x) => x.severity === 'warning').length;
+  const blocking = issues.filter((i) => i.blocking).length;
+
+  /* The count says BOTH numbers -- how many things to fix, and how many
+   * checks are behind them -- because grouping four checks into one issue
+   * should not look like three checks going missing. */
+  $('diagCount').textContent =
+    `${blocking} to fix · ${errs} error${errs === 1 ? '' : 's'}` +
+    (warns ? ` · ${warns} warning${warns === 1 ? '' : 's'}` : '');
   $('diagCount').className = 'chip ' + (errs ? 'failed' : 'saved');
-  if (!f.length) { ul.append(el('li', 'info', 'no findings')); return; }
-  f.forEach((x) => {
-    const li = el('li', x.severity + (x.cell ? ' clickable' : ''));
-    li.textContent = `${x.severity[0].toUpperCase()} ${x.code} ` +
-      `${x.map || '<set>'}${x.cell ? ` (${x.cell[0]},${x.cell[1]})` : ''}`;
-    li.title = x.message;
-    if (x.cell || (x.map && x.map !== S.state.map.name)) {
-      li.tabIndex = 0;
-      const go = async () => {
-        if (x.map && x.map !== S.state.map.name) {
-          await api('open_map', {map: x.map});
-        }
-        if (x.cell) {
-          S.selected = x.cell;
-          centreOn(x.cell[0], x.cell[1]);
-          renderInspector();
-          drawMap();
-        }
-        say(`${x.code}: ${x.message}`);
-      };
-      li.onclick = go;
-      li.onkeydown = (e) => { if (e.key === 'Enter') go(); };
+  $('diagCount').title =
+    `${issues.length} issue(s) presented from ${findings.length} check(s)`;
+
+  box.innerHTML = '';
+  if (S.refusal) box.append(refusalCard(S.refusal));
+  if (!issues.length) {
+    box.append(el('p', 'none',
+      errs ? '' : 'Nothing to fix — this map is ready to save.'));
+    return;
+  }
+  const order = {error: 0, warning: 1, info: 2};
+  issues.slice()
+    .sort((a, b) => (order[a.severity] ?? 3) - (order[b.severity] ?? 3))
+    .forEach((iss) => box.append(issueCard(iss)));
+}
+
+function issueCard(iss) {
+  const card = el('div', 'issue ' + iss.severity);
+  const h = el('h3');
+  h.append(Object.assign(el('span', 'sev', iss.severity_label),
+                         {title: `severity: ${iss.severity}`}));
+  h.append(document.createTextNode(iss.headline));
+  card.append(h);
+  if (iss.where) card.append(el('p', 'where', iss.where));
+  card.append(el('p', 'why', iss.consequence));
+  card.append(el('p', 'fix', iss.repair));
+
+  const acts = el('div', 'acts');
+  if (iss.locate) {
+    const b = el('button', '', 'Show on map');
+    b.type = 'button';
+    b.title = 'open that map and period, centre on the square and highlight it';
+    b.onclick = () => showOnMap(iss);
+    acts.append(b);
+  } else if (iss.action) {
+    const b = el('button', '', iss.action.label);
+    b.type = 'button';
+    b.title = iss.action.why;
+    b.onclick = () => runIssueAction(iss);
+    acts.append(b);
+  }
+  const lm = el('button', '', 'Learn more');
+  lm.type = 'button';
+  lm.title = 'open the guide page for this, beside the issue';
+  lm.onclick = () => openGuide(iss.topic);
+  acts.append(lm);
+  card.append(acts);
+
+  /* Technical details: every underlying finding, in full, and copyable. The
+   * presentation above is a convenience; THIS is the record. */
+  const det = el('details');
+  det.append(el('summary', '',
+    `Technical details — ${iss.checks} check${iss.checks === 1 ? '' : 's'}` +
+    ` (${iss.codes.join(', ')})`));
+  const pre = el('pre', 'mono');
+  pre.textContent = iss.technical.map(technicalText).join('\n\n');
+  det.append(pre);
+  const copy = el('button', '', 'Copy');
+  copy.type = 'button';
+  copy.onclick = () => {
+    const sel = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(pre);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    if (!ok && navigator.clipboard) {
+      navigator.clipboard.writeText(pre.textContent).then(
+        () => say('technical details copied'),
+        () => say('select the text and copy it with Ctrl+C'));
+    } else {
+      say(ok ? 'technical details copied'
+             : 'select the text and copy it with Ctrl+C');
     }
-    ul.append(li);
-  });
+  };
+  det.append(copy);
+  card.append(det);
+  return card;
+}
+
+/* One finding, with nothing dropped. Route identity is spelled out so two
+ * routes that share a code AND a cell stay distinguishable -- which they must,
+ * because a map can declare several paths ending on the same square. */
+function technicalText(f) {
+  const d = f.detail || {};
+  const lines = [
+    `[${(f.severity || '?').toUpperCase()} ${f.code}] ` +
+    `${f.map || '<map set>'}` +
+    (f.cell ? ` cell (${f.cell[0]},${f.cell[1]})` : ''),
+    f.message,
+  ];
+  if (d.route !== undefined || d.start_label || d.goal_label) {
+    lines.push(`route: ${d.route !== undefined ? '#' + d.route : '(implicit)'}` +
+      `  ${d.start_label || '?'} ${d.start ? `(${d.start})` : ''}` +
+      ` -> ${d.goal_label || d.destination || '?'}` +
+      `${d.goal ? ` (${d.goal})` : ''}` +
+      `  requirement=${d.requirement || '?'}`);
+  }
+  lines.push('detail: ' + JSON.stringify(d));
+  return lines.join('\n');
+}
+
+async function showOnMap(iss) {
+  const loc = iss.locate;
+  if (!loc) return;
+  try {
+    if (loc.map !== S.state.map.name) await api('open_map', {map: loc.map});
+    S.selected = loc.cell.slice();
+    S.highlight = {cell: loc.cell.slice(), until: Date.now() + 6000};
+    centreOn(loc.cell[0], loc.cell[1]);
+    renderInspector();
+    drawMap();
+    const walk = loc.walkable === true ? 'walkable'
+               : loc.walkable === false ? 'NOT walkable' : 'unknown';
+    say(`(${loc.cell[0]},${loc.cell[1]}) — ${loc.terrain || '?'}, ${walk}` +
+        (loc.landmarks.length ? `, landmark ${loc.landmarks.join(', ')}` : ''));
+  } catch (e) { fail(e); }
+}
+
+function runIssueAction(iss) {
+  const kind = iss.action && iss.action.kind;
+  if (kind === 'artwork') openArt();
+  else if (kind === 'capacity') {
+    $('capacity').scrollIntoView({block: 'center'});
+    say(iss.action.why);
+  } else if (kind === 'periods') {
+    say(iss.action.why);
+    openGuide('periods');
+  } else openGuide(iss.topic);
+}
+
+/* The refused-save card. The three facts a designer needs first, before any
+ * detail: was anything written, what happened to the edits, and is there a
+ * draft. Studio knows all three for certain, so it states them. */
+function refusalCard(r) {
+  const card = el('div', 'refusal');
+  card.append(el('h3', '', r.headline));
+  card.append(el('p', 'kept', r.guarantee));
+  if (r.draft) {
+    card.append(el('p', 'kept',
+      `A draft WAS written to ${r.draft}. It is outside the project and ` +
+      `labelled DRAFT — NOT A PROJECT.`));
+  } else {
+    card.append(el('p', 'why',
+      'No draft has been written. Press Draft to keep this work outside the ' +
+      'project.'));
+  }
+  card.append(el('p', 'why', `Refused by ${r.by}.`));
+  if ((r.errors || []).length) {
+    const det = el('details');
+    det.append(el('summary', '', `Technical details — ${r.errors.length} line(s)`));
+    const pre = el('pre', 'mono');
+    pre.textContent = r.errors.join('\n');
+    det.append(pre);
+    card.append(det);
+  }
+  const acts = el('div', 'acts');
+  const lm = el('button', '', 'Learn more');
+  lm.type = 'button';
+  lm.onclick = () => openGuide(r.topic || 'saving');
+  acts.append(lm);
+  const dismiss = el('button', '', 'Dismiss');
+  dismiss.type = 'button';
+  dismiss.onclick = () => { S.refusal = null; renderIssues(); };
+  acts.append(dismiss);
+  card.append(acts);
+  return card;
 }
 
 function renderProposal() {
@@ -735,10 +921,18 @@ wrap.addEventListener('pointerdown', (ev) => {
       .catch(fail);
     return;
   }
-  if (S.tool === 'fill') { api('fill', {at: [x, y]}).catch(fail); return; }
+  if (S.tool === 'fill') {
+    /* A flood's extent is not known until the server has run it, so this one
+     * warns AFTER the fact, on what was actually painted. */
+    api('fill', {at: [x, y]})
+      .then((r) => warnAbout(r.cells || [[x, y]], {after: true}))
+      .catch(fail);
+    return;
+  }
   S.drag = {kind: S.tool, start: [x, y], last: [x, y],
             cells: S.tool === 'pencil' ? [[x, y]] : [], preview: []};
   if (S.tool !== 'pencil') S.drag.preview = [[x, y]];
+  if (S.tool === 'pencil') warnAbout([[x, y]]);
   wrap.setPointerCapture(ev.pointerId);
   drawMap();
 });
@@ -761,6 +955,9 @@ function continueDrag(ev) {
   }
   d.last = [x, y];
   drawMap();
+  /* Warn about what the gesture COVERS SO FAR, as it grows. */
+  if (d.kind === 'pencil') warnAbout(d.cells);
+  else if (d.kind === 'rectangle') warnAbout(d.preview);
 }
 
 wrap.addEventListener('pointerup', (ev) => {
@@ -773,9 +970,13 @@ wrap.addEventListener('pointerup', (ev) => {
   if (!d) return;
   S.drag = null;
   if (d.kind === 'pencil') {
-    if (d.cells.length) api('stroke', {points: d.cells}).catch(fail);
+    if (d.cells.length) {
+      api('stroke', {points: d.cells})
+        .then(() => warnAbout(d.cells, {after: true})).catch(fail);
+    } else clearWarn();
   } else if (d.kind === 'rectangle') {
-    api('rectangle', {a: d.start, b: d.last, filled: true}).catch(fail);
+    api('rectangle', {a: d.start, b: d.last, filled: true})
+      .then(() => warnAbout(d.preview, {after: true})).catch(fail);
   } else if (d.kind === 'select') {
     api('select', {a: d.start, b: d.last, rows: false}).catch(fail);
   } else if (d.kind === 'viewport') {
@@ -877,6 +1078,7 @@ async function commitPaste(at) {
     const r = await api('paste', {at});
     say(`pasted ${r.changed} cell(s)` +
         (r.clipped ? `; ${r.clipped} fell outside and were CLIPPED` : ''));
+    if (r.cells) await warnAbout(r.cells, {after: true});
   } catch (e) { fail(e); }
 }
 
@@ -956,14 +1158,22 @@ async function doSave() {
       r = again;
     } else { say('shared-resource save cancelled; nothing was written'); return; }
   }
+  /* RECORD THE REFUSAL so the right-hand panel can explain it properly. A
+   * modal that is dismissed takes its explanation with it, and the three
+   * things a designer needs to know -- nothing written, edits kept, draft or
+   * no draft -- are exactly the things they will want to re-read. */
+  noteRefusal(r, null);
   const detail = (r.errors || []).join('\n');
   if (await ask(`Refused by ${r.by} — nothing was written`,
-                `${detail}\n\nThe live project is unchanged and your edits ` +
-                `are still open.\n\nSave a DRAFT outside the live project?`)) {
-    const d = await api('save_draft', {});
-    say(`draft written to ${d.path}`);
+                `${detail}\n\n${REFUSAL_GUARANTEE}\n\n` +
+                `Save a DRAFT outside the live project?`)) {
+    try {
+      const d = await api('save_draft', {});
+      noteRefusal(r, d.path);
+      say(`draft written to ${d.path}`);
+    } catch (e) { fail(e); }
   } else {
-    say(`refused by ${r.by}; live project unchanged, edits retained`);
+    say(`refused by ${r.by}; nothing written, edits retained, no draft`);
   }
 }
 
@@ -991,8 +1201,10 @@ function wire() {
     {map: e.target.value}).then(reloadRoutes));
   $('periodSel').onchange = (e) => e.target.value && guard(() =>
     api('open_map', {map: e.target.value}).then(reloadRoutes));
-  $('btnUndo').onclick = () => api('undo', {}).then(reloadRoutes).catch(fail);
-  $('btnRedo').onclick = () => api('redo', {}).then(reloadRoutes).catch(fail);
+  $('btnUndo').onclick = () => api('undo', {})
+    .then(() => { clearWarn(); return reloadRoutes(); }).catch(fail);
+  $('btnRedo').onclick = () => api('redo', {})
+    .then(() => { clearWarn(); return reloadRoutes(); }).catch(fail);
   $('btnSave').onclick = doSave;
   $('btnDraft').onclick = () => api('save_draft', {})
     .then((d) => say(`draft written to ${d.path}`)).catch(fail);
@@ -1024,7 +1236,11 @@ function wire() {
   $('btnFit').onclick = fitMap;
   $('btnNative').onclick = () => setZoom(1, S.hover);
   $('paletteFilter').oninput = renderPalette;
-  $('btnHelp').onclick = () => { $('helpText').textContent = HELP;
+  /* Help opens the PANEL, on the page for whatever tool is in hand. The old
+   * modal key list is still there, one click deeper, for someone who wants
+   * only the keys. */
+  $('btnHelp').onclick = () => openGuide(toolHelpTopic());
+  $('btnKeys').onclick = () => { $('helpText').textContent = HELP;
                                  $('helpDialog').showModal(); };
   $('helpClose').onclick = () => $('helpDialog').close();
   $('btnArt').onclick = openArt;
@@ -1049,8 +1265,22 @@ function wire() {
   });
 
   document.addEventListener('keydown', (ev) => {
+    /* HELP SHORTCUTS STAY OUT OF TEXT FIELDS. `?` is a character someone may
+     * legitimately type into the guide's own search box, and `g` and `f` are
+     * letters. A shortcut that fires while a field has focus is a shortcut
+     * that eats typing. */
     if (ev.target.matches('input, select, textarea')) return;
     const k = ev.key.toLowerCase();
+    if (ev.key === '?' || (k === '/' && ev.shiftKey)) {
+      ev.preventDefault();
+      openGuide(toolHelpTopic());
+      return;
+    }
+    if (k === 'escape' && S.panel === 'guide') {
+      ev.preventDefault();
+      showPanel('work');
+      return;
+    }
     if (ev.ctrlKey && k === 'z') { ev.preventDefault(); $('btnUndo').click(); }
     else if (ev.ctrlKey && (k === 'y' || (k === 'z' && ev.shiftKey))) {
       ev.preventDefault(); $('btnRedo').click();
@@ -1090,6 +1320,9 @@ function guard(fn) { fn(); }
 
 function setTool(t) {
   S.tool = t;
+  /* CONTEXTUAL, not intrusive: if the guide is open it follows the tool; if
+   * it is not, choosing a tool does not yank the panel open. */
+  if (S.panel === 'guide' && GUIDE_BY_TOOL[t]) renderGuide(GUIDE_BY_TOOL[t]);
   document.querySelectorAll('.tool').forEach((b) =>
     b.classList.toggle('active', b.dataset.tool === t));
   wrap.classList.toggle('picking', t === 'eyedropper' || t === 'fill');
@@ -1609,10 +1842,259 @@ function drawArtCapacity() {
   });
 }
 
+/* ================================================== the guide and warnings ==
+ *
+ * The guide is a PANEL, not a dialog. A dialog would make reading and painting
+ * mutually exclusive, and the whole point is that a first-time designer can
+ * keep the instructions open while they follow them.
+ *
+ * Switching panels only shows and hides DOM. Nothing is re-fetched, nothing is
+ * re-rendered, and the canvas is never touched -- so scroll position, the
+ * selection, the zoom, the open period, every unsaved edit and the whole undo
+ * history survive it by construction rather than by being carefully restored.
+ */
+
+const SEEN_KEY = 'nesmap.studio.seen';
+const REFUSAL_GUARANTEE =
+  'Nothing was written. The last export on disk is exactly as it was, and ' +
+  'your edits are still open — undo and redo still work.';
+
+const STAGE_TOPIC = {
+  validation: 'saving', compiler: 'saving', destructive: 'saving',
+  shared: 'sharing', source_drift: 'saving', staging: 'saving',
+};
+const STAGE_HEADLINE = {
+  validation: 'Save refused — the map has problems to fix first',
+  compiler: "Save refused — the engine's compiler rejected the project",
+  destructive: 'Save would delete authored work',
+  shared: 'Save would reach artwork shared with another project',
+  source_drift: 'Save refused — the files changed outside Studio',
+  staging: 'Save refused — the staged copy could not be prepared',
+};
+
+function noteRefusal(r, draftPath) {
+  S.refusal = {
+    headline: STAGE_HEADLINE[r.stage] || `Save refused by ${r.by}`,
+    by: r.by,
+    errors: r.errors || [],
+    topic: STAGE_TOPIC[r.stage] || 'saving',
+    guarantee: REFUSAL_GUARANTEE,
+    draft: draftPath || null,
+  };
+  renderIssues();
+}
+
+/* ----------------------------------------------------------- the panel -- */
+
+function showPanel(which) {
+  S.panel = which;
+  $('panelWork').hidden = which !== 'work';
+  $('panelGuide').hidden = which !== 'guide';
+  $('tabWork').setAttribute('aria-selected', String(which === 'work'));
+  $('tabGuide').setAttribute('aria-selected', String(which === 'guide'));
+  /* The canvas is not redrawn and not resized: the panel's width has not
+   * changed, so nothing on the map can move. */
+}
+
+function collapseSide(hidden) {
+  $('side').hidden = hidden;
+  $('sideShow').hidden = !hidden;
+  $('sideCollapse').hidden = hidden;
+  /* The canvas CAN move here, because the map got wider. Redraw, and keep
+   * whatever was highlighted in view rather than letting it slide off. */
+  drawMap();
+  if (S.highlight) centreOn(S.highlight.cell[0], S.highlight.cell[1]);
+  else if (S.selected) centreOn(S.selected[0], S.selected[1]);
+}
+
+/* ---------------------------------------------------------- the topics -- */
+
+function openGuide(topicId, focus = true) {
+  showPanel('guide');
+  renderGuide(topicId || S.guideTopic || 'start');
+  if (focus) $('guideBody').focus({preventScroll: true});
+}
+
+function renderGuide(topicId) {
+  const topic = GUIDE_BY_ID[topicId] || GUIDE_BY_ID.start;
+  S.guideTopic = topic.id;
+  const body = $('guideBody');
+  body.innerHTML = '';
+  body.append(el('h2', '', topic.title));
+
+  /* Say when this page is the one for the tool in hand -- the reader got here
+   * by pressing ? mid-gesture as often as by searching. */
+  if (topic.tool && topic.tool === S.tool) {
+    body.append(el('p', 'contextual', 'This is the tool you have selected.'));
+  }
+
+  topic.body.forEach((b) => {
+    if (b.h) body.append(el('h3', '', b.h));
+    if (b.purpose) {
+      const n = el('p', 'purpose');
+      n.innerHTML = b.purpose;
+      body.append(n);
+    }
+    if (b.p) {
+      const n = el('p');
+      n.innerHTML = b.p;
+      body.append(n);
+    }
+    if (b.steps) {
+      const ol = el('ol');
+      b.steps.forEach((t) => {
+        const li = el('li');
+        li.innerHTML = t;
+        ol.append(li);
+      });
+      body.append(ol);
+    }
+    if (b.example) {
+      const n = el('p', 'example');
+      n.innerHTML = b.example;
+      body.append(n);
+    }
+    if (b.undo) {
+      const n = el('p', 'undo');
+      n.innerHTML = b.undo;
+      body.append(n);
+    }
+    if (b.table) {
+      const t = el('table');
+      b.table.forEach(([k, v]) => {
+        const tr = el('tr');
+        tr.append(Object.assign(el('td'), {textContent: k}));
+        const td = el('td');
+        td.innerHTML = v;
+        tr.append(td);
+        t.append(tr);
+      });
+      body.append(t);
+    }
+  });
+  markGuideResult(topic.id);
+}
+
+function renderGuideResults(query) {
+  const box = $('guideResults');
+  box.innerHTML = '';
+  const hits = guideSearch(query);
+  const q = String(query || '').trim();
+  $('guideHint').textContent = q
+    ? `${hits.length} topic${hits.length === 1 ? '' : 's'} match “${q}”`
+    : 'Every topic. Search plain words, technical terms, or a diagnostic code.';
+  if (!hits.length) {
+    box.append(el('p', 'muted small',
+      'Nothing matched. Try “save”, “fill”, “blocked”, or paste the code from ' +
+      'an issue’s Technical details.'));
+    return;
+  }
+  hits.forEach(({topic, why}) => {
+    const b = el('button');
+    b.type = 'button';
+    b.dataset.topic = topic.id;
+    b.append(document.createTextNode(topic.title));
+    if (why) b.append(el('span', 'hit', '  ' + why));
+    b.onclick = () => renderGuide(topic.id);
+    box.append(b);
+  });
+
+  /* AN UNAMBIGUOUS SEARCH OPENS ITS PAGE. Pasting a diagnostic code and then
+   * having to click the one result it found is a step that exists only
+   * because the code was written that way. One hit, or an exact key match at
+   * the top, goes straight there. */
+  if (q && (hits.length === 1 || hits[0].why === 'exact match')) {
+    renderGuide(hits[0].topic.id);
+    return;
+  }
+  markGuideResult(S.guideTopic);
+}
+
+function markGuideResult(id) {
+  $('guideResults').querySelectorAll('button').forEach((b) =>
+    b.classList.toggle('active', b.dataset.topic === id));
+}
+
+/* ------------------------------------------------------ contextual help -- */
+
+function toolHelpTopic() {
+  return GUIDE_BY_TOOL[S.tool] || 'start';
+}
+
+/* ------------------------------------------------- the preview warning --- */
+/*
+ * Asked of the SERVER, because whether a square matters -- a starting
+ * position, a character, somewhere another map arrives -- is a fact about the
+ * project, and the project is the session's to know. Nothing is painted by
+ * asking, and the warning never blocks or alters the gesture.
+ */
+let warnSeq = 0;
+
+async function warnAbout(cells, {after = false} = {}) {
+  if (!cells || !cells.length) { clearWarn(); return; }
+  const seq = ++warnSeq;
+  let r;
+  try {
+    r = await api('preview', {cells: cells.map((c) => [c[0], c[1]]),
+                              rows: false});
+  } catch (e) { return; }
+  if (seq !== warnSeq) return;        // a later gesture has overtaken this one
+  if (!r.warn) { clearWarn(); return; }
+  const bar = $('previewWarn');
+  bar.hidden = false;
+  bar.textContent = r.summary +
+    (after ? ' This is already painted — Ctrl+Z takes it back.'
+           : ' Release to paint it anyway, or drag away.');
+}
+
+function clearWarn() {
+  const bar = $('previewWarn');
+  bar.hidden = true;
+  bar.textContent = '';
+  warnSeq++;
+}
+
+/* ------------------------------------------------------ the first card --- */
+
+function maybeFirstRun() {
+  let seen = false;
+  try { seen = window.localStorage.getItem(SEEN_KEY) === '1'; } catch (e) {}
+  if (seen) return;
+  $('firstRun').hidden = false;
+}
+
+function dismissFirstRun() {
+  $('firstRun').hidden = true;
+  try { window.localStorage.setItem(SEEN_KEY, '1'); } catch (e) {}
+}
+
+function wireGuide() {
+  $('tabWork').onclick = () => showPanel('work');
+  $('tabGuide').onclick = () => openGuide(S.guideTopic || 'start', false);
+  $('sideCollapse').onclick = () => collapseSide(true);
+  $('sideShow').onclick = () => collapseSide(false);
+  $('guideBack').onclick = () => showPanel('work');
+  $('guideSearch').oninput = (e) => renderGuideResults(e.target.value);
+  $('guideSearch').onkeydown = (e) => {
+    /* Escape inside the field clears it rather than leaving the panel, which
+     * is what a search box is expected to do. */
+    if (e.key === 'Escape' && e.target.value) {
+      e.stopPropagation();
+      e.target.value = '';
+      renderGuideResults('');
+    }
+  };
+  $('firstRunOpen').onclick = () => { dismissFirstRun(); openGuide('start'); };
+  $('firstRunClose').onclick = dismissFirstRun;
+  renderGuideResults('');
+  renderGuide('start');
+}
+
 /* ================================================================= start */
 
 (async function start() {
   wire();
+  wireGuide();
   setTool('pencil');
   try {
     await refresh();
@@ -1621,7 +2103,9 @@ function drawArtCapacity() {
     return;
   }
   fitMap();
-  say(`Watermill project loaded — ${S.state.maps.length} maps. Press Help for keys.`);
+  maybeFirstRun();
+  say(`${S.state.maps.length} maps loaded. Press ? for the guide, which stays ` +
+      `open while you paint.`);
   window.__studioReady = true;
 })();
 
@@ -1629,6 +2113,13 @@ function drawArtCapacity() {
  * events still needs to read what the page believes. Nothing here mutates. */
 window.__studio = {
   S, cellAt, cellPx, api, refresh, drawMap, metatileCanvas,
+  openGuide, renderGuide, guideSearch, showPanel, collapseSide, warnAbout,
+  renderIssues, issueCard,
+  // The guide's own data, so a check can assert the content is complete
+  // rather than only that a panel opened. `const` at script level is not a
+  // window property, so it has to be handed over deliberately.
+  GUIDE, GUIDE_BY_ID, GUIDE_BY_TOOL, GUIDE_INDEX,
+  get guide() { return {panel: S.panel, topic: S.guideTopic}; },
   get state() { return S.state; },
   get ts() { return S.ts; },
 };

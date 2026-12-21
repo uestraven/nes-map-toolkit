@@ -1,0 +1,552 @@
+/* The Studio guide. Content only -- no behaviour, no network, no dependency.
+ *
+ * WHY IT IS DATA AND NOT PROSE IN THE PAGE. Three things need the same words:
+ * the side panel, the search index, and the "Learn more" link on a diagnostic.
+ * Keeping them as one structure means a topic cannot be reachable from a
+ * diagnostic and missing from search, and the search index is built at load
+ * from the text itself rather than maintained by hand beside it.
+ *
+ * EVERY TOPIC DESCRIBES WHAT THIS BUILD ACTUALLY DOES. A guide that documents
+ * an intention is worse than no guide: it sends a first-time designer looking
+ * for a control that is not there. Where something is deferred to a later
+ * milestone it says so.
+ *
+ * `keys` carries the words a designer might search for that the body does not
+ * contain -- everyday synonyms, and the exact diagnostic codes, so searching
+ * ROUTE_START_BLOCKED or "can't start" both land on the route page.
+ */
+'use strict';
+
+const GUIDE = [
+
+/* ------------------------------------------------------- first contact -- */
+{
+  id: 'start',
+  title: 'Start here — Watermill Village in ten minutes',
+  keys: ['intro', 'introduction', 'tutorial', 'walkthrough', 'first', 'begin',
+         'getting started', 'new', 'help'],
+  body: [
+    {h: 'What you are looking at'},
+    {p: 'The middle is the map: Watermill Village, a river running down the ' +
+        'centre with a bridge across it and the mill on the east bank. The ' +
+        'left strip is your brush and the terrain you can paint with. The ' +
+        'right strip is the inspector, the cartridge budget, and anything ' +
+        'Studio thinks is wrong.'},
+    {p: 'Nothing you do here touches the game, the engine, or the project\'s ' +
+        'test data. You are editing your own copy.'},
+
+    {h: 'Six things to try, in order'},
+    {steps: [
+      'Click <b>\'#\' path</b> in the brush list, then drag across the grass. ' +
+      'That is one change — <b>Undo</b> takes the whole drag back.',
+      'Press <b>3</b> for Fill and click once on the path. It floods from ' +
+      'the square you clicked and stops at the bridge. Undo.',
+      'Change <b>Period</b> to 2. The village is older. Your edit is not ' +
+      'here, because this is a different map of the same place. Go back to ' +
+      'Period 1 and it is still waiting.',
+      'Click <b>Artwork…</b>, pick the <b>bank_dry</b> tile, and drag on the ' +
+      'big grid. You are painting the riverbank in every period that shares ' +
+      'it — the panel tells you which. Close the dialog.',
+      'Pick <b>\'Z\' stone_wall</b> and paint over the four bridge squares. ' +
+      'Press <b>Save</b>. It is refused, and it tells you why: the far bank ' +
+      'cannot be reached. Nothing was written.',
+      'Press <b>Reopen</b> to throw that away, then paint something harmless ' +
+      'and Save again. The chip reads SAVED.'
+    ]},
+
+    {h: 'The one habit worth having'},
+    {p: 'Read the <b>Issues</b> list on the right before you save. Each entry ' +
+        'says what is wrong, what it costs, and what to do. <b>Show on map</b> ' +
+        'takes you to the square. You do not have to understand the engine to ' +
+        'fix most of them.'}
+  ]
+},
+
+/* ------------------------------------------------------------- the tools -- */
+{
+  id: 'pencil',
+  title: 'Pencil',
+  tool: 'pencil',
+  keys: ['paint', 'draw', 'brush', 'stroke', 'drag', '1'],
+  body: [
+    {purpose: 'Paints the brush terrain onto every square you drag across.'},
+    {steps: [
+      'Click a terrain in the brush list on the left.',
+      'Press and drag across the map. Squares change as you cross them.',
+      'Release.'
+    ]},
+    {example: 'To widen the path: click <b>\'#\' path</b>, then drag along ' +
+              'the row just above the existing path.'},
+    {undo: 'The whole drag is one change. <b>Ctrl+Z</b> takes all of it back ' +
+           '— not one square at a time.'},
+    {p: 'Right-click any square to pick up the terrain under it without ' +
+        'changing anything.'}
+  ]
+},
+{
+  id: 'rectangle',
+  title: 'Rectangle',
+  tool: 'rectangle',
+  keys: ['rect', 'box', 'block', 'fill area', '2'],
+  body: [
+    {purpose: 'Fills a solid box between two corners with the brush terrain.'},
+    {steps: [
+      'Choose a brush.',
+      'Press at one corner and drag to the opposite one. An outline follows ' +
+      'the cursor; nothing has changed yet.',
+      'Release to fill the box.'
+    ]},
+    {example: 'To clear a courtyard: pick <b>\'S\' stone</b> and drag a box ' +
+              'across the area.'},
+    {undo: 'One change for the whole box. <b>Ctrl+Z</b>. To abandon it before ' +
+           'releasing, drag back to the starting square.'}
+  ]
+},
+{
+  id: 'fill',
+  title: 'Fill',
+  tool: 'fill',
+  keys: ['flood', 'bucket', 'paint can', 'four-connected', 'connected', '3'],
+  body: [
+    {purpose: 'Replaces a connected run of identical squares, starting from ' +
+              'the one you click.'},
+    {steps: [
+      'Choose a brush.',
+      'Click a square. Studio looks at what is there, then spreads outwards ' +
+      'across every touching square holding the same thing.',
+      'That is it — one click.'
+    ]},
+    {h: 'Four-connected, and seeded where you clicked'},
+    {p: 'It spreads <b>up, down, left and right only</b> — never diagonally. ' +
+        'Two areas that touch at a corner are two areas, and filling one ' +
+        'leaves the other alone.'},
+    {p: 'It starts at <b>the square you clicked</b>, not at the top-left of ' +
+        'the map. Click the eastern path and only the eastern path changes; ' +
+        'the bridge is different terrain, so the flood stops there.'},
+    {example: 'Click the path west of the river with <b>\',\' grass_tuft</b> ' +
+              'selected: the thirteen path squares west of the bridge become ' +
+              'tufted grass, and the seven east of it do not.'},
+    {undo: 'One change however many squares it covered. <b>Ctrl+Z</b>.'}
+  ]
+},
+{
+  id: 'pick',
+  title: 'Pick',
+  tool: 'eyedropper',
+  keys: ['eyedropper', 'dropper', 'sample', 'copy terrain', '4'],
+  body: [
+    {purpose: 'Takes the terrain under the cursor and makes it your brush.'},
+    {steps: ['Press <b>4</b>, then click any square.'],
+    },
+    {example: 'You are not sure which green is which: click the grass next to ' +
+              'the mill and the brush panel names it.'},
+    {undo: 'Nothing to undo — it changes the brush, not the map. ' +
+           '<b>Right-click</b> with any tool does the same thing.'}
+  ]
+},
+{
+  id: 'select',
+  title: 'Select, copy and paste',
+  tool: 'select',
+  keys: ['selection', 'copy', 'paste', 'clipboard', 'duplicate', 'region',
+         'area', '5', 'ctrl+c', 'ctrl+v'],
+  body: [
+    {purpose: 'Marks a rectangle so you can copy it and stamp it elsewhere.'},
+    {steps: [
+      'Press <b>5</b> and drag a box. A dashed outline marks it.',
+      '<b>Ctrl+C</b> copies it.',
+      '<b>Ctrl+V</b> starts a paste. An outline follows the cursor — nothing ' +
+      'has been written yet.',
+      'Click to place it.'
+    ]},
+    {example: 'Copy the mill roof (the five squares across its top) and stamp ' +
+              'it over a second building.'},
+    {undo: '<b>Escape</b> cancels a paste or a selection before it lands. ' +
+           'Once placed, <b>Ctrl+Z</b> takes the whole paste back.'},
+    {p: 'A paste that hangs over the edge is trimmed to fit, and Studio says ' +
+        'how many squares it trimmed. The map never grows.'}
+  ]
+},
+{
+  id: 'screen',
+  title: 'The NES screen outline',
+  keys: ['viewport', 'init_view', 'camera', 'first screen', 'shift', 'dashed',
+         'INIT_VIEW', 'INIT_VIEW_ODD', 'INIT_VIEW_OUTSIDE', 'BELOW_VIEWPORT'],
+  body: [
+    {purpose: 'The dashed box is the 16×15 squares the player sees when the ' +
+              'map opens.'},
+    {steps: [
+      'Turn on the <b>NES screen</b> overlay.',
+      'Hold <b>Shift</b> and drag the dashed outline.',
+      'Release. Studio snaps it to an even square.'
+    ]},
+    {h: 'Why it takes Shift'},
+    {p: 'The outline is nearly sixty squares long and sits wherever you put ' +
+        'it. Without Shift, every brush stroke that merely crossed it would ' +
+        'be swallowed by a drag of the outline instead of painting.'},
+    {h: 'Why it snaps to even squares'},
+    {p: 'The NES anchors its colour grid to pairs of squares. An odd starting ' +
+        'square shifts every colour by half a square, so Studio rounds to the ' +
+        'nearest even one and the checker refuses an odd one anyway.'},
+    {undo: '<b>Ctrl+Z</b>. It is one change like any other.'}
+  ]
+},
+
+/* -------------------------------------------------------------- concepts -- */
+{
+  id: 'collision',
+  title: 'Walkable, solid and water',
+  keys: ['collision', 'blocked', 'solid', 'passable', 'walk', 'stuck',
+         'BLOCKED_SPAWN', 'NPC_IN_TERRAIN', 'NPC_OUTSIDE', 'NPC_STACKED',
+         'SPAWN_MISSING', 'SPAWN_OUTSIDE', 'TRANSITION_ENTER_BLOCKED',
+         'starting position', 'spawn'],
+  body: [
+    {p: 'Every map tile is <b>walkable</b>, <b>solid</b> or <b>water</b>. ' +
+        'The player can only stand on walkable ones. Water is not walkable ' +
+        'either, even though it is not solid.'},
+    {h: 'Seeing it'},
+    {p: 'Turn on the <b>collision</b> overlay. Solid squares get a red wash, ' +
+        'water a blue one, and walkable squares are left plain so you can ' +
+        'still judge the artwork underneath.'},
+    {h: 'The starting position'},
+    {p: 'Every map has one square where the player appears. Turn on the ' +
+        '<b>spawn</b> overlay to see it, marked <b>S</b>. If you paint ' +
+        'something solid over it the player would materialise inside a wall, ' +
+        'and the save is refused.'},
+    {h: 'Characters'},
+    {p: 'Characters stand on squares too. Paint something solid under one and ' +
+        'the save is refused. Studio will <b>not</b> move a character for ' +
+        'you; it tells you and leaves the decision alone.'},
+    {p: 'Studio warns you <i>while you are painting</i> if the stroke you are ' +
+        'about to make would block the starting position, a character, or a ' +
+        'square another map arrives at.'}
+  ]
+},
+{
+  id: 'routes',
+  title: 'Required paths',
+  keys: ['route', 'routes', 'reachable', 'unreachable', 'path', 'walk to',
+         'ROUTE_UNREACHABLE', 'ROUTE_START_BLOCKED', 'ROUTE_OPTIONAL',
+         'GATE_OPEN', 'ROUTE_DECLARATION', 'gated', 'optional', 'required'],
+  body: [
+    {p: 'A map can declare that certain squares <b>must</b> be walkable from ' +
+        'certain starts — the mill door from the player\'s starting ' +
+        'position, for instance. Studio checks every one of them, and a ' +
+        'broken required path refuses the save.'},
+    {h: 'The three kinds'},
+    {steps: [
+      '<b>Required</b> — must be walkable. A failure stops the save.',
+      '<b>Optional</b> — reported either way, never a failure.',
+      '<b>Gated</b> — must <i>not</i> be walkable yet, because something in ' +
+      'the story opens it later. Studio warns if it has come open by accident.'
+    ]},
+    {h: 'Seeing them'},
+    {p: 'Turn on the <b>routes</b> overlay. Each declared path is drawn as a ' +
+        'dashed line along the shortest walk, green if it works and red if a ' +
+        'required one does not.'},
+    {h: 'What the check can and cannot promise'},
+    {p: 'It looks at <b>terrain only</b>. A solid character standing in a ' +
+        'one-square gap can block a path in play, and this check will not see ' +
+        'it. Use the NPC overlay alongside it.'},
+    {h: 'Two different failures'},
+    {p: 'If the <b>destination itself</b> is not walkable, paint that square. ' +
+        'If the destination is fine but something <b>in between</b> is in the ' +
+        'way, turn on collision and find the obstruction. Studio says which ' +
+        'of the two it found.'}
+  ]
+},
+{
+  id: 'periods',
+  title: 'Periods and landmarks',
+  keys: ['period', 'periods', 'era', 'time', 'landmark', 'landmarks',
+         'LANDMARK_INCOMPLETE', 'LANDMARK_TERRAIN_DRIFT', 'LANDMARK_OUTSIDE',
+         'compare', 'same place'],
+  body: [
+    {p: 'Watermill Village exists three times: the same place at three points ' +
+        'in the story. They are three separate maps. Painting in one does ' +
+        '<b>not</b> change the others.'},
+    {h: 'Switching'},
+    {p: 'Use the <b>Period</b> list. Your unsaved edits stay exactly where ' +
+        'they are — a dot appears beside every map that has some, and one ' +
+        '<b>Save</b> writes all of them.'},
+    {h: 'Landmarks'},
+    {p: 'A landmark is a <b>name for a square</b>, so the three periods can ' +
+        'be compared square for square — <i>bridge west</i>, <i>mill ' +
+        'door</i>. It is not a copy of what is there: a period may move one, ' +
+        'and Studio reports the difference rather than quietly syncing it.'},
+    {p: 'Turn on the <b>landmarks</b> overlay to see them. Two warnings you ' +
+        'may meet are a landmark that is walkable in some periods and not in ' +
+        'others, and one declared in only some periods. Both can be ' +
+        'deliberate, so both are warnings and neither stops a save.'}
+  ]
+},
+{
+  id: 'artwork',
+  title: 'Tiles, map tiles and colours',
+  keys: ['art', 'artwork', 'pixel', 'pixels', 'tile', 'tiles', 'metatile',
+         'palette', 'colour', 'color', 'backdrop', 'draw',
+         'INVALID_METATILE', 'METATILE_QUADRANTS', 'METATILE_PALETTE',
+         'METATILE_DANGLING_TILE', 'PALETTE_COLOUR', 'UNIVERSAL_COLOUR',
+         'TILE_NOT_DRAWN', 'TILE_DRAWN_NOT_LISTED', 'quadrant'],
+  body: [
+    {p: 'Press <b>Artwork…</b> in the toolbar.'},
+    {h: 'Two sizes'},
+    {p: 'A <b>tile</b> is 8×8 pixels — the smallest picture the NES has. A ' +
+        '<b>map tile</b> is 16×16, assembled from four tiles in a square, ' +
+        'and that is what one square of the map holds.'},
+    {h: 'Painting pixels'},
+    {steps: [
+      'Choose a tile from the list.',
+      'Click a colour swatch, then drag on the big grid.',
+      'The whole drag is one change.'
+    ]},
+    {p: 'The <b>native scale</b> panel underneath shows the tile at the size ' +
+        'it will really be on a television, repeated. That is the size worth ' +
+        'judging; the big grid is for aiming.'},
+    {h: 'Only four colours'},
+    {p: 'A map tile uses one set of four colours. The <b>first colour of ' +
+        'every set is shared</b> across all four sets — the NES has one ' +
+        'backdrop colour and that is it. Change it and all four change ' +
+        'together. Studio says so and makes it one change rather than four.'},
+    {h: 'Building a map tile'},
+    {p: 'Choose its four quadrants, its colour set, whether it is walkable, ' +
+        'and its terrain. The preview beside it shows the result, and ' +
+        '<b>On the map</b> shows it in place among its neighbours.'}
+  ]
+},
+{
+  id: 'sharing',
+  title: 'Shared artwork, and changing one period only',
+  keys: ['share', 'shared', 'local copy', 'variant', 'project-wide', 'global',
+         'who uses this', 'LEGEND_REVARIANTED', 'weathered'],
+  body: [
+    {p: 'Artwork is <b>shared</b>. The riverbank tile is the same tile in all ' +
+        'three periods, so painting it changes all three. That is usually ' +
+        'what you want, and it is why it is the default.'},
+    {h: 'Know before you paint'},
+    {p: '<b>Who shares this</b> in the artwork dialog lists, for the selected ' +
+        'tile, how many squares use it and in which periods. Read it first.'},
+    {h: 'When you want one period to differ'},
+    {steps: [
+      'In <b>Change one period only</b>, tick the periods that should get ' +
+      'their own copy.',
+      'Press <b>Preview</b>. It names the new tile and what it costs in ' +
+      'tiles and map tiles.',
+      'Press <b>Make local copy</b>.'
+    ]},
+    {example: 'Tick Period 3, suffix <b>_weathered</b>: Period 3 gets ' +
+              '<b>bank_dry_weathered</b> to itself, Periods 1 and 2 keep the ' +
+              'original untouched, and Studio names which.'},
+    {undo: '<b>Ctrl+Z</b> — the whole local copy is one change.'},
+    {p: 'Artwork reached through a shortcut from <i>another project</i> is a ' +
+        'different matter: Studio copies it into yours rather than writing ' +
+        'through, because a write into another project could not be safely ' +
+        'recovered if it were interrupted.'}
+  ]
+},
+{
+  id: 'capacity',
+  title: 'What fits on the cartridge',
+  keys: ['capacity', 'budget', 'bytes', 'space', 'full', 'overflow', 'limit',
+         'TILE_CAPACITY', 'METATILE_CAPACITY', 'BANK_OVERFLOW',
+         'OVERSIZED_MAP', 'ABOVE_ENGINE_LIMIT', 'TRANSITION_COUNT',
+         'graphics memory', 'map storage', 'RESMAP', 'CHR'],
+  body: [
+    {p: 'The <b>Capacity</b> panel is the real cartridge, not an estimate. ' +
+        'The numbers come from the engine\'s own limits, and a save that ' +
+        'exceeds them is refused.'},
+    {h: 'Three separate budgets'},
+    {steps: [
+      '<b>Graphics memory</b> — the 8×8 tiles. The hardware holds 256, but ' +
+      'the game\'s font takes everything from 128 up, so 128 is the real ' +
+      'ceiling.',
+      '<b>Map tiles</b> — up to 256, because a square stores one byte.',
+      '<b>Map storage</b> — every map in the project shares one 8,192-byte ' +
+      'bank. The panel shows what each map costs.'
+    ]},
+    {p: 'They are separate. Running out of graphics memory says nothing about ' +
+        'map storage, which is why they are listed apart rather than as one ' +
+        'number.'},
+    {h: 'If something will not fit'},
+    {p: 'Share artwork between map tiles instead of duplicating it, remove ' +
+        'map tiles nothing uses, or make a map smaller. A capacity problem ' +
+        'has no single square to show you, so Studio offers the Capacity ' +
+        'panel instead of a location.'}
+  ]
+},
+{
+  id: 'doorways',
+  title: 'Doorways between maps',
+  keys: ['transition', 'transitions', 'exit', 'entrance', 'door', 'doorway',
+         'MISSING_DESTINATION', 'TRANSITION_AT', 'TRANSITION_ENTER',
+         'TRANSITION_DUPLICATE', 'TRANSITION_FACING',
+         'TRANSITION_UNREACHABLE_TRIGGER', 'TRANSITION_AT_OUTSIDE',
+         'TRANSITION_ENTER_OUTSIDE'],
+  body: [
+    {p: 'A doorway is a square that sends the player to another map, and a ' +
+        'square on that map where they arrive. Turn on the <b>exits</b> and ' +
+        '<b>entrances</b> overlays to see both ends.'},
+    {p: 'Studio checks that the trigger can be walked to and that the arrival ' +
+        'square is walkable. Either failing refuses the save, and painting ' +
+        'the square usually fixes it.'},
+    {p: 'Doorways themselves — where they are and where they lead — cannot be ' +
+        'edited from Studio in this build. Painting around them can.'}
+  ]
+},
+{
+  id: 'saving',
+  title: 'Save, Draft and Reopen',
+  keys: ['save', 'draft', 'reopen', 'refused', 'rejected', 'export', 'write',
+         'ctrl+s', 'compile', 'validation', 'lost', 'cannot save'],
+  body: [
+    {h: 'Save'},
+    {p: '<b>Ctrl+S</b>. Studio validates the project, runs the engine\'s own ' +
+        'compiler, and only then replaces the files. It writes <b>every map ' +
+        'you have edited</b>, not just the one on screen.'},
+    {p: 'A successful save clears the undo history, because what is on disk ' +
+        'is the new starting point and an undo past it would be a lie.'},
+    {h: 'If a save is refused'},
+    {p: 'Three things are always true, and Studio always says them: ' +
+        '<b>nothing was written</b>, the last good export on disk is exactly ' +
+        'as it was, and <b>your edits are still open</b> with undo and redo ' +
+        'intact.'},
+    {p: 'There is <b>no "save anyway"</b> for a broken path or a failed ' +
+        'compile. An export that cannot be shown to work is not offered.'},
+    {h: 'Draft'},
+    {p: 'Instead, Studio offers a <b>Draft</b>: a complete copy of your edits ' +
+        'written <i>outside</i> the project, with a file in it saying ' +
+        '<b>DRAFT — NOT A PROJECT</b> and listing the problems. That is how ' +
+        'work in progress is kept without pretending it is shippable. You ' +
+        'can also press <b>Draft</b> at any time.'},
+    {p: 'A draft is never compiled or shipped. Fix the problems in Studio and ' +
+        'save properly, then delete it.'},
+    {h: 'Reopen'},
+    {p: 'Throws away every unsaved edit and reloads from disk. Studio asks ' +
+        'first. Use it when an experiment has gone far enough wrong that ' +
+        'undoing is tedious.'},
+    {h: 'If the files changed underneath you'},
+    {p: 'Studio notices and says so in the status line. Reopen to take the ' +
+        'new files, or save to have the change refused and keep yours.'}
+  ]
+},
+{
+  id: 'troubleshooting',
+  title: 'When something looks wrong',
+  keys: ['trouble', 'problem', 'stuck', 'broken', 'error', 'unknown', 'bug',
+         'crash', 'blank', 'nothing happens', 'frozen'],
+  body: [
+    {h: 'The map is blank or the page will not load'},
+    {p: 'The <code>./studio</code> terminal has probably been closed. Start ' +
+        'it again and reload. Studio is served from your own machine; there ' +
+        'is nothing remote to be down.'},
+    {h: 'A brush stroke did nothing'},
+    {p: 'You were probably painting the terrain that was already there — the ' +
+        'status line says <i>0 squares changed</i>, which is the honest ' +
+        'answer. Check the brush panel on the left.'},
+    {h: 'An issue I do not understand'},
+    {p: 'Open <b>Technical details</b> on it. That is the checker\'s own ' +
+        'words, its code, the map and the coordinates, and you can copy all ' +
+        'of it. If Studio has no plain-language explanation it says so ' +
+        'rather than inventing one.'},
+    {h: 'I need to keep work that will not save'},
+    {p: 'Press <b>Draft</b>. It writes everything, outside the project, ' +
+        'clearly labelled. Nothing is lost.'},
+    {h: 'What is NOT in this build'},
+    {p: 'Automatic terrain tidying, adding or moving characters and doorways, ' +
+        'wider AI authoring, and managing which periods exist are all later ' +
+        'milestones. Studio will tell you when a repair is outside what it ' +
+        'can do, rather than suggesting one that does not exist.'}
+  ]
+},
+{
+  id: 'keys',
+  title: 'Every key',
+  keys: ['keyboard', 'shortcut', 'shortcuts', 'hotkey', 'keys', 'ctrl'],
+  body: [
+    {table: [
+      ['1 2 3 4 5', 'pencil · rectangle · fill · pick · select'],
+      ['drag', 'paint (one change per drag)'],
+      ['right-click', 'pick up the terrain under the cursor'],
+      ['Ctrl+Z / Ctrl+Y', 'undo / redo'],
+      ['Ctrl+C / Ctrl+V', 'copy selection / paste with a preview'],
+      ['Escape', 'cancel a preview or a selection'],
+      ['Ctrl+S', 'save'],
+      ['Ctrl+wheel', 'zoom at the pointer'],
+      ['F', 'fit the whole map'],
+      ['N', 'native scale (one screen pixel per NES pixel)'],
+      ['G', 'grid'],
+      ['Shift+drag', 'move the NES screen outline'],
+      ['middle-drag, or Space+drag', 'pan'],
+      ['?', 'open this guide'],
+      ['Escape (in the guide)', 'back to the inspector']
+    ]}
+  ]
+},
+{
+  id: 'mapfile',
+  title: 'Things only the map file can fix',
+  keys: ['rows', 'dimension', 'id', 'legend', 'ROW_WIDTH', 'ROW_COUNT',
+         'DIMENSION', 'MAP_ID', 'MAP_ID_DUPLICATE', 'MAP_ID_SPARSE',
+         'LEGEND_KEY', 'SPAWN_SHAPE', 'NPC_AT', 'read only'],
+  body: [
+    {p: 'A few problems are about the shape of the map file itself rather ' +
+        'than anything you painted — a row of the wrong length, a duplicated ' +
+        'map id, a legend entry that is not a single letter.'},
+    {p: 'Studio cannot repair these in this build, and says so plainly ' +
+        'instead of offering a control that does not exist. Press ' +
+        '<b>Draft</b> to keep your work, and pass the <b>Technical ' +
+        'details</b> on to whoever maintains the project files.'}
+  ]
+}
+];
+
+/* A flat, lower-cased search index built from the content itself, so a topic
+ * cannot be searchable and unreachable, or reachable and unsearchable. */
+const GUIDE_INDEX = GUIDE.map((t) => {
+  const text = [];
+  const walk = (blocks) => blocks.forEach((b) => {
+    Object.entries(b).forEach(([k, v]) => {
+      if (Array.isArray(v)) v.forEach((x) =>
+        text.push(Array.isArray(x) ? x.join(' ') : String(x)));
+      else text.push(String(v));
+    });
+  });
+  walk(t.body);
+  return {
+    id: t.id,
+    title: t.title,
+    tool: t.tool || null,
+    haystack: (t.title + ' ' + (t.keys || []).join(' ') + ' ' +
+               text.join(' ')).toLowerCase().replace(/<[^>]+>/g, ' '),
+    keys: (t.keys || []).map((k) => k.toLowerCase()),
+  };
+});
+
+const GUIDE_BY_ID = Object.fromEntries(GUIDE.map((t) => [t.id, t]));
+const GUIDE_BY_TOOL = Object.fromEntries(
+  GUIDE.filter((t) => t.tool).map((t) => [t.tool, t.id]));
+
+/* Search accepts everyday language, technical terms and exact diagnostic
+ * codes. A code is an exact key match and ranks above everything, so pasting
+ * ROUTE_START_BLOCKED lands on the route page rather than on whatever page
+ * mentions "blocked" most often. */
+function guideSearch(query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return GUIDE_INDEX.map((t) => ({topic: t, score: 0, why: ''}));
+  const words = q.split(/\s+/).filter(Boolean);
+  const out = [];
+  GUIDE_INDEX.forEach((t) => {
+    let score = 0;
+    const why = [];
+    if (t.keys.includes(q)) { score += 100; why.push('exact match'); }
+    if (t.title.toLowerCase().includes(q)) { score += 40; }
+    words.forEach((w) => {
+      if (t.keys.some((k) => k === w)) score += 20;
+      else if (t.keys.some((k) => k.includes(w))) score += 8;
+      if (t.haystack.includes(w)) score += 4;
+    });
+    if (score > 0) out.push({topic: t, score, why: why.join(', ')});
+  });
+  out.sort((a, b) => b.score - a.score || a.topic.title.localeCompare(b.topic.title));
+  return out;
+}
