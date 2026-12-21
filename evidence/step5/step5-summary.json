@@ -1,0 +1,42 @@
+{
+  "engine": {
+    "root": "/local/home/paulcoh/workplace/jrpg-engine",
+    "config": "/local/home/paulcoh/workplace/jrpg-engine/config/engine-demo.json",
+    "revision": "2e746a18a67477fde58863e6c1812efd7851c316",
+    "describe": "m2f5-complete-21-g2e746a1",
+    "branch": "m2f6-resonance",
+    "dirty": false,
+    "ahead_of_origin_main": 21
+  },
+  "generated_changed": [
+    "world_maps.inc"
+  ],
+  "revisions_before": {
+    "watermill_i": "fb2871c187ac8669",
+    "watermill_ii": "ac3de97e833600d4",
+    "watermill_iii": "d94e9dec55c6d8f6",
+    "mill_interior": "b2837843229b7bef"
+  },
+  "revisions_after": {
+    "watermill_i": "fb2871c187ac8669",
+    "watermill_ii": "c5e3ff98287159cd",
+    "watermill_iii": "d94e9dec55c6d8f6",
+    "mill_interior": "b2837843229b7bef"
+  },
+  "compiled_blocks_identical": {
+    "watermill_i": true,
+    "watermill_ii": false,
+    "watermill_iii": true,
+    "mill_interior": true
+  },
+  "ledger": {
+    "used": 2924,
+    "free": 5268
+  },
+  "views": {
+    "before": "build/step5/views/watermill_ii-before.png",
+    "after": "build/step5/views/watermill_ii-after.png",
+    "changed": "build/step5/views/watermill_ii-changed.png"
+  },
+  "result": "PASS"
+}

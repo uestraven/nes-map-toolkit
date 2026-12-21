@@ -1,0 +1,6 @@
+# Build output and generated resources. Everything here is reproducible with
+# tools/run_all.py; evidence/ is deliberately NOT ignored, because the decision
+# package cites it.
+build/
+__pycache__/
+*.pyc

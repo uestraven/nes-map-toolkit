@@ -1,0 +1,58 @@
+{
+  "cases": [
+    {
+      "case": "blocked spawn",
+      "code": "BLOCKED_SPAWN",
+      "toolkit_reported": true,
+      "engine_alone_refused": true,
+      "export_refused_at": "precheck",
+      "previous_export_intact": true,
+      "engine_message": "error: /tmp/nesmap-export-uedvfe1g/engine-only/maps/watermill_i.json: spawn [15, 5] is metatile 'water', whose collision class is 'water'. The player would start inside it and be unable to move"
+    },
+    {
+      "case": "unreachable required exit",
+      "code": "UNREACHABLE_EXIT",
+      "toolkit_reported": true,
+      "engine_alone_refused": false,
+      "export_refused_at": "precheck",
+      "previous_export_intact": true,
+      "engine_message": "(no message)"
+    },
+    {
+      "case": "missing destination",
+      "code": "MISSING_DESTINATION",
+      "toolkit_reported": true,
+      "engine_alone_refused": true,
+      "export_refused_at": "precheck",
+      "previous_export_intact": true,
+      "engine_message": "error: /tmp/nesmap-export-2ry8ezu2/engine-only/maps/watermill_ii.json: transitions[0]: destination map 'mill_cellar' does not exist. Known: ['mill_interior', 'watermill_i', 'watermill_ii', 'watermill_iii']"
+    },
+    {
+      "case": "invalid metatile",
+      "code": "INVALID_METATILE",
+      "toolkit_reported": true,
+      "engine_alone_refused": true,
+      "export_refused_at": "precheck",
+      "previous_export_intact": true,
+      "engine_message": "error: /tmp/nesmap-export-eqrwq9e5/engine-only/maps/watermill_iii.json: row 3 column 7 is 'Q', which the legend does not define"
+    },
+    {
+      "case": "oversized individual map",
+      "code": "OVERSIZED_MAP",
+      "toolkit_reported": true,
+      "engine_alone_refused": true,
+      "export_refused_at": "precheck",
+      "previous_export_intact": true,
+      "engine_message": "error: /tmp/nesmap-export-5tfvvnb0/engine-only/maps/watermill_i.json: encodes to 9783 bytes (header 23 + row table 160 + tile data 9600 + transitions 0 + NPC records 0), over the 8000-byte budget for ONE map. THIS IS THE PER-MAP LIMIT, not the bank's: the whole map set plus the map table must also fit one PRG bank, which is checked separately once every map is validated. Reduce the map's dimensions, or split it into connected maps joined by transitions."
+    },
+    {
+      "case": "aggregate overflow",
+      "code": "BANK_OVERFLOW",
+      "toolkit_reported": true,
+      "excess": 433,
+      "used": 8625,
+      "bank_bytes": 8192
+    }
+  ],
+  "result": "PASS"
+}

@@ -1,0 +1,115 @@
+{
+  "script": "/local/home/paulcoh/workplace/nes-map-toolkit/harness/qualify_map0_watermill.lua",
+  "declared_mode": "authentic",
+  "reported_mode": "authentic",
+  "args": [],
+  "exit_code": 0,
+  "exit_meaning": "all assertions passed",
+  "expected_exit": 0,
+  "ok": true,
+  "wall_clock_seconds": 6.8,
+  "timeouts": {
+    "mesen_seconds": 300,
+    "shell_seconds": 360,
+    "subprocess_seconds": 480
+  },
+  "rom": "/local/home/paulcoh/workplace/nes-map-toolkit/build/rom/map0-watermill.nes",
+  "rom_name": "m0-diagnostics",
+  "symbol_profile": "world",
+  "rom_sha256": "563e3e10b30b7e300aedd52323c418bb0d3436244003b74ed2fe91ebd35cc54d",
+  "emulator": "Mesen 2.1.1 (containerised, reference configuration)",
+  "evidence_class": "emulation-verified, authentic execution",
+  "meta": {
+    "mode": "authentic",
+    "frame_budget": "40000",
+    "boot_map": "0",
+    "boot_cam_x": "0",
+    "cam_x_at_west_bank": "104",
+    "collision_north_blocked": "true",
+    "collision_south_blocked": "true",
+    "cam_x_mid": "152",
+    "cam_x_right_edge": "256",
+    "cam_x_left_edge": "0",
+    "interior_map": "3",
+    "interior_door": "4,14",
+    "failures": "0",
+    "mode_final": "authentic",
+    "mutating_calls": "0",
+    "frames": "1775",
+    "checks": "36"
+  },
+  "report_lines": [
+    "PASS boots on map 0 (got 0, want 0)",
+    "PASS spawns at the authored column (got 3, want 3)",
+    "PASS spawns at the authored row (got 12, want 12)",
+    "PASS background and sprite rendering are enabled",
+    "INFO screenshot map0-boot: 2637 bytes PNG",
+    "PASS walks east along the path to the west bank (got 14, want 14)",
+    "PASS a step north from the bridge is BLOCKED by water",
+    "PASS the player did not leave the bridge row (got 12, want 12)",
+    "PASS a step south from the bridge is BLOCKED by water",
+    "INFO screenshot map0-bridge-west: 3747 bytes PNG",
+    "PASS crosses onto river column 15",
+    "PASS stands on river column 15 (got 15, want 15)",
+    "PASS crosses onto river column 16",
+    "PASS stands on river column 16 (got 16, want 16)",
+    "PASS crosses onto river column 17",
+    "PASS stands on river column 17 (got 17, want 17)",
+    "PASS reaches the east bank of the crossing (got 17, want 17)",
+    "PASS crossed without leaving the bridge row (got 12, want 12)",
+    "INFO screenshot map0-bridge-east: 3648 bytes PNG",
+    "PASS the camera scrolled east of the origin",
+    "PASS cam_x clamps at (32 - 16) * 16 = 256 (got 256, want 256)",
+    "INFO screenshot map0-right-clamp: 2791 bytes PNG",
+    "PASS cam_x clamps at the left edge (got 0, want 0)",
+    "PASS stands on the path below the mill door (got 23, want 23)",
+    "PASS stands on the path row (got 12, want 12)",
+    "INFO screenshot map0-below-door: 2892 bytes PNG",
+    "PASS stepping onto the door enters mill_interior (got 3, want 3)",
+    "PASS arrives at the authored entry column (got 4, want 4)",
+    "PASS arrives at the authored entry row (got 13, want 13)",
+    "PASS rendering is on again after the transition",
+    "INFO screenshot map0-interior: 3266 bytes PNG",
+    "PASS the return door comes back to Period I (got 0, want 0)",
+    "PASS returns to the authored return column (got 23, want 23)",
+    "PASS returns to the authored return row (got 12, want 12)",
+    "PASS rendering is on after the return",
+    "INFO screenshot map0-returned: 2955 bytes PNG"
+  ],
+  "checks": 29,
+  "failures": [],
+  "blobs": {
+    "map0-below-door": {
+      "bytes": 2892,
+      "crc32": "C2AB0E94"
+    },
+    "map0-boot": {
+      "bytes": 2637,
+      "crc32": "B372E1CA"
+    },
+    "map0-bridge-east": {
+      "bytes": 3648,
+      "crc32": "9DACAAA1"
+    },
+    "map0-bridge-west": {
+      "bytes": 3747,
+      "crc32": "2CE586C7"
+    },
+    "map0-interior": {
+      "bytes": 3266,
+      "crc32": "6B1BC94C"
+    },
+    "map0-returned": {
+      "bytes": 2955,
+      "crc32": "B6959AD0"
+    },
+    "map0-right-clamp": {
+      "bytes": 2791,
+      "crc32": "28C22B30"
+    }
+  },
+  "transport_problems": [],
+  "nvram_seeded_sha256": null,
+  "nvram_result_sha256": "9f1dcbc35c350d6027f98be0f5c8b43b42ca52b7604459c0c42be3aa88913d47",
+  "sram_channel": null
+}

@@ -1,0 +1,159 @@
+{
+  "display": ":99",
+  "tk_version": "8.6",
+  "python": "3.10.12",
+  "steps": [
+    {
+      "step": "the editor window exists",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the canvas is realised",
+      "ok": true,
+      "detail": "527x744"
+    },
+    {
+      "step": "the requested map is open",
+      "ok": true,
+      "detail": "watermill_ii"
+    },
+    {
+      "step": "the brush palette was built",
+      "ok": true,
+      "detail": "14 brushes"
+    },
+    {
+      "step": "captured the opened editor",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "right-click picked up the metatile under the cursor",
+      "ok": true,
+      "detail": "brush '#'"
+    },
+    {
+      "step": "left-click painted the cell",
+      "ok": true,
+      "detail": "'.' -> '~'"
+    },
+    {
+      "step": "the document is dirty after a paint",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "captured the painted cell",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "a drag painted the whole stroke",
+      "ok": true,
+      "detail": "8 of 8 cells"
+    },
+    {
+      "step": "one undo took back the whole stroke",
+      "ok": true,
+      "detail": "revision a2b157f91ac0f3e4"
+    },
+    {
+      "step": "redo restored the stroke",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the report pane shows the byte ledger",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the report pane shows a finding count",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "captured the report pane",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the report pane previews the loaded proposal",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the proposal is STALE because the map was painted by hand",
+      "ok": true,
+      "detail": "stale"
+    },
+    {
+      "step": "captured the proposal preview with the changed cells outlined",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "undone back to the saved revision",
+      "ok": true,
+      "detail": "revision ac3de97e833600d4"
+    },
+    {
+      "step": "the proposal is CURRENT again once the hand edits are undone",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the applied proposal moved the bridge",
+      "ok": true,
+      "detail": "'####'"
+    },
+    {
+      "step": "captured the applied proposal",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the save cleared the dirty flag",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "reopen round-tripped the revision",
+      "ok": true,
+      "detail": "514cd0fc3d19d8eb -> 514cd0fc3d19d8eb"
+    },
+    {
+      "step": "the reopened map still has the moved bridge",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "reopen cleared the undo history",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "captured after save and reopen",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "switched to another period",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "Period I still has its bridge on row 12",
+      "ok": true,
+      "detail": "'####'"
+    },
+    {
+      "step": "captured Period I",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "failed": 0,
+  "result": "PASS"
+}
