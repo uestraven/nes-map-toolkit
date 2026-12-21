@@ -122,7 +122,7 @@ nesmap/studio/server.py        78cf8dd19491a2be
 nesmap/studio/__main__.py      8ea2eb950cb642f4
 nesmap/studio/static/index.html 3710828b4475065f
 nesmap/studio/static/studio.css ac0fa0024ec6949f
-nesmap/studio/static/studio.js  129d3e1fb079446f
+nesmap/studio/static/studio.js  2258eb3de1ac0673
 ```
 
 ### The split, and why it is where it is

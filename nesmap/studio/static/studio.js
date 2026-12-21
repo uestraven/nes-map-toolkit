@@ -430,6 +430,7 @@ function renderAll() {
   renderDiagnostics();
   renderProposal();
   renderHistory();
+  renderCoords();
   drawMap();
 }
 
@@ -673,23 +674,32 @@ function pointerCell(ev) {
   return inBounds(x, y) ? [x, y] : clampCell(x, y);
 }
 
-wrap.addEventListener('pointermove', (ev) => {
-  const [rx, ry] = cellAt(ev);
-  S.hover = [rx, ry];
+/* The readout for whatever cell the pointer is over. Called on every move AND
+ * after every state change: painting a cell without redrawing this left the
+ * bar still naming the terrain that USED to be there, which is a small lie in
+ * the one place an author checks what they just did. */
+function renderCoords() {
   const m = S.state && S.state.map;
-  if (!m) return;
+  if (!m || !S.hover) return;
+  const [rx, ry] = S.hover;
   if (!inBounds(rx, ry)) {
-    $('coords').textContent = `(${rx}, ${ry}) outside the ${m.width}\u00d7${m.height} map`;
-  } else {
-    const ch = m.rows[ry][rx];
-    const mt = S.ts && S.ts.metatiles.find((t) => t.name === m.legend[ch]);
-    const marks = Object.entries(m.landmarks)
-      .filter(([, v]) => v[0] === rx && v[1] === ry).map(([k]) => k);
     $('coords').textContent =
-      `(${String(rx).padStart(3)}, ${String(ry).padStart(3)})  '${ch}' ` +
-      `${m.legend[ch] || '?'}  ${mt ? mt.collision : ''}` +
-      (marks.length ? `  [${marks.join(', ')}]` : '');
+      `(${rx}, ${ry}) outside the ${m.width}\u00d7${m.height} map`;
+    return;
   }
+  const ch = m.rows[ry][rx];
+  const mt = S.ts && S.ts.metatiles.find((t) => t.name === m.legend[ch]);
+  const marks = Object.entries(m.landmarks)
+    .filter(([, v]) => v[0] === rx && v[1] === ry).map(([k]) => k);
+  $('coords').textContent =
+    `(${String(rx).padStart(3)}, ${String(ry).padStart(3)})  '${ch}' ` +
+    `${m.legend[ch] || '?'}  ${mt ? mt.collision : ''}` +
+    (marks.length ? `  [${marks.join(', ')}]` : '');
+}
+
+wrap.addEventListener('pointermove', (ev) => {
+  S.hover = cellAt(ev);
+  renderCoords();
   if (S.drag) continueDrag(ev);
   else if (S.pasting) drawMap();
 });
