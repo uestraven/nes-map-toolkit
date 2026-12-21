@@ -84,6 +84,14 @@ def main(argv=None) -> int:
     ap.add_argument("--engine", type=pathlib.Path, default=_engine_default(),
                     help="jrpg-engine checkout")
     ap.add_argument("--config", default="config/engine-demo.json")
+    ap.add_argument("--rules", type=pathlib.Path,
+                    default=ROOT / "rules" / "watermill-starter.json",
+                    help="terrain rules (metatile names, no coordinates)")
+    ap.add_argument("--buildings", type=pathlib.Path,
+                    default=ROOT / "rules" / "watermill-buildings.json",
+                    help="building presets")
+    ap.add_argument("--no-rules", action="store_true",
+                    help="start with no terrain automation at all")
     ap.add_argument("--drafts", type=pathlib.Path, default=DEFAULT_DRAFTS,
                     help="where Draft writes (never inside the project)")
     ap.add_argument("--port", type=int, default=0,
@@ -121,6 +129,37 @@ def main(argv=None) -> int:
         print(f"\ncannot bind {args.port or 'a free port'}: {exc}",
               file=sys.stderr)
         return 2
+
+    # THE RULE SET IS CHOSEN AT LAUNCH, NOT BY THE PAGE. A client that could
+    # name a rule file could name any file; the API takes brush names only.
+    if not args.no_rules:
+        for what, path, load in (
+                ("terrain rules", args.rules, studio.session.load_rules),
+                ("building presets", args.buildings,
+                 studio.session.load_presets)):
+            if not path.is_file():
+                print(f"  note: no {what} at {path}; that part of the editor "
+                      f"will be unavailable")
+                continue
+            try:
+                load(path)
+            except Exception as exc:
+                print(f"  note: {what} at {path} could not be loaded: {exc}")
+
+    rules = studio.session.rules_summary()
+    if rules.get("loaded"):
+        gap = sum(len(v) for v in rules["missing"].values())
+        print(f"  rules   {rules['name']}: "
+              f"{len(rules['families'])} brush(es)"
+              + (f", {gap} map tile(s) still to add" if gap else ", ready"))
+    presets = studio.session.presets_summary()
+    if presets.get("loaded"):
+        print(f"  build   {len(presets['presets'])} preset(s): "
+              f"{', '.join(sorted(presets['presets']))}")
+    stamps = studio.session.stamps()["stamps"]
+    if stamps:
+        print(f"  stamps  {len(stamps)}: "
+              f"{', '.join(st['name'] for st in stamps)}")
 
     maps = [m["name"] for m in studio.session.maps]
     print(f"  opened  {len(maps)} map(s): {', '.join(maps)}")

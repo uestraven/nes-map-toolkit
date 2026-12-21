@@ -656,10 +656,30 @@ for _code, _head in DESTRUCTIVE.items():
         ("destructive", "safety")))
 
 
+#: Refusals that come from the editor's own tools rather than from a save --
+#: a terrain rule that cannot run, a building that will not fit, a stamp whose
+#: artwork is missing. They are refusals in the same sense and are read in the
+#: same place, so they are catalogued in the same place.
+TOOL_STAGES = {
+    "terrain": {
+        "headline": "That terrain brush cannot run here",
+        "by": "the terrain rules",
+        "topic": "terrain"},
+    "building": {
+        "headline": "That building cannot be placed here",
+        "by": "the building placement check",
+        "topic": "buildings"},
+    "stamp": {
+        "headline": "That stamp cannot be placed here",
+        "by": "the stamp placement check",
+        "topic": "stamps"},
+}
+
 #: The save stages, for the refusal panel. Each says what happened to the live
 #: export and to the edits, because that is the first thing a designer needs to
 #: know and the last thing a stack trace tells them.
 SAVE_STAGES = {
+    **TOOL_STAGES,
     "validation": {
         "headline": "Save refused — the map has problems to fix first",
         "by": "Studio's own checks",

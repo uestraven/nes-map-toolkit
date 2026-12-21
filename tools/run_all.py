@@ -99,6 +99,16 @@ def main() -> int:
                      [py, "tests/test_studio.py", "--engine", engine]))
     steps.append(run("MAP-3-R1: the message catalog, grouping and warnings",
                      [py, "tests/test_diagnostics.py", "--engine", engine]))
+    steps.append(run("MAP-4: terrain rules, buildings, stamps and pins",
+                     [py, "tests/test_map4.py", "--engine", engine]))
+    steps.append(run("MAP-4: regenerate the starter terrain rules",
+                     [py, "tools/make_rules.py",
+                      "--tileset",
+                      "fixtures/watermill-art/tilesets/watermill.json",
+                      "--out", "rules/watermill-starter.json"]))
+    steps.append(run("MAP-4: build the review sample",
+                     [py, "tools/make_map4_sample.py", "--engine", engine,
+                      "--force"]))
     steps.append(run("MAP-2 R2: failure injection and recovery",
                      [py, "tools/run_map2_r2.py", "--engine", engine]))
     steps.append(run("MAP-2 item 3: the shared riverbank demonstration",
@@ -230,7 +240,7 @@ def main() -> int:
               "The session and HTTP tests above still cover the logic; what "
               "is skipped is the front end being wired to it.")
     else:
-        steps.append(run("MAP-3 Rev 2 + R1: checks A-I in a real desktop browser",
+        steps.append(run("MAP-3/R1/MAP-4: checks A-L in a real desktop browser",
                          [py, "tools/studio_checks.py", "--engine", engine]))
 
     print(f"\n{'=' * 74}\nsummary")

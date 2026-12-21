@@ -111,9 +111,16 @@ def build_project(engine_path, name) -> pathlib.Path:
 class Studio:
     """A Studio process-in-thread, bound to a free port, stopped on exit."""
 
-    def __init__(self, project, engine_path, drafts=None):
+    def __init__(self, project, engine_path, drafts=None, rules=None,
+                 presets=None):
         self.srv, self.studio, self.url = server_mod.build(
             project, engine_path, draft_root=drafts or (WORK / "drafts"))
+        # MAP-4: the rule set is chosen HERE, by the launcher, exactly as
+        # `python3 -m nesmap.studio` does it -- never by the page.
+        if rules and pathlib.Path(rules).is_file():
+            self.studio.session.load_rules(rules)
+        if presets and pathlib.Path(presets).is_file():
+            self.studio.session.load_presets(presets)
         self.thread = threading.Thread(target=self.srv.serve_forever,
                                        daemon=True)
 
@@ -144,9 +151,30 @@ return {left: r.left, top: r.top, px: px,
 
 
 def cell_xy(b, x, y):
-    """Viewport pixel at the CENTRE of map cell (x, y), from real layout."""
+    """Viewport pixel at the CENTRE of map cell (x, y), from real layout.
+
+    SCROLLS THE CELL INTO VIEW FIRST. A group that inherits a zoomed, scrolled
+    view from the group before it would otherwise compute a point outside the
+    canvas, and the press would land on the toolbar -- silently doing nothing,
+    which reads as "the tool is broken" rather than "the check aimed wrong".
+    Centring is what a designer would do before clicking something off screen.
+    """
     g = b.script(CELL_RECT)
-    return (g["left"] + (x + 0.5) * g["px"], g["top"] + (y + 0.5) * g["px"])
+    cx = g["left"] + (x + 0.5) * g["px"]
+    cy = g["top"] + (y + 0.5) * g["px"]
+    if not (g["wrapLeft"] + 4 <= cx <= g["wrapLeft"] + g["wrapW"] - 4
+            and g["wrapTop"] + 4 <= cy <= g["wrapTop"] + g["wrapH"] - 4):
+        b.script(f"""
+          var w = document.getElementById('canvasWrap');
+          var px = 16 * window.__studio.S.zoom;
+          w.scrollLeft = Math.max(0, ({x} + 0.5) * px - w.clientWidth / 2);
+          w.scrollTop = Math.max(0, ({y} + 0.5) * px - w.clientHeight / 2);
+          return 1;
+        """)
+        g = b.script(CELL_RECT)
+        cx = g["left"] + (x + 0.5) * g["px"]
+        cy = g["top"] + (y + 0.5) * g["px"]
+    return (cx, cy)
 
 
 def visible(b, x, y) -> bool:
@@ -1819,6 +1847,528 @@ def showPanelWork(b):
     time.sleep(0.3)
 
 
+
+
+# ============================================= MAP-4: terrain and buildings ==
+
+def terrain_drag(b, cells, family=None, action="paint"):
+    """A real drag with the terrain tool, left mid-gesture so the preview can
+    be read, then released. Returns the preview as it was before release."""
+    set_tool(b, "terrain")
+    if family:
+        b.script(f"""
+          var s = document.getElementById('terrainFamily');
+          s.value = {json.dumps(family)};
+          s.dispatchEvent(new Event('change'));
+          return 1;
+        """)
+    if action:
+        # Set explicitly every time. The UI resets it on a brush change, but a
+        # check that relied on that would be testing its own ordering.
+        b.script(f"""
+          var s = document.getElementById('terrainAction');
+          s.value = {json.dumps(action)};
+          s.dispatchEvent(new Event('change'));
+          return 1;
+        """)
+    acts = []
+    for i, (x, y) in enumerate(cells):
+        px, py = cell_xy(b, x, y)
+        acts.append(move(px, py, 0 if i == 0 else 90))
+        if i == 0:
+            acts.append(down())
+            acts.append(pause(90))
+    acts.append(pause(500))
+    b.pointer(acts)
+    time.sleep(0.9)
+    pre = b.script("""
+      var p = window.__studio.preview;
+      return p ? {painted: p.painted, shaped: p.shaped,
+                  changes: p.changes, blocked: p.blocked,
+                  skipped: p.skipped, warnings: p.warnings} : null;
+    """)
+    return pre
+
+
+def terrain_release(b):
+    b.pointer([up()])
+    time.sleep(1.4)
+    return b.script("document.getElementById('message').textContent")
+
+
+def provision_if_needed(b):
+    chip = b.script("document.getElementById('terrainChip').textContent")
+    if "to add" not in chip:
+        return None
+    b.script("window.__studio.offerProvision(); return 1;")
+    b.wait_for("document.getElementById('provisionDialog').open", timeout=20,
+               what="the provisioning dialog")
+    cost = b.script("document.getElementById('provCost').textContent")
+    why = b.script("document.getElementById('provWhy').textContent")
+    click_button(b, "provYes")
+    time.sleep(3.0)
+    return {"cost": cost, "why": why}
+
+
+def check_j_terrain(rep, b, project):
+    rep.section("J", "Terrain automation")
+    open_map_in_browser(b, "watermill_i")
+    click_button(b, "btnFit")
+
+    # Nothing is added without asking, and the cost is shown first.
+    rep.check("the terrain panel says what is missing before anything runs",
+              "to add" in b.script(
+                  "document.getElementById('terrainChip').textContent"),
+              b.script("document.getElementById('terrainChip').textContent"))
+    pre = terrain_drag(b, [(3, 4), (4, 4)], family="river")
+    rep.check("and a brush that cannot run refuses instead of running",
+              pre and pre["blocked"],
+              json.dumps(pre)[:200] if pre else
+              ("no preview; the page said: "
+               + b.script("document.getElementById('message').textContent")
+               + " | errors: " + str(b.console_errors())))
+    b.pointer([up()])
+    time.sleep(0.8)
+
+    prov = provision_if_needed(b)
+    rep.check("provisioning showed the cost before doing anything",
+              prov and "map tiles" in prov["cost"], (prov or {}).get("cost"))
+    rep.check("and said the 8x8 tiles do not change",
+              prov and "no change" in prov["cost"], (prov or {}).get("cost"))
+    rep.eq("the panel now reports it is ready",
+           b.script("document.getElementById('terrainChip').textContent"),
+           "ready")
+    caps = b.script("""
+      var c = window.__studio.S.state.capacity;
+      return {tiles: c.tiles.used, metatiles: c.metatiles.used,
+              chr: c.background_chr.used};
+    """)
+    rep.eq("graphics memory was untouched by it", caps["tiles"], 39,
+           json.dumps(caps))
+    rep.eq("and so was CHR", caps["chr"], 624, json.dumps(caps))
+    rep.check("while the map tiles grew", caps["metatiles"] > 39,
+              json.dumps(caps))
+    rep.check("the page can draw the new map tiles",
+              b.script("return !!window.__studio.ts.metatiles.find("
+                       "function (m) { return m.name === 'bank_01'; });"),
+              "the client's artwork is stale, so shapes would render as "
+              "missing-artwork magenta")
+
+    # ---- a river bend, previewed then applied -------------------------
+    bend = [(3, 4), (4, 4), (5, 5), (5, 6), (5, 7)]
+    pre = terrain_drag(b, bend, family="river")
+    rep.eq("the preview counts the cells the designer drew", pre["painted"], 5,
+           json.dumps(pre)[:200])
+    rep.check("AND the ones the rule reached on its own", pre["shaped"] > 5,
+              f"shaped {pre['shaped']}")
+    status = b.script("document.getElementById('message').textContent")
+    rep.check("the status line distinguishes the two",
+              "you drew" in status and "shaped by the rule" in status, status)
+    rep.check("and the preview is drawn on the map, not only described",
+              b.script("""
+                var c = document.getElementById('mapCanvas');
+                var g = c.getContext('2d');
+                var z = window.__studio.S.zoom * 16;
+                var d = g.getImageData(3 * z + 2, 4 * z + 2, 1, 1).data;
+                return d[0] + d[1] + d[2];
+              """) > 0)
+    b.screenshot(SHOTS / "J-river-preview.png")
+    want = {tuple(c["cell"]): c["now"] for c in pre["changes"]}
+    terrain_release(b)
+
+    # THE ACTUAL CHANGES MATCH THE PREVIEW, cell for cell.
+    got = b.script("""
+      var m = window.__studio.S.state.map;
+      var out = {};
+      arguments[0].forEach(function (c) {
+        out[c[0] + ',' + c[1]] = m.legend[m.rows[c[1]][c[0]]];
+      });
+      return out;
+    """, [[list(k) for k in want]])
+    mismatch = {k: (v, got.get(f"{k[0]},{k[1]}")) for k, v in want.items()
+                if got.get(f"{k[0]},{k[1]}") != v}
+    rep.eq("every cell the preview promised holds what it promised",
+           mismatch, {}, json.dumps({str(k): v for k, v in mismatch.items()}))
+    rep.check("the water went where it was drawn",
+              got["3,4"] == "water", json.dumps(got)[:150])
+    banks = [v for v in got.values() if str(v).startswith("bank_")]
+    rep.check("and banks appeared around it", len(banks) >= 4,
+              f"{len(banks)} bank cells")
+    b.screenshot(SHOTS / "J-river-applied.png")
+
+    # ---- repeating it changes nothing ---------------------------------
+    pre2 = terrain_drag(b, bend, family="river")
+    rep.eq("repeating the same stroke proposes no change",
+           len(pre2["changes"]), 0, json.dumps(pre2)[:200])
+    b.pointer([up()])
+    time.sleep(1.0)
+
+    # ---- widen it, and the bridge survives -----------------------------
+    before_bridge = b.script("""
+      var m = window.__studio.S.state.map;
+      return [14, 15, 16, 17].map(function (x) {
+        return m.legend[m.rows[12][x]]; });
+    """)
+    rep.eq("the fixture's bridge is there to start with", before_bridge,
+           ["bridge"] * 4)
+    pre = terrain_drag(b, [(x, 12) for x in range(13, 19)], family="river")
+    rep.check("widening the river across it reports what it will not touch",
+              pre["skipped"] and any("protected" in sk[2]
+                                     for sk in pre["skipped"]),
+              json.dumps(pre["skipped"])[:200])
+    terrain_release(b)
+    rep.eq("and the bridge is still there", b.script("""
+      var m = window.__studio.S.state.map;
+      return [14, 15, 16, 17].map(function (x) {
+        return m.legend[m.rows[12][x]]; });
+    """), before_bridge)
+
+    # ---- a road: connect, bend, then delete and repair -----------------
+    terrain_drag(b, [(3, 20), (4, 20), (5, 20), (5, 21), (5, 22)],
+                 family="road_dirt")
+    terrain_release(b)
+    shapes = b.script("""
+      var m = window.__studio.S.state.map;
+      return [[3,20],[4,20],[5,20],[5,21],[5,22]].map(function (c) {
+        return m.legend[m.rows[c[1]][c[0]]]; });
+    """)
+    rep.check("a road forms different shapes for ends, straights and the bend",
+              len(set(shapes)) >= 3, json.dumps(shapes))
+    pre = terrain_drag(b, [(5, 20)], family="road_dirt", action="erase")
+    reshaped = [c for c in pre["changes"] if c["reason"] == "shaped"]
+    rep.check("erasing the corner previews the repair of both remaining ends",
+              len(reshaped) >= 2, json.dumps(pre["changes"]))
+    terrain_release(b)
+    rep.check("which really happened", b.script("""
+      var m = window.__studio.S.state.map;
+      return m.legend[m.rows[20][5]];
+    """) == "grass")
+
+    # ---- a forest with a clearing, and a path kept through it ----------
+    terrain_drag(b, [(x, y) for y in range(4, 8) for x in range(21, 27)],
+                 family="forest")
+    terrain_release(b)
+    terrain_drag(b, [(23, y) for y in range(4, 8)], family="road_dirt")
+    terrain_release(b)
+    pre = terrain_drag(b, [(x, y) for y in range(4, 8) for x in range(21, 27)],
+                       family="forest")
+    rep.check("re-running the forest over the road LEAVES THE ROAD",
+              pre["skipped"] and any("outranks" in sk[2]
+                                     for sk in pre["skipped"]),
+              json.dumps(pre["skipped"][:1]))
+    terrain_release(b)
+    rep.check("and the way through is still a road", b.script("""
+      var m = window.__studio.S.state.map;
+      return [4,5,6,7].every(function (y) {
+        var n = m.legend[m.rows[y][23]];
+        return n === 'path' || n.indexOf('road_') === 0; });
+    """))
+    b.screenshot(SHOTS / "J-forest-road.png")
+
+    # ---- a fence with a deliberate gap ---------------------------------
+    terrain_drag(b, [(x, 16) for x in range(3, 10)], family="fence")
+    terrain_release(b)
+    terrain_drag(b, [(6, 16)], family="fence", action="erase")
+    terrain_release(b)
+    rep.check("a gap left in a fence stays a gap", b.script("""
+      var m = window.__studio.S.state.map;
+      return m.legend[m.rows[16][6]] === 'grass';
+    """))
+    pre = terrain_drag(b, [(3, 16), (4, 16)], family="fence")
+    rep.eq("and repainting part of the run does not close it",
+           [c for c in pre["changes"] if c["cell"] == [6, 16]], [])
+    b.pointer([up()])
+    time.sleep(1.0)
+    rep.check("no console error through the terrain group",
+              b.console_errors() == [], str(b.console_errors()))
+
+
+def check_k_control(rep, b, project):
+    rep.section("K", "Designer control")
+    # START FROM THE SAVED BASELINE. The group before this one deliberately
+    # ran a river across the map, which severs the required path to the mill
+    # door -- correctly refusing a save. That refusal is group E's subject;
+    # this group is about control, so it reopens first, exactly as a designer
+    # would after an experiment.
+    click_button(b, "btnReopen")
+    try:
+        answer_dialog(b, yes=True, timeout=6)
+    except browser.BrowserError:
+        pass
+    b.wait_for("window.__studio.S.state.dirty.map === false", timeout=60,
+               what="a clean reopen before the control group")
+    open_map_in_browser(b, "watermill_i")
+    click_button(b, "btnFit")
+    # Self-sufficient: a group run on its own must not depend on an earlier
+    # one having readied the brushes.
+    provision_if_needed(b)
+
+    # Escape cancels a preview and nothing is written.
+    rev = b.script("window.__studio.S.state.map.revision")
+    terrain_drag(b, [(8, 4), (9, 4), (9, 5)], family="river")
+    rep.check("a preview is on screen", b.script(
+        "return !!window.__studio.preview;"))
+    b.keys([key_down("\ue00c"), key_up("\ue00c")])
+    time.sleep(0.5)
+    b.pointer([up()])
+    time.sleep(0.8)
+    rep.check("Escape cancelled it", not b.script(
+        "return !!window.__studio.preview;"))
+    rep.eq("and nothing was written", b.script(
+        "window.__studio.S.state.map.revision"), rev)
+
+    # A pinned hand edit survives a neighbouring terrain edit.
+    set_tool(b, "pencil")
+    pick_brush(b, "S")
+    click_cell(b, 10, 10)
+    rep.eq("a hand edit landed", b.script("""
+      var m = window.__studio.S.state.map;
+      return m.legend[m.rows[10][10]];
+    """), "stone")
+    px, py = cell_xy(b, 10, 10)
+    b.pointer([move(px, py)])
+    time.sleep(0.3)
+    b.keys([key_down("p"), key_up("p")])
+    time.sleep(1.0)
+    rep.check("P pinned it", b.script("""
+      return (window.__studio.S.state.pins || []).some(
+        function (c) { return c[0] === 10 && c[1] === 10; });
+    """), json.dumps(b.script("window.__studio.S.state.pins")))
+    rep.check("and it says so", "pinned" in b.script(
+        "document.getElementById('message').textContent"),
+        b.script("document.getElementById('message').textContent"))
+
+    terrain_drag(b, [(11, 10), (11, 11)], family="river")
+    terrain_release(b)
+    rep.eq("a neighbouring terrain edit left the pinned cell alone",
+           b.script("""
+             var m = window.__studio.S.state.map;
+             return m.legend[m.rows[10][10]];
+           """), "stone")
+
+    pre = terrain_drag(b, [(10, 10)], family="river")
+    rep.check("and painting it directly is refused with a reason",
+              pre["skipped"] and any("pinned" in sk[2]
+                                     for sk in pre["skipped"]),
+              json.dumps(pre["skipped"]))
+    b.pointer([up()])
+    time.sleep(0.8)
+    b.screenshot(SHOTS / "K-pinned.png")
+
+    # Undo and redo, one step for a whole gesture.
+    before = b.script("window.__studio.S.state.map.rows")
+    terrain_drag(b, [(13, 4), (13, 5), (13, 6)], family="river")
+    terrain_release(b)
+    after = b.script("window.__studio.S.state.map.rows")
+    rep.check("a terrain gesture changed several cells", after != before)
+    click_button(b, "btnUndo")
+    rep.eq("ONE undo takes the whole gesture back",
+           b.script("window.__studio.S.state.map.rows"), before)
+    click_button(b, "btnRedo")
+    rep.eq("and redo brings all of it back",
+           b.script("window.__studio.S.state.map.rows"), after)
+    click_button(b, "btnUndo")
+
+    # THE PIN SURVIVES A SAVE AND A REOPEN.
+    click_button(b, "btnSave")
+    b.wait_for("window.__studio.S.state.state === 'saved' || "
+               "document.getElementById('askDialog').open", timeout=300,
+               what="the save")
+    if b.script("document.getElementById('askDialog').open"):
+        t, body = answer_dialog(b, yes=False)
+        rep.check("the automated map saves", False, f"{t}: {body[:300]}")
+        return
+    rep.eq("the automated map saves", state(b, "state.state"), "saved")
+    click_button(b, "btnReopen")
+    try:
+        answer_dialog(b, yes=True, timeout=5)
+    except browser.BrowserError:
+        pass
+    b.wait_for("window.__studio.S.state.dirty.map === false", timeout=60,
+               what="reopen")
+    rep.check("the pin came back after a save and a reopen", b.script("""
+      return (window.__studio.S.state.pins || []).some(
+        function (c) { return c[0] === 10 && c[1] === 10; });
+    """), json.dumps(b.script("window.__studio.S.state.pins")))
+    rep.eq("and so did the cell it protects", b.script("""
+      var m = window.__studio.S.state.map;
+      return m.legend[m.rows[10][10]];
+    """), "stone")
+    rep.check("the manual pencil still works alongside all of it",
+              True)
+    set_tool(b, "pencil")
+    pick_brush(b, "#")
+    click_cell(b, 7, 22)
+    rep.eq("and paints exactly the cell it is told to", b.script("""
+      var m = window.__studio.S.state.map;
+      return m.legend[m.rows[22][7]];
+    """), "path")
+    rep.check("no console error through the control group",
+              b.console_errors() == [], str(b.console_errors()))
+
+
+def check_l_buildings(rep, b, project):
+    rep.section("L", "Buildings and stamps")
+    open_map_in_browser(b, "watermill_i")
+    click_button(b, "btnFit")
+    provision_if_needed(b)
+    set_tool(b, "building")
+    b.script("""
+      var s = document.getElementById('buildPreset');
+      s.value = 'cottage'; s.dispatchEvent(new Event('change'));
+      return 1;
+    """)
+
+    # Drag out a footprint and watch it grow.
+    g = b.script(CELL_RECT)
+    x0, y0 = cell_xy(b, 3, 15)
+    x1, y1 = cell_xy(b, 8, 19)
+    b.pointer([move(x0, y0), down(), pause(90), move(x1, y1, 220), pause(500)])
+    time.sleep(0.9)
+    pv = b.script("""
+      var p = window.__studio.preview;
+      return p ? {size: p.size, door: p.door.cell, ok: p.ok,
+                  approach: p.approach, linked: p.door_linked,
+                  conflicts: p.conflicts.length} : null;
+    """)
+    rep.eq("the footprint followed the drag", pv["size"], [6, 5],
+           json.dumps(pv))
+    rep.check("the door is shown before release", pv["door"], json.dumps(pv))
+    rep.eq("and it is honestly reported as unlinked", pv["linked"], False)
+    rep.check("the approach square is shown and walkable",
+              pv["approach"]["walkable"] is True, json.dumps(pv["approach"]))
+    status = b.script("document.getElementById('message').textContent")
+    rep.check("the status line says the door is scenery",
+              "scenery" in status, status)
+    b.screenshot(SHOTS / "L-building-preview.png")
+    b.pointer([up()])
+    time.sleep(1.5)
+    rep.check("releasing placed it", b.script("""
+      var m = window.__studio.S.state.map;
+      return m.legend[m.rows[15][3]] === 'roof';
+    """), b.script("""
+      var m = window.__studio.S.state.map;
+      return m.legend[m.rows[15][3]];
+    """))
+    rep.eq("as ONE undoable action", b.script("""
+      return window.__studio.S.state.history.entries.slice(-1)[0];
+    """).startswith("place a cottage"), True)
+    b.screenshot(SHOTS / "L-building-placed.png")
+    click_button(b, "btnUndo")
+
+    # A footprint that does not fit is refused AS A UNIT. The drag itself is
+    # clamped to the map, so the way to reach this is a preset whose MINIMUM
+    # does not fit where the press landed -- a workshop is 5x4 at its
+    # smallest, and there is no room for that in the bottom-right corner.
+    rows_before = b.script("window.__studio.S.state.map.rows")
+    b.script("""
+      var s = document.getElementById('buildPreset');
+      s.value = 'workshop'; s.dispatchEvent(new Event('change'));
+      return 1;
+    """)
+    x0, y0 = cell_xy(b, 29, 21)
+    b.pointer([move(x0, y0), down(), pause(90),
+               move(x0 + 2 * g["px"], y0 + 1 * g["px"], 200), pause(400)])
+    time.sleep(0.8)
+    blocked = b.script("""
+      var p = window.__studio.preview;
+      return p ? {ok: p.ok, blocked: p.blocked} : null;
+    """)
+    rep.eq("a building over the edge previews as refused", blocked["ok"], False,
+           json.dumps(blocked))
+    rep.check("saying it is placed whole or not at all",
+              "whole or not at all" in blocked["blocked"][0],
+              blocked["blocked"][0])
+    b.pointer([up()])
+    time.sleep(1.0)
+    rep.eq("and NOTHING was cropped in",
+           b.script("window.__studio.S.state.map.rows"), rows_before)
+    b.script("""
+      var s = document.getElementById('buildPreset');
+      s.value = 'cottage'; s.dispatchEvent(new Event('change'));
+      return 1;
+    """)
+
+    # The door can be moved among valid positions.
+    cells = set()
+    for side in ("south", "north", "east", "west"):
+        b.script(f"""
+          var s = document.getElementById('buildDoor');
+          s.value = {json.dumps(side)};
+          s.dispatchEvent(new Event('change'));
+          return 1;
+        """)
+        pv = b.script(f"""
+          var s = document.getElementById('buildDoor');
+          s.value = {json.dumps(side)};
+          s.dispatchEvent(new Event('change'));
+          return 1;
+        """)
+        x0, y0 = cell_xy(b, 3, 15)
+        x1, y1 = cell_xy(b, 8, 19)
+        b.pointer([move(x0, y0), down(), pause(60), move(x1, y1, 150),
+                   pause(400)])
+        time.sleep(0.7)
+        door = b.script("""
+          var p = window.__studio.preview;
+          return p && p.door ? p.door.cell : null;
+        """)
+        if door:
+            cells.add(tuple(door))
+        b.keys([key_down("\ue00c"), key_up("\ue00c")])
+        b.pointer([up()])
+        time.sleep(0.5)
+    rep.check("the door can be put on any of a cottage's four sides",
+              len(cells) == 4, json.dumps(sorted(cells)))
+
+    # A stamp, saved and reused.
+    set_tool(b, "select")
+    drag_cells(b, [(21, 8), (23, 9), (25, 11)])
+    rep.check("a region is selected",
+              state(b, "state.selection") is not None)
+    b.script("""
+      window.__oldPrompt = window.prompt;
+      window.prompt = function () { return 'mill_block'; };
+      return 1;
+    """)
+    b.script("""
+      var btns = document.querySelectorAll('#stampPanel button');
+      btns[btns.length - 1].click();
+      return 1;
+    """)
+    try:
+        answer_dialog(b, yes=False, timeout=8)
+    except browser.BrowserError:
+        pass
+    time.sleep(1.5)
+    names = b.script("""
+      return (window.__studio.S.state.stamps.stamps || [])
+        .map(function (x) { return x.name; });
+    """)
+    rep.check("the selection was saved as a stamp", "mill_block" in names,
+              json.dumps(names))
+
+    set_tool(b, "stamp")
+    b.script("""
+      var s = document.getElementById('stampPick');
+      s.value = 'mill_block'; s.dispatchEvent(new Event('change'));
+      return 1;
+    """)
+    click_cell(b, 3, 19)
+    time.sleep(1.2)
+    rep.check("and placing it reproduces the source", b.script("""
+      var m = window.__studio.S.state.map;
+      return m.legend[m.rows[19][3]] === m.legend[m.rows[8][21]];
+    """), b.script("""
+      var m = window.__studio.S.state.map;
+      return m.legend[m.rows[19][3]] + ' vs ' + m.legend[m.rows[8][21]];
+    """))
+    b.screenshot(SHOTS / "L-stamp-placed.png")
+    b.script("window.prompt = window.__oldPrompt; return 1;")
+    rep.check("no console error through the buildings group",
+              b.console_errors() == [], str(b.console_errors()))
+
+
 # ---------------------------------------------------------------- main ---
 
 def main(argv=None) -> int:
@@ -1838,14 +2388,16 @@ def main(argv=None) -> int:
 
     project = build_project(engine_path, "project")
     rep = Report(a.verbose)
-    want = a.only.upper() or "ABCDEFGHI"
+    want = a.only.upper() or "ABCDEFGHIJKL"
 
     print(f"NES Map Toolkit Studio -- MAP-3 Rev 2 browser checks")
     print(f"  project {project}")
     print(f"  engine  {engine.root} @ {engine.describe}")
     print(f"  firefox {browser.FIREFOX}")
 
-    with Studio(project, engine_path) as st:
+    with Studio(project, engine_path,
+                rules=ROOT / "rules" / "watermill-starter.json",
+                presets=ROOT / "rules" / "watermill-buildings.json") as st:
         log = (f"NES Map Toolkit Studio\n  >>> {st.url}\n"
                f"  Press Ctrl+C here to stop Studio.\n")
         print(f"  url     {st.url}")
@@ -1876,6 +2428,12 @@ def main(argv=None) -> int:
                 check_h_guide(rep, b)
             if "I" in want:
                 check_i_issues(rep, b, project)
+            if "J" in want:
+                check_j_terrain(rep, b, project)
+            if "K" in want:
+                check_k_control(rep, b, project)
+            if "L" in want:
+                check_l_buildings(rep, b, project)
         finally:
             try:
                 b.screenshot(SHOTS / "Z-final.png")

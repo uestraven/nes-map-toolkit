@@ -1,0 +1,868 @@
+{
+  "$comment": "M2-D battle scene resources. ORIGINAL WORK, PROVISIONAL. Assignment 020 \u00a76 permits provisional artwork for this engineering milestone and \u00a77 forbids final artwork or permanent narrative characters. Game-owned content per decision record 0002: the ENGINE compiles whatever a resource root supplies.",
+  "name": "battle",
+  "tile_sheet": "battle/field.battletiles",
+  "$character_comment": "FOUR SHEETS, ONE PER PARTY SLOT, and four DISTINCT SILHOUETTES rather than four palettes of one. \u00a77 asks for four visually distinguishable battle characters; the first version of this milestone shared one silhouette and the architect required genuine designs before the owner-validation package. Every sheet must carry the same poses in the same order, because BT_POSE_* names an index -- the compiler refuses a sheet that reorders or renames one.",
+  "character_sheets": [
+    "battle/chars_rowan.battlesprites",
+    "battle/chars_sable.battlesprites",
+    "battle/chars_briar.battlesprites",
+    "battle/chars_wren.battlesprites"
+  ],
+  "icon_sheet": "battle/icons.battlesprites",
+  "$backdrop_comment": "Colour 0 of EVERY background palette is this one colour, at $3F00. It is black so the interface panels read as panels; the sky is palette colour 1 instead, which is why field.battletiles' sky tile is all 1s.",
+  "backdrop": "0F",
+  "$codes_comment": "The battlefield grid legend: each code names a TILE and a BACKGROUND PALETTE. Palette 1 is the sky/upper band (tile rows 0-5) and palette 2 the GROUND (rows 6-17); the compiler then verifies that every 2x2-tile attribute quadrant holds exactly one palette. An attribute BYTE covers 4x4 tiles and selects a palette per 2x2 QUADRANT, so a boundary may be on any even row -- which is what lets the horizon sit at row 6 instead of row 12.",
+  "codes": {
+    "S": {
+      "tile": "sky",
+      "palette": 1
+    },
+    "c": {
+      "tile": "cloud_l",
+      "palette": 1
+    },
+    "C": {
+      "tile": "cloud_r",
+      "palette": 1
+    },
+    "h": {
+      "tile": "hill",
+      "palette": 1
+    },
+    "H": {
+      "tile": "hill_hi",
+      "palette": 1
+    },
+    "T": {
+      "tile": "tree_canopy",
+      "palette": 1
+    },
+    "|": {
+      "tile": "tree_trunk",
+      "palette": 1
+    },
+    "r": {
+      "tile": "cave_roof",
+      "palette": 1
+    },
+    "w": {
+      "tile": "cave_wall",
+      "palette": 1
+    },
+    "v": {
+      "tile": "stalactite",
+      "palette": 1
+    },
+    "d": {
+      "tile": "backdrop",
+      "palette": 1
+    },
+    "-": {
+      "tile": "horizon",
+      "palette": 2
+    },
+    "g": {
+      "tile": "grass",
+      "palette": 2
+    },
+    "t": {
+      "tile": "grass_tuft",
+      "palette": 2
+    },
+    "=": {
+      "tile": "cave_horizon",
+      "palette": 2
+    },
+    "f": {
+      "tile": "cave_floor",
+      "palette": 2
+    },
+    "x": {
+      "tile": "floor_crack",
+      "palette": 2
+    },
+    ".": {
+      "tile": "backdrop",
+      "palette": 0
+    }
+  },
+  "$environment_comment": "At least two, including one outdoor -- \u00a76. Each supplies its own four background palettes, so the SAME tiles read as a different setting. Palette 3 is the interface frame's and is identical in both, because the interface must not change appearance with the battlefield.",
+  "environments": [
+    {
+      "name": "MEADOW",
+      "grid": "battle/field_meadow.battlefield",
+      "$palette_comment": "1 = sky, clouds and distant foliage (tile rows 0-5). 2 = THE GROUND (rows 6-17): colour 1 is the flat grass an enemy's filler matches, 2 is the ground texture and 3 is the enemy body. 3 = the interface frame, identical in both environments -- colour 1 is the normal text, and COLOUR 2 IS THE ACTIVE-CHARACTER NAME HIGHLIGHT (020-E.1 section 2). Entry 2 was unused: the frame tiles draw in indices 0 and 1 only, so changing it alters nothing that existed.",
+      "palettes": [
+        [
+          "0F",
+          "0F",
+          "0F",
+          "0F"
+        ],
+        [
+          "0F",
+          "21",
+          "30",
+          "18"
+        ],
+        [
+          "0F",
+          "1A",
+          "0A",
+          "28"
+        ],
+        [
+          "0F",
+          "30",
+          "28",
+          "00"
+        ]
+      ]
+    },
+    {
+      "name": "CAVERN",
+      "grid": "battle/field_cavern.battlefield",
+      "$palette_comment": "The same structure in stone. 2's colour 1 is the dark floor an enemy's filler matches, so the rectangle around a creature is invisible here too.",
+      "palettes": [
+        [
+          "0F",
+          "0F",
+          "0F",
+          "0F"
+        ],
+        [
+          "0F",
+          "07",
+          "17",
+          "27"
+        ],
+        [
+          "0F",
+          "00",
+          "10",
+          "27"
+        ],
+        [
+          "0F",
+          "30",
+          "28",
+          "00"
+        ]
+      ]
+    }
+  ],
+  "$enemy_comment": "An enemy is a RECTANGLE OF BACKGROUND TILES, composited over the battlefield. Dimensions must be EVEN in tiles so an even-aligned placement occupies whole attribute quadrants. Every enemy is palette 2 -- THE GROUND -- because that is the band a grounded combatant stands in and because palette 2's colour 1 is the flat ground colour in both environments, which is what makes an enemy's filler invisible. 020-C \u00a74's size hierarchy: small 16-32, medium and humanoid bosses 33-48, large 49-64, major up to 80 and subject to qualification.",
+  "enemies": [
+    {
+      "name": "GRUB",
+      "palette": 2,
+      "$combat_comment": "PROVISIONAL AND UNBALANCED. 022-C section 8.1 authorises the FIELDS, not the numbers: every balance parameter needs Headquarters authorisation (M2F_HANDOFF.md section 7.4) and no mechanic consumes any of these yet. They are internally ordered by size class so that a future measurement has something monotonic to read, and nothing more should be inferred from them. `ai` records a class; M2-F.1 implements no behaviour for any class.",
+      "combat": {
+        "hp": 18,
+        "attack": 9,
+        "defense": 4,
+        "agility": 7,
+        "magic": 0,
+        "resistance": 2,
+        "luck": 3,
+        "ai": "aggressive"
+      },
+      "$comment": "small: 32x32 px, 4x4 tiles.",
+      "tiles": [
+        [
+          "gru00",
+          "gru01",
+          "gru02",
+          "gru03"
+        ],
+        [
+          "gru10",
+          "gru11",
+          "gru12",
+          "gru13"
+        ],
+        [
+          "gru20",
+          "gru21",
+          "gru22",
+          "gru23"
+        ],
+        [
+          "gru30",
+          "gru31",
+          "gru32",
+          "gru33"
+        ]
+      ]
+    },
+    {
+      "name": "CRAWLER",
+      "palette": 2,
+      "$combat_comment": "PROVISIONAL AND UNBALANCED. 022-C section 8.1 authorises the FIELDS, not the numbers: every balance parameter needs Headquarters authorisation (M2F_HANDOFF.md section 7.4) and no mechanic consumes any of these yet. They are internally ordered by size class so that a future measurement has something monotonic to read, and nothing more should be inferred from them. `ai` records a class; M2-F.1 implements no behaviour for any class.",
+      "combat": {
+        "hp": 46,
+        "attack": 14,
+        "defense": 9,
+        "agility": 5,
+        "magic": 6,
+        "resistance": 6,
+        "luck": 4,
+        "ai": "caster"
+      },
+      "$comment": "medium: 48x48 px, 6x6 tiles.",
+      "tiles": [
+        [
+          "cra00",
+          "cra01",
+          "cra02",
+          "cra03",
+          "cra04",
+          "cra05"
+        ],
+        [
+          "cra10",
+          "cra11",
+          "cra12",
+          "cra13",
+          "cra14",
+          "cra15"
+        ],
+        [
+          "cra20",
+          "cra21",
+          "cra22",
+          "cra23",
+          "cra24",
+          "cra25"
+        ],
+        [
+          "cra30",
+          "cra31",
+          "cra32",
+          "cra33",
+          "cra34",
+          "cra35"
+        ],
+        [
+          "cra40",
+          "cra41",
+          "cra42",
+          "cra43",
+          "cra44",
+          "cra45"
+        ],
+        [
+          "cra50",
+          "cra51",
+          "cra52",
+          "cra53",
+          "cra54",
+          "cra55"
+        ]
+      ]
+    },
+    {
+      "name": "WARDEN",
+      "palette": 2,
+      "$combat_comment": "PROVISIONAL AND UNBALANCED. 022-C section 8.1 authorises the FIELDS, not the numbers: every balance parameter needs Headquarters authorisation (M2F_HANDOFF.md section 7.4) and no mechanic consumes any of these yet. They are internally ordered by size class so that a future measurement has something monotonic to read, and nothing more should be inferred from them. `ai` records a class; M2-F.1 implements no behaviour for any class.",
+      "combat": {
+        "hp": 120,
+        "attack": 22,
+        "defense": 16,
+        "agility": 6,
+        "magic": 10,
+        "resistance": 12,
+        "luck": 5,
+        "ai": "aggressive"
+      },
+      "$comment": "large: 64x64 px, 8x8 tiles.",
+      "tiles": [
+        [
+          "war00",
+          "war01",
+          "war02",
+          "war03",
+          "war04",
+          "war05",
+          "war06",
+          "war07"
+        ],
+        [
+          "war10",
+          "war11",
+          "war12",
+          "war13",
+          "war14",
+          "war15",
+          "war16",
+          "war17"
+        ],
+        [
+          "war20",
+          "war21",
+          "war22",
+          "war23",
+          "war24",
+          "war25",
+          "war26",
+          "war27"
+        ],
+        [
+          "war30",
+          "war31",
+          "war32",
+          "war33",
+          "war34",
+          "war35",
+          "war36",
+          "war37"
+        ],
+        [
+          "war40",
+          "war41",
+          "war42",
+          "war43",
+          "war44",
+          "war45",
+          "war46",
+          "war47"
+        ],
+        [
+          "war50",
+          "war51",
+          "war52",
+          "war53",
+          "war54",
+          "war55",
+          "war56",
+          "war57"
+        ],
+        [
+          "war60",
+          "war61",
+          "war62",
+          "war63",
+          "war64",
+          "war65",
+          "war66",
+          "war67"
+        ],
+        [
+          "war70",
+          "war71",
+          "war72",
+          "war73",
+          "war74",
+          "war75",
+          "war76",
+          "war77"
+        ]
+      ]
+    },
+    {
+      "name": "COLOSSUS",
+      "palette": 2,
+      "$combat_comment": "PROVISIONAL AND UNBALANCED. 022-C section 8.1 authorises the FIELDS, not the numbers: every balance parameter needs Headquarters authorisation (M2F_HANDOFF.md section 7.4) and no mechanic consumes any of these yet. They are internally ordered by size class so that a future measurement has something monotonic to read, and nothing more should be inferred from them. `ai` records a class; M2-F.1 implements no behaviour for any class.",
+      "combat": {
+        "hp": 240,
+        "attack": 30,
+        "defense": 22,
+        "agility": 4,
+        "magic": 14,
+        "resistance": 18,
+        "luck": 6,
+        "ai": "passive"
+      },
+      "$comment": "major: 80x80 px, 10x10 tiles.",
+      "tiles": [
+        [
+          "col00",
+          "col01",
+          "col02",
+          "col03",
+          "col04",
+          "col05",
+          "col06",
+          "col07",
+          "col08",
+          "col09"
+        ],
+        [
+          "col10",
+          "col11",
+          "col12",
+          "col13",
+          "col14",
+          "col15",
+          "col16",
+          "col17",
+          "col18",
+          "col19"
+        ],
+        [
+          "col20",
+          "col21",
+          "col22",
+          "col23",
+          "col24",
+          "col25",
+          "col26",
+          "col27",
+          "col28",
+          "col29"
+        ],
+        [
+          "col30",
+          "col31",
+          "col32",
+          "col33",
+          "col34",
+          "col35",
+          "col36",
+          "col37",
+          "col38",
+          "col39"
+        ],
+        [
+          "col40",
+          "col41",
+          "col42",
+          "col43",
+          "col44",
+          "col45",
+          "col46",
+          "col47",
+          "col48",
+          "col49"
+        ],
+        [
+          "col50",
+          "col51",
+          "col52",
+          "col53",
+          "col54",
+          "col55",
+          "col56",
+          "col57",
+          "col58",
+          "col59"
+        ],
+        [
+          "col60",
+          "col61",
+          "col62",
+          "col63",
+          "col64",
+          "col65",
+          "col66",
+          "col67",
+          "col68",
+          "col69"
+        ],
+        [
+          "col70",
+          "col71",
+          "col72",
+          "col73",
+          "col74",
+          "col75",
+          "col76",
+          "col77",
+          "col78",
+          "col79"
+        ],
+        [
+          "col80",
+          "col81",
+          "col82",
+          "col83",
+          "col84",
+          "col85",
+          "col86",
+          "col87",
+          "col88",
+          "col89"
+        ],
+        [
+          "col90",
+          "col91",
+          "col92",
+          "col93",
+          "col94",
+          "col95",
+          "col96",
+          "col97",
+          "col98",
+          "col99"
+        ]
+      ]
+    }
+  ],
+  "$formation_comment": "Positions are TILE coordinates of the top-left corner and must be even in both axes, for the attribute reason above. Enemies are on the LEFT. A formation may declare its own background CHR bank; the compiler assigns one when the formations cannot share a window.",
+  "formations": [
+    {
+      "name": "FOUR GRUBS",
+      "$comment": "TWO ROWS AND TWO COLUMNS -- 020-C \u00a73 replaces the horizontal line. The front pair sits lower and further left, which is what gives the arrangement depth.",
+      "members": [
+        {
+          "enemy": "GRUB",
+          "col": 6,
+          "row": 6
+        },
+        {
+          "enemy": "GRUB",
+          "col": 12,
+          "row": 6
+        },
+        {
+          "enemy": "GRUB",
+          "col": 2,
+          "row": 12
+        },
+        {
+          "enemy": "GRUB",
+          "col": 8,
+          "row": 12
+        }
+      ]
+    },
+    {
+      "name": "MIXED",
+      "$comment": "A 48x48 medium and two 32x32 smalls at three depths, with no overlap -- \u00a73 requires differently sized enemies be accommodated.",
+      "members": [
+        {
+          "enemy": "CRAWLER",
+          "col": 2,
+          "row": 10
+        },
+        {
+          "enemy": "GRUB",
+          "col": 10,
+          "row": 6
+        },
+        {
+          "enemy": "GRUB",
+          "col": 14,
+          "row": 12
+        }
+      ]
+    },
+    {
+      "name": "THE WARDEN",
+      "$comment": "The 64x64 large boss of \u00a74.",
+      "members": [
+        {
+          "enemy": "WARDEN",
+          "col": 4,
+          "row": 8
+        }
+      ]
+    },
+    {
+      "name": "COLOSSUS",
+      "$comment": "THE 80x80 FEASIBILITY CASE of \u00a74, subject to qualification. It does not fit the same 2 KiB background window as the other three, so it gets its own -- which is what \u00a77's `simultaneously mapped background CHR capacity` is about.",
+      "members": [
+        {
+          "enemy": "COLOSSUS",
+          "col": 2,
+          "row": 6
+        }
+      ]
+    }
+  ],
+  "$party_comment": "Party on the RIGHT, VERTICALLY STAGGERED, with a HORIZONTAL offset distinguishing the rows -- all three are \u00a76 requirements. The stagger is 28 pixels, which is more than a 24-pixel-tall sprite, so NO TWO PARTY MEMBERS EVER SHARE A SCANLINE: the party contributes at most 2 sprites to any scanline against the hardware's 8. BATTLE_SCENE.md \u00a75 carries that arithmetic. A back-row member sits FURTHER FROM the enemies, which is what the row means.",
+  "party_front_x": 176,
+  "party_back_x": 200,
+  "party_y": [
+    32,
+    60,
+    88,
+    116
+  ],
+  "$row_comment": "Which members start in the back row. The row is RENDERED in M2-D and nothing lets a player change it -- recorded as an open decision in BATTLE_SYSTEM_DESIGN.md \u00a75.",
+  "party_back_row": [
+    1,
+    3
+  ],
+  "$sprite_palette_comment": "FOUR SPRITE PALETTES, ONE PER PARTY MEMBER, and they are the whole of the visual distinction between the four characters today. One authored silhouette is shared; \u00a77 asks for four VISUALLY DISTINGUISHABLE characters and colour is a real distinction on this hardware, but per-character silhouettes are future artwork work and M2D_REPORT.md records it as a provisional-artwork limitation. Entry 0 is never drawn -- sprite colour 0 is transparency -- but the PPU still reads the byte, and $3F10 mirrors the backdrop at $3F00, so it is written as the backdrop value so the two can never disagree.",
+  "sprite_palettes": [
+    [
+      "0F",
+      "11",
+      "27",
+      "0F"
+    ],
+    [
+      "0F",
+      "15",
+      "27",
+      "0F"
+    ],
+    [
+      "0F",
+      "1A",
+      "27",
+      "0F"
+    ],
+    [
+      "0F",
+      "18",
+      "27",
+      "0F"
+    ]
+  ],
+  "$icon_comment": "The three indicators share sprite palette 3, so a cursor never changes colour with the character it points at.",
+  "icon_palette": 3,
+  "$ability_comment": "M2-F.5 functional abilities. RESOURCE-DEFINED, not hardcoded: the engine compiles whatever set a resource root supplies and nothing here is keyed to Celestina or to a particular enemy. `kind` selects the resolution path, `power` is in sixteenths so 16 is x1.0, `cost` is one of free/mp/hp/limited, and `target` is one of the authorized modes. Numerical values are DEMONSTRATION CONTENT and not final balance decisions -- 025-A D4.",
+  "abilities": [
+    {
+      "name": "FLAME",
+      "kind": "magical",
+      "power": 22,
+      "accuracy": 95,
+      "element": "fire",
+      "cost": "mp",
+      "amount": 4,
+      "target": "one_foe",
+      "$comment": "offensive magic, single target -- the playtest's FA01"
+    },
+    {
+      "name": "BLAZE",
+      "kind": "magical",
+      "power": 16,
+      "accuracy": 90,
+      "element": "fire",
+      "cost": "mp",
+      "amount": 9,
+      "target": "all_foes",
+      "$comment": "group offensive magic -- CT08"
+    },
+    {
+      "name": "FROST",
+      "kind": "magical",
+      "power": 20,
+      "accuracy": 95,
+      "element": "ice",
+      "cost": "mp",
+      "amount": 4,
+      "target": "one_foe",
+      "status": "slow",
+      "status_chance": 40,
+      "status_dur": 4,
+      "$comment": "magic that also applies a status -- ST08"
+    },
+    {
+      "name": "MEND",
+      "kind": "heal",
+      "power": 18,
+      "flat": 8,
+      "accuracy": 100,
+      "cost": "mp",
+      "amount": 3,
+      "target": "one_ally",
+      "$comment": "healing, single ally -- FA04"
+    },
+    {
+      "name": "RALLY",
+      "kind": "heal",
+      "power": 10,
+      "flat": 4,
+      "accuracy": 100,
+      "cost": "mp",
+      "amount": 8,
+      "target": "all_allies",
+      "$comment": "group healing -- FA04 with CT08"
+    },
+    {
+      "name": "WAKEN",
+      "kind": "revive",
+      "flat": 12,
+      "accuracy": 100,
+      "cost": "limited",
+      "amount": 1,
+      "slot": 0,
+      "target": "ko_ally",
+      "$comment": "revival, limited-use -- FA06 and CT04"
+    },
+    {
+      "name": "PURGE",
+      "kind": "cleanse",
+      "accuracy": 100,
+      "cost": "mp",
+      "amount": 2,
+      "target": "one_ally",
+      "status": "poison",
+      "$comment": "cleansing -- FA07"
+    },
+    {
+      "name": "LUNGE",
+      "kind": "physical",
+      "power": 26,
+      "accuracy": 85,
+      "cost": "hp",
+      "amount": 5,
+      "target": "one_foe",
+      "$comment": "a physical skill with an HP cost -- FA03 and CT03"
+    },
+    {
+      "name": "FLURRY",
+      "kind": "physical",
+      "power": 9,
+      "accuracy": 80,
+      "cost": "mp",
+      "amount": 5,
+      "target": "one_foe",
+      "hits": 3,
+      "$comment": "repeated hits, ordered and exactly-once -- CT10"
+    },
+    {
+      "name": "GUARD",
+      "kind": "physical",
+      "power": 0,
+      "accuracy": 100,
+      "cost": "free",
+      "target": "self",
+      "$comment": "a free self-targeted ability -- CT01 and CT07"
+    },
+    {
+      "name": "DRAIN",
+      "kind": "magical",
+      "power": 14,
+      "accuracy": 90,
+      "element": "dark",
+      "cost": "free",
+      "target": "random",
+      "$comment": "free random-target magic; an ENEMY ability -- CT09, EA01"
+    },
+    {
+      "name": "SPORE",
+      "kind": "magical",
+      "power": 6,
+      "accuracy": 85,
+      "cost": "free",
+      "target": "one_foe",
+      "status": "poison",
+      "status_chance": 60,
+      "status_dur": 5,
+      "$comment": "an enemy status-applier; free, so no MP -- EA05, ST01"
+    },
+    {
+      "name": "SOOTHE",
+      "kind": "heal",
+      "power": 12,
+      "flat": 6,
+      "accuracy": 100,
+      "cost": "limited",
+      "amount": 2,
+      "slot": 1,
+      "target": "one_ally",
+      "$comment": "an enemy SUPPORT heal, limited-use -- EA02 and EA03"
+    },
+    {
+      "name": "DAZE",
+      "kind": "magical",
+      "power": 4,
+      "accuracy": 80,
+      "cost": "free",
+      "target": "one_foe",
+      "status": "sleep",
+      "status_chance": 45,
+      "status_dur": 3,
+      "$comment": "an enemy incapacitation applier -- ST02"
+    }
+  ],
+  "$party_abilities_comment": "WHICH ABILITIES EACH CHARACTER MAY CHOOSE, by character NAME rather than by roster index, so a reordered roster cannot silently hand someone else's spell list to a character. Validated against characters/roster.json at compile time: an unknown character or an unknown ability is a BUILD error. At most four per character, because the battle submenu is the command column and the command column is six rows with the last two reserved. DEMONSTRATION CONTENT -- 025-A D4. BRIAR is deliberately given BLAZE, which costs 9 MP against a maximum of 4, so an unaffordable ability is reachable in ordinary play and CT06's refusal is something the Executive can see rather than something only a test injects. WREN carries one GROUP ability of each side -- BLAZE over the enemies, RALLY over the party -- alongside a single-target foe ability and a revival, because WREN is the roster's test character (level 9, 999/999) and has by far the highest agility, so it owns the first turn of almost every battle. The single/all toggle is a property of the ENGINE rather than of a character, and a test of it has to be able to reach both sides from whoever is acting. The tests DERIVE which row carries which mode rather than assuming a position, so a reordering here moves them with it -- and if a change to initiative ever puts someone else first, the test fails saying the acting character's list carries no group ability, which names the real cause.",
+  "party_abilities": {
+    "ROWAN": [
+      "LUNGE",
+      "FLURRY",
+      "GUARD",
+      "MEND"
+    ],
+    "SABLE": [
+      "FLAME",
+      "FROST",
+      "BLAZE",
+      "RALLY"
+    ],
+    "BRIAR": [
+      "GUARD",
+      "LUNGE",
+      "BLAZE",
+      "WAKEN"
+    ],
+    "WREN": [
+      "FLAME",
+      "BLAZE",
+      "RALLY",
+      "WAKEN"
+    ]
+  },
+  "$behaviour_comment": "Weighted, conditional rule lists per behaviour class. A rule contributes its weight only if the ability is EXECUTABLE -- affordable, not silenced away, with a legal target -- so an enemy never selects an action merely because its definition exists. The compiler bounds `sum(weight) * 4` to 255 so the runtime can draw ONE sample over the product and partition it.  026-D: DRAIN and SPORE join the aggressive list so an enemy-side Resonance event is reachable. ONE ENEMY CANNOT RESONATE WITH ITSELF (R06), and a mark lands on the side the applier ATTACKS while a reaction requires HITTING the marked combatant -- so each side resonates with itself and the enemy side needs two members of a class that both applies and reacts. Only `caster` did, and no formation fields two casters, so enemy Resonance was unreachable in shipped content. Both abilities are already authored and both are FREE, which is required: an enemy has no MP and `ai_rule_ok` calls `abil_affordable`, so an MP-cost rule is filtered out before it can be chosen. The weights keep ATTACK dominant at 10 of 19.  **SPORE RATHER THAN DAZE, AND MEASUREMENT DECIDED IT**: DAZE inflicts SLEEP, and party slot 0 then failed to own a turn in 3,600 frames across 40 other turns -- the mechanic working, and a first encounter able to lock a character out. SPORE reacts to the same element and inflicts POISON, which blocks no turn.",
+  "behaviours": {
+    "aggressive": [
+      {
+        "ability": "ATTACK",
+        "weight": 10
+      },
+      {
+        "ability": "LUNGE",
+        "weight": 4
+      },
+      {
+        "ability": "DRAIN",
+        "weight": 3
+      },
+      {
+        "ability": "SPORE",
+        "weight": 2
+      }
+    ],
+    "passive": [
+      {
+        "ability": "DEFEND",
+        "weight": 10
+      }
+    ],
+    "caster": [
+      {
+        "ability": "DRAIN",
+        "weight": 7
+      },
+      {
+        "ability": "SPORE",
+        "weight": 5
+      },
+      {
+        "ability": "DAZE",
+        "weight": 4
+      },
+      {
+        "ability": "ATTACK",
+        "weight": 3
+      }
+    ],
+    "support": [
+      {
+        "ability": "SOOTHE",
+        "weight": 8
+      },
+      {
+        "ability": "ATTACK",
+        "weight": 6
+      }
+    ]
+  },
+  "$element_comment": "Eight elements. The multiplier a target applies is its AFFINITY, which lives on the enemy definition; these are the element's own properties.",
+  "elements": [
+    "none",
+    "fire",
+    "ice",
+    "bolt",
+    "wind",
+    "earth",
+    "light",
+    "dark"
+  ]
+}

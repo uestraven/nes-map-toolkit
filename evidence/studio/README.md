@@ -18,3 +18,9 @@ of `fixtures/watermill-art`.
 * `11-technical.png` — Technical details: every underlying finding, both routes kept distinct, copyable
 * `12-show-on-map.png` — Show on map centred and highlighted the square, and named its terrain and walkability
 * `13-learn-more.png` — Learn more opened the matching guide page beside the issue, map still live
+* `14-terrain-preview.png` — a river bend, previewed mid-drag: green is what the designer drew, amber what the rule reached on its own, and the status line counts both
+* `15-terrain-applied.png` — the same stroke applied: the banks took shape around the water, and the bridge downstream is untouched
+* `16-forest-road.png` — a road kept through a forest: the road outranks the trees, so re-running the forest leaves its way open
+* `17-building-preview.png` — a cottage footprint dragged out: roof, walls, windows, the door, and a dashed square for where a player must stand to use it -- which Studio says is scenery until it is linked
+* `18-building-placed.png` — the same cottage, placed
+* `19-native-scale.png` — the automated terrain at NATIVE scale -- one screen pixel per NES pixel, which is the only honest way to judge it

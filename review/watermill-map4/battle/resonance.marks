@@ -1,0 +1,127 @@
+# The Resonance combinations and mark artwork.
+#
+# **READ ONLY UNDER `--resonance`.** The ordinary `make world` does not open
+# this file, so the accepted M2-F.5 production ROM stays byte-identical while
+# 026-B measures what Resonance costs. 026-D makes it live.
+#
+# -----------------------------------------------------------------------------
+# A MARK'S TYPE IS AN AUTHORED ELEMENT, NOT A NEW ENUMERATION
+#
+# `battle.json` already carries `elements` -- none, fire, ice, bolt, wind,
+# earth, light, dark -- and every ability already declares one, emitted as
+# `bt_abil_elem` since 025-C. So the mark an ability applies IS its element,
+# and R20's "combinations are resource-defined" is satisfied by the pair of
+# authored element names in an `apply` and a `react` record. Three consequences,
+# all of them good:
+#
+#   * the milestone adds THREE ability tables rather than four;
+#   * element 0 is `none`, so it can never be a mark type, which is why zero
+#     means "no mark" in both new tables without a second sentinel;
+#   * R18's "marks must be visibly identifiable" gets a per-type axis for
+#     free -- one sigil per element instead of one generic indicator.
+#
+# -----------------------------------------------------------------------------
+# THREE RECORD KINDS
+#
+#   apply <ABILITY> <base>        the ability applies a mark of its OWN element
+#                                on a successful qualifying hit, at authored
+#                                base probability <base>. The runtime computes
+#                                single = clamp(0, 85, base + floor(LCK / 2))
+#                                and  group = max(0, single - 20); the CAP IS
+#                                FIRST and the group penalty second.
+#
+#   react <ABILITY> <element> <n> the ability reacts to a mark of <element>
+#                                placed by a DIFFERENT combatant, consuming it
+#                                and scaling its magnitude by (16 + n) / 16.
+#                                n is in sixteenths: 4 is +25%, 8 is +50%,
+#                                which is 026 §9's provisional range exactly.
+#
+#   mark <element>               eight rows of eight, the sigil drawn over a
+#                                marked combatant. Colour 2 is the fill and
+#                                colour 3 the outline, which is the pairing
+#                                `ind_cursor` and `ind_mark` already use and
+#                                the only contrast the four sprite palettes
+#                                afford -- every one is `0F <body> 27 0F`.
+#
+# **ONLY AN APPLIED ELEMENT MAY CARRY A SIGIL.** The compiler refuses artwork
+# for an element nothing applies -- 16 bytes of CHR and a tile index each, spent
+# on something unreachable -- and refuses an applied element with no artwork,
+# which is R18 violated silently. So this file carries exactly three: fire, ice
+# and dark. The measured sprite-pattern headroom leaves room for the remaining
+# four elements at 16 bytes and one tile index apiece, should 026-D author
+# them.
+#
+# **THE ARTWORK BELOW IS PLACEHOLDER AND 026-E OWNS ITS APPROVAL.** What 026-B
+# needs from it is the exact CHR and tile-index cost, which is 16 bytes and one
+# index per sigil whatever the pixels are. The shapes are deliberately distinct
+# in SILHOUETTE rather than in detail, because at 8x8 over two battlefields a
+# silhouette is all a player can read -- and because the previously rejected
+# generic orange indicator failed exactly by being one shape for everything.
+
+# -----------------------------------------------------------------------------
+# THE COMBINATIONS
+#
+# **THE ENEMY-SIDE REACTOR IS SPORE AND NOT DAZE, AND THAT IS A BALANCE
+# DECISION MADE ON MEASUREMENT.** Enemy-side Resonance needs a formation with
+# two members of a class that both applies and reacts, so 026-D put a free
+# applier and a free reactor in the `aggressive` list. DAZE was the first
+# choice and it inflicts SLEEP: measured, party slot 0 then failed to own a
+# turn in 3,600 frames across 40 other turns, because an incapacitated member
+# cannot be scheduled. That is the mechanic working, and it makes the demo's
+# FIRST encounter able to lock a character out -- a harshness the Executive has
+# not asked for. SPORE reacts to the same element and inflicts POISON, which
+# `POISON_STEP` floors at 1 HP and which blocks no turn.
+#
+# Four appliers and four reactors, chosen so a deliberate attempt is reachable
+# from the shipped party: FLAME marks one foe with fire and LUNGE reacts to
+# fire, and the two sit on different characters, which R06 requires -- a
+# combatant cannot react to its own mark.
+apply FLAME  50
+apply BLAZE  50
+apply FROST  50
+apply DRAIN  40
+
+react LUNGE  fire 8
+react FLURRY ice  6
+react DAZE   dark 4
+react SPORE  dark 4
+
+# -----------------------------------------------------------------------------
+# THE SIGILS
+
+# fire -- a flame: narrow apex, wide base, asymmetric lick to the right.
+mark fire
+...3....
+..32....
+..322...
+.32223..
+.322223.
+3222223.
+.322223.
+..3333..
+
+# ice -- a six-point star: two diagonals and a vertical, hollow centre.
+mark ice
+3..3..3.
+.3.3.3..
+..323...
+3332333.
+..323...
+.3.3.3..
+3..3..3.
+........
+
+
+
+
+
+# dark -- a filled lozenge, the inverse of the ring.
+mark dark
+...3....
+..333...
+.33333..
+3332333.
+.33333..
+..333...
+...3....
+........

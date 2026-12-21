@@ -64,6 +64,35 @@ window.addEventListener('unhandledrejection', (e) =>
               title="6 — drag the NES screen, no modifier needed">Screen <kbd>6</kbd></button>
     </span>
     <span class="sep"></span>
+    <!-- TERRAIN IS A MODE, NOT A BRUSH. It sits apart from the manual tools
+         because it does something they do not: it changes cells the designer
+         did not draw on. The manual pencil stays exactly where it was. -->
+    <span class="group" id="terrainGroup" aria-label="Terrain automation">
+      <button class="tool" data-tool="terrain" type="button"
+              title="7 — rule-driven terrain: river, roads, forest, fence">Terrain <kbd>7</kbd></button>
+      <select id="terrainFamily" aria-label="Terrain brush"></select>
+      <select id="terrainAction" aria-label="What the terrain brush does">
+        <option value="paint">paint</option>
+        <option value="erase">erase</option>
+        <option value="reroll">reroll</option>
+      </select>
+    </span>
+    <span class="sep"></span>
+    <span class="group" aria-label="Buildings and stamps">
+      <button class="tool" data-tool="building" type="button"
+              title="8 — drag out a building footprint">Building <kbd>8</kbd></button>
+      <select id="buildPreset" aria-label="Building preset"></select>
+      <select id="buildDoor" aria-label="Which side the door is on">
+        <option value="south">door S</option>
+        <option value="north">door N</option>
+        <option value="east">door E</option>
+        <option value="west">door W</option>
+      </select>
+      <button class="tool" data-tool="stamp" type="button"
+              title="9 — place a saved stamp">Stamp <kbd>9</kbd></button>
+      <select id="stampPick" aria-label="Which stamp to place"></select>
+    </span>
+    <span class="sep"></span>
     <button id="btnCopy"   type="button" title="Ctrl+C">Copy</button>
     <button id="btnPaste"  type="button" title="Ctrl+V">Paste</button>
     <button id="btnCancel" type="button" title="Escape">Cancel</button>
@@ -151,11 +180,17 @@ window.addEventListener('unhandledrejection', (e) =>
       <div id="issues" class="panel" aria-live="polite"
            aria-label="Problems to fix"></div>
 
+      <h2>Terrain <span id="terrainChip" class="chip">—</span></h2>
+      <div id="terrainPanel" class="panel small"></div>
+
       <h2>Inspector</h2>
       <div id="inspector" class="panel"></div>
 
       <h2>Capacity</h2>
       <div id="capacity" class="panel mono small"></div>
+
+      <h2>Stamps</h2>
+      <div id="stampPanel" class="panel small"></div>
 
       <h2>Proposal</h2>
       <div id="proposal" class="panel small">no proposal loaded</div>
@@ -268,6 +303,19 @@ window.addEventListener('unhandledrejection', (e) =>
       <h3>Tileset findings</h3>
       <ul id="artFindings" class="panel list small"></ul>
     </div>
+  </div>
+</dialog>
+
+<dialog id="provisionDialog" aria-labelledby="provTitle">
+  <div class="dlg-head"><h2 id="provTitle">Terrain brushes need map tiles</h2></div>
+  <div class="dlg-body">
+    <p id="provWhy" class="small"></p>
+    <pre id="provCost" class="mono small"></pre>
+    <p id="provNote" class="muted small"></p>
+  </div>
+  <div class="dlg-foot">
+    <button id="provNo" type="button">Not now</button>
+    <button id="provYes" type="button" class="primary">Add them</button>
   </div>
 </dialog>
 

@@ -1,0 +1,18 @@
+{
+  "$comment": "Temporary engineering sprite set for the M1-B player entity. ORIGINAL WORK. Game-owned content per decision record 0002. Establishes no character, setting or narrative.",
+
+  "name": "player",
+  "sheet": "sprites/player.sprites",
+
+  "$palette_comment": "Sprite palette entry 0 is never drawn -- sprite colour 0 is transparency, not a colour -- but the PPU still reads the byte, and on real hardware $3F10 is a mirror of the backdrop at $3F00. It is written as $0F to match the background backdrop so the two can never disagree. Entry 1 is the tunic, a medium blue chosen because it reads against both the green exterior and the grey interior palettes. Entry 2 is the skin and hands. Entry 3 is the hair and boots, and it is DARK rather than light: a light value there made the character read as a white blob at 16x16 against bright grass, with the face lost inside it. Three colours plus transparency is the whole sprite budget, so which tone goes where is the only contrast control there is.",
+  "palette": ["0F", "12", "27", "07"],
+
+  "$frame_comment": "Twelve frames: four facings x three poses, in the order the engine indexes them. The engine computes the frame as facing * 3 + pose, so this order is load bearing and the pipeline checks it rather than trusting it.",
+  "facings": ["down", "up", "left", "right"],
+  "poses": ["stand", "step_a", "step_b"],
+
+  "$tile_comment": "Each 16x16 frame compiles to four CONSECUTIVE 8x8 native tiles, in the order top-left, top-right, bottom-left, bottom-right. So frame f occupies tiles 4f..4f+3 and the engine needs no per-frame table at all: the renderer derives the four tile indices by shifting the frame number twice. The alternative convention places the quadrants at +0, +1, +16, +17 so a character appears as a 2x2 block when the pattern table is viewed as a 16-wide grid, which is friendlier to a tile editor but leaves gaps unless the frame count is a multiple of 8. Consecutive packing is chosen because this project has no tile editor and 12 is not a multiple of 8.",
+
+  "$chr_comment": "The player sprites go in CHR unit 4, which the MMC3 maps to PPU $1000-$13FF through register R2 -- the sprite pattern table. The background tileset occupies units 0-3 at $0000-$0FFF and is untouched.",
+  "chr_unit": 4
+}

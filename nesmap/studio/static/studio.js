@@ -79,6 +79,7 @@ const S = {
   highlight: null,      // {cell, until} -- what "Show on map" pointed at
   guideTopic: null,     // the page being read, kept across panel switches
   panel: 'work',
+  build: {w: 5, h: 4, door: null},   // the footprint being dragged out
   tileName: null,
   mtName: null,
 };
@@ -250,7 +251,9 @@ function drawMap() {
     ctx.stroke();
   }
   drawOverlays();
+  drawPins();
   drawPending();
+  drawAutoPreview();
 }
 
 function markCell(x, y, colour, label, width) {
@@ -486,6 +489,8 @@ function renderAll() {
   renderInspector();
   renderCapacity();
   renderIssues();
+  renderTerrain();
+  renderStamps();
   renderProposal();
   renderHistory();
   renderCoords();
@@ -963,6 +968,34 @@ wrap.addEventListener('pointerdown', (ev) => {
       .catch(fail);
     return;
   }
+  if (S.tool === 'terrain') {
+    S.drag = {kind: 'terrain', start: [x, y], last: [x, y], cells: [[x, y]]};
+    wrap.setPointerCapture(ev.pointerId);
+    previewTerrain(S.drag.cells);
+    return;
+  }
+  if (S.tool === 'building') {
+    /* DRAG OUT THE FOOTPRINT. The press is the top-left corner and the drag
+     * sets the size, clamped to the preset's own limits -- which is why a
+     * cottage stops growing at 10x8 instead of being refused afterwards. */
+    S.drag = {kind: 'building', start: [x, y], last: [x, y]};
+    wrap.setPointerCapture(ev.pointerId);
+    previewBuilding([x, y], [x, y]);
+    return;
+  }
+  if (S.tool === 'stamp') {
+    const name = $('stampPick').value;
+    if (!name) { say('no stamp is saved yet'); return; }
+    fetchPreview('stamp_preview', {name, at: [x, y]}, (p) => p.ok
+      ? `${name} ${p.size[0]}×${p.size[1]} at (${x},${y})`
+        + (p.conflicts.length ? ` — ${p.conflicts.length} thing(s) under it: `
+           + p.conflicts.map((c) => c.what).join('; ') : '')
+        + '. Release to place, Escape to cancel.'
+      : 'cannot place: ' + p.blocked[0]);
+    S.drag = {kind: 'stamp', start: [x, y], last: [x, y], name};
+    wrap.setPointerCapture(ev.pointerId);
+    return;
+  }
   if (S.tool === 'fill') {
     /* A flood's extent is not known until the server has run it, so this one
      * warns AFTER the fact, on what was actually painted. */
@@ -996,6 +1029,20 @@ function continueDrag(ev) {
     d.preview = [];
     d.proposed = proposedView(d.start, [x, y]);
     sayViewDrag(d, [x, y]);
+  } else if (d.kind === 'terrain') {
+    line(d.last[0], d.last[1], x, y).forEach((c) => {
+      if (inBounds(c[0], c[1])
+          && !d.cells.some((p) => p[0] === c[0] && p[1] === c[1])) {
+        d.cells.push(c);
+      }
+    });
+    previewTerrain(d.cells);
+  } else if (d.kind === 'building') {
+    previewBuilding(d.start, [x, y]);
+  } else if (d.kind === 'stamp') {
+    fetchPreview('stamp_preview', {name: d.name, at: [x, y]},
+                 (p) => p.ok ? `${d.name} at (${x},${y})`
+                             : 'cannot place: ' + p.blocked[0]);
   }
   d.last = [x, y];
   drawMap();
@@ -1025,6 +1072,18 @@ wrap.addEventListener('pointerup', (ev) => {
     api('select', {a: d.start, b: d.last, rows: false}).catch(fail);
   } else if (d.kind === 'viewport') {
     moveViewport(d.start, d.last);
+  } else if (d.kind === 'terrain') {
+    applyTerrain(d.cells);
+  } else if (d.kind === 'building') {
+    placeBuilding(d.start, d.last);
+  } else if (d.kind === 'stamp') {
+    clearPreview();
+    api('stamp_place', {name: d.name, at: d.last})
+      .then((p) => {
+        if (!p.applied) { say('refused: ' + p.blocked[0]); return; }
+        say(p.message);
+        return reloadRoutes();
+      }).catch(fail);
   }
   drawMap();
 });
@@ -1367,7 +1426,13 @@ function wire() {
     } else if (ev.ctrlKey && k === 's') { ev.preventDefault(); doSave(); }
     else if (ev.ctrlKey && k === 'c') { ev.preventDefault(); $('btnCopy').click(); }
     else if (ev.ctrlKey && k === 'v') { ev.preventDefault(); $('btnPaste').click(); }
-    else if (k === 'escape') $('btnCancel').click();
+    else if (k === 'escape') {
+      /* Escape cancels an automatic preview first: it is the thing most
+       * likely to be on screen and most alarming to leave there. */
+      if (PREVIEW || S.drag) { clearPreview(); S.drag = null; drawMap();
+                               say('cancelled'); }
+      else $('btnCancel').click();
+    }
     else if (k === ' ') { S.spaceHeld = true; }
     else if (ev.key === 'Shift' && S.hover) {
       wrap.classList.toggle('grabView',
@@ -1376,9 +1441,24 @@ function wire() {
     else if (k === 'g') { S.grid = !S.grid; drawMap(); }
     else if (k === 'f') fitMap();
     else if (k === 'n') setZoom(1, S.hover);
-    else if ('123456'.includes(k)) {
+    else if ('123456789'.includes(k)) {
       setTool(['pencil', 'rectangle', 'fill', 'eyedropper', 'select',
-               'screen'][+k - 1]);
+               'screen', 'terrain', 'building', 'stamp'][+k - 1]);
+    }
+    else if (k === 'p' && S.hover && inBounds(S.hover[0], S.hover[1])) {
+      /* PIN OR RELEASE the cell under the cursor. A pin is the designer
+       * overruling the rule, so it is one key and it reports which way it
+       * went rather than toggling silently. */
+      const [hx, hy] = S.hover;
+      const already = (S.state.pins || [])
+        .some((c) => c[0] === hx && c[1] === hy);
+      api('pin', {cell: [hx, hy], pinned: !already})
+        .then((r) => say(r.changed
+          ? (r.pinned
+             ? `(${hx},${hy}) pinned on ${r.terrain} — terrain brushes will `
+               + `leave it alone`
+             : `(${hx},${hy}) released; brushes may shape it again`)
+          : 'no change')).catch(fail);
     }
   });
   document.addEventListener('keyup', (ev) => {
@@ -1416,13 +1496,20 @@ function setTool(t) {
     b.classList.toggle('active', b.dataset.tool === t));
   wrap.classList.toggle('picking', t === 'eyedropper' || t === 'fill');
   wrap.classList.toggle('screenTool', t === 'screen');
+  if (!['terrain', 'building', 'stamp'].includes(t)) clearPreview();
   say({pencil: 'pencil: drag to paint',
        rectangle: 'rectangle: drag two corners',
        fill: 'fill: click a cell to flood from THERE',
        eyedropper: 'pick: click to take the brush under the cursor',
        select: 'select: drag a box, then Ctrl+C',
        screen: 'screen: drag anywhere inside the dashed outline to move the ' +
-               'first screen the player sees. No modifier needed here.'}[t]);
+               'first screen the player sees. No modifier needed here.',
+       terrain: 'terrain: drag to paint, and the rule shapes what follows. ' +
+                'Green is what you drew, amber is what the rule reached.',
+       building: 'building: drag out a footprint. The door and the square in ' +
+                 'front of it are shown before you release.',
+       stamp: 'stamp: click to place the saved stamp, whole or not at all.'
+      }[t]);
   /* The tool only works with its own overlay on, so turning it on is part of
    * choosing it rather than a second thing to remember. */
   if (t === 'screen' && !S.overlays.viewport) {
@@ -1943,6 +2030,495 @@ function drawArtCapacity() {
   });
 }
 
+/* ======================================== MAP-4: terrain, buildings, stamps ==
+ *
+ * WHAT MAKES THESE DIFFERENT from the manual tools, and why they are separated
+ * in the toolbar: a manual stroke changes the cells it touches, and a terrain
+ * rule changes cells the designer did not touch. That is useful and it is also
+ * the thing most likely to surprise, so EVERY ONE OF THESE SHOWS ITS WHOLE
+ * EFFECT FIRST -- including the automatic part -- and the preview comes from
+ * the same function that commits it.
+ */
+
+/* Re-read the artwork and redraw everything that depends on it. Shared by
+ * provisioning and by the artwork dialog, because both change the tileset the
+ * rasteriser draws from. */
+async function refreshTileset() {
+  S.ts = await (await fetch('/api/tileset')).json().then((j) => j.data);
+  S.mtCache.clear();
+  renderPalette();
+  drawMap();
+}
+
+/* The last preview fetched, drawn over the map until the gesture ends. */
+let PREVIEW = null;
+let previewSeq = 0;
+
+function clearPreview() {
+  PREVIEW = null;
+  previewSeq++;
+  drawMap();
+}
+
+async function fetchPreview(route, body, describe) {
+  const seq = ++previewSeq;
+  let got;
+  try {
+    got = await api(route, Object.assign({rows: false}, body));
+  } catch (e) {
+    /* A PREVIEW THAT FAILS HAS TO SAY SO. Returning quietly left the designer
+     * dragging with nothing on screen and no reason given, which is the worst
+     * of both: it looks like the tool is broken and it looks like nothing is
+     * wrong. */
+    if (seq === previewSeq) {
+      PREVIEW = null;
+      drawMap();
+      fail(e);
+    }
+    return null;
+  }
+  if (seq !== previewSeq) return null;     // a later gesture overtook this one
+  PREVIEW = Object.assign({route}, got);
+  drawMap();
+  if (describe) say(describe(got));
+  return got;
+}
+
+/* ------------------------------------------------------------ drawing -- */
+
+function drawAutoPreview() {
+  if (!PREVIEW) return;
+  const px = cellPx();
+  ctx.save();
+
+  /* Cells the DESIGNER asked for, and cells the RULE reached, drawn
+   * differently -- the distinction is the whole point of the preview. */
+  (PREVIEW.changes || []).forEach((c) => {
+    const [x, y] = c.cell;
+    const name = c.now;
+    const mt = metatileCanvas(name, S.zoom);
+    ctx.globalAlpha = 0.85;
+    ctx.drawImage(mt, x * px, y * px);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = c.reason === 'painted' ? '#4ec98a' : '#e0a33c';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x * px + 1, y * px + 1, px - 2, px - 2);
+  });
+
+  /* A building or a stamp: the laid-out cells, plus its footprint outline. */
+  (PREVIEW.cells || []).forEach((c) => {
+    const [x, y, name] = c;
+    ctx.globalAlpha = 0.85;
+    ctx.drawImage(metatileCanvas(name, S.zoom), x * px, y * px);
+    ctx.globalAlpha = 1;
+  });
+  if (PREVIEW.footprint && PREVIEW.footprint.length) {
+    const xs = PREVIEW.footprint.map((c) => c[0]);
+    const ys = PREVIEW.footprint.map((c) => c[1]);
+    ctx.strokeStyle = PREVIEW.ok === false ? '#ef5f5f' : '#4ea1ff';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(Math.min(...xs) * px + 1, Math.min(...ys) * px + 1,
+                   (Math.max(...xs) - Math.min(...xs) + 1) * px - 2,
+                   (Math.max(...ys) - Math.min(...ys) + 1) * px - 2);
+  }
+
+  /* The door and the square a player would stand on to use it. */
+  if (PREVIEW.door) {
+    const [dx, dy] = PREVIEW.door.cell;
+    ctx.strokeStyle = '#e0d03c';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(dx * px + 2, dy * px + 2, px - 4, px - 4);
+  }
+  if (PREVIEW.approach && PREVIEW.approach.cell) {
+    const [ax, ay] = PREVIEW.approach.cell;
+    ctx.save();
+    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = PREVIEW.approach.walkable === true
+      ? '#4ec98a' : '#ef5f5f';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(ax * px + 3, ay * px + 3, px - 6, px - 6);
+    ctx.restore();
+  }
+
+  /* What it would disturb, and what it refused to touch. */
+  (PREVIEW.conflicts || []).forEach((c) => {
+    markCell(c.cell[0], c.cell[1], '#ef5f5f', '!');
+  });
+  (PREVIEW.skipped || []).forEach((sk) => {
+    markCell(sk[0], sk[1], '#9aa4ae', 'x');
+  });
+  (PREVIEW.fallbacks || []).forEach((f) => {
+    markCell(f.cell[0], f.cell[1], '#e0a33c', '?');
+  });
+  ctx.restore();
+}
+
+/* PINS. Drawn always, not only during a gesture: a pinned cell behaves
+ * differently from its neighbours for ever, so it has to look different. */
+function drawPins() {
+  const pins = (S.state && S.state.pins) || [];
+  if (!pins.length) return;
+  const px = cellPx();
+  ctx.save();
+  pins.forEach(([x, y]) => {
+    ctx.strokeStyle = '#d36bd3';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x * px + 3, y * px + 3);
+    ctx.lineTo(x * px + px - 3, y * px + px - 3);
+    ctx.moveTo(x * px + px - 3, y * px + 3);
+    ctx.lineTo(x * px + 3, y * px + px - 3);
+    ctx.stroke();
+    ctx.strokeRect(x * px + 1.5, y * px + 1.5, px - 3, px - 3);
+  });
+  ctx.restore();
+}
+
+/* ------------------------------------------------------- the gestures -- */
+
+function terrainBody(cells) {
+  return {family: $('terrainFamily').value,
+          action: $('terrainAction').value,
+          cells: cells.map((c) => [c[0], c[1]])};
+}
+
+function describeTerrain(p) {
+  if (p.blocked && p.blocked.length) return 'cannot run: ' + p.blocked[0];
+  const bits = [`${p.painted} cell(s) you drew`];
+  if (p.shaped) bits.push(`${p.shaped} shaped by the rule`);
+  if (p.skipped && p.skipped.length) {
+    bits.push(`${p.skipped.length} left alone (${p.skipped[0][2]})`);
+  }
+  if (p.fallbacks && p.fallbacks.length) {
+    bits.push(`${p.fallbacks.length} with no artwork for the shape`);
+  }
+  const warn = (p.warnings || []).map((w) => w.what).join('; ');
+  return bits.join(', ') + (warn ? ` — careful: ${warn}` : '')
+    + '. Release to apply, Escape to cancel.';
+}
+
+async function previewTerrain(cells) {
+  return fetchPreview('terrain_preview', terrainBody(cells), describeTerrain);
+}
+
+async function applyTerrain(cells) {
+  clearPreview();
+  try {
+    const out = await api('terrain_apply', terrainBody(cells));
+    if (out.blocked && out.blocked.length) {
+      if (out.blocked.some((b) => b.includes('has no map tile'))) {
+        await offerProvision();
+      } else {
+        say('refused: ' + out.blocked[0]);
+      }
+      return;
+    }
+    say(out.message || describeTerrain(out));
+    await reloadRoutes();
+  } catch (e) { fail(e); }
+}
+
+function buildBody(at) {
+  return {preset: $('buildPreset').value, at: [at[0], at[1]],
+          width: S.build.w, height: S.build.h,
+          door_side: $('buildDoor').value,
+          door_offset: S.build.door};
+}
+
+function describeBuild(p) {
+  if (!p.ok) return 'cannot place: ' + p.blocked[0];
+  const bits = [`${p.label} ${p.size[0]}×${p.size[1]}`,
+                `door at (${p.door.cell})`];
+  if (p.approach && p.approach.walkable !== true) {
+    bits.push('APPROACH BLOCKED: ' + p.approach_note);
+  }
+  if (p.conflicts && p.conflicts.length) {
+    bits.push(`${p.conflicts.length} thing(s) under it: `
+              + p.conflicts.map((c) => c.what).join('; '));
+  }
+  bits.push('the door is scenery until something links it');
+  return bits.join(' · ') + '. Release to place, Escape to cancel.';
+}
+
+/* ------------------------------------------------------- provisioning -- */
+
+async function offerProvision() {
+  let plan;
+  try {
+    plan = await api('terrain_provision', {rows: false});
+  } catch (e) { return fail(e); }
+  if (!plan.add || !plan.add.length) {
+    say('the terrain brushes already have every map tile they need');
+    return false;
+  }
+  const c = plan.cost;
+  $('provWhy').textContent =
+    `The terrain brushes are built from ${plan.new_metatiles} map tiles this ` +
+    `project does not have yet. Studio can add them, assembled from 8×8 ` +
+    `artwork it already has — but it will not do that without being asked.`;
+  $('provCost').textContent =
+    `map tiles        ${c.metatiles_used} → ${c.metatiles_after} ` +
+    `of ${c.metatiles_cap}\n` +
+    `8×8 tiles        ${c.tiles_used} → ${c.tiles_after} of ${c.tiles_cap}` +
+    `   (no change)\n` +
+    `graphics memory  unchanged`;
+  $('provNote').textContent = plan.why +
+    (plan.fits ? '' : ' — THIS DOES NOT FIT: ' +
+     'remove map tiles this project does not use first.');
+  $('provYes').disabled = !plan.fits;
+  const dlg = $('provisionDialog');
+  return new Promise((resolve) => {
+    const done = (yes) => {
+      dlg.close();
+      if (!yes) { say('no map tiles were added'); resolve(false); return; }
+      api('apply_provision', {})
+        .then(async (r) => {
+          /* THE PAGE'S COPY OF THE ARTWORK IS NOW OUT OF DATE. Provisioning
+           * adds map tiles server-side; without this the rasteriser falls
+           * back to its missing-artwork magenta for every new shape, and the
+           * preview looks broken when it is correct. */
+          await refreshTileset();
+          say(r.message);
+          renderTerrain();
+          resolve(true);
+        })
+        .catch((e) => { fail(e); resolve(false); });
+    };
+    $('provYes').onclick = () => done(true);
+    $('provNo').onclick = () => done(false);
+    dlg.showModal();
+  });
+}
+
+/* ----------------------------------------------------------- the panel -- */
+
+function renderTerrain() {
+  const st = S.state;
+  const rules = (st && st.rules) || {loaded: false};
+  const box = $('terrainPanel');
+  const chip = $('terrainChip');
+  box.innerHTML = '';
+  if (!rules.loaded) {
+    chip.className = 'chip';
+    chip.textContent = 'off';
+    box.append(el('p', 'muted', 'No terrain rules are loaded, so the manual ' +
+                                'tools are all there is. Start Studio with ' +
+                                '--rules to add some.'));
+    return;
+  }
+  const gap = Object.values(rules.missing || {})
+    .reduce((n, v) => n + v.length, 0);
+  chip.className = 'chip ' + (gap ? 'dirty' : 'saved');
+  chip.textContent = gap ? `${gap} map tiles to add` : 'ready';
+
+  const sel = $('terrainFamily');
+  const key = Object.keys(rules.families).join();
+  if (sel.dataset.key !== key) {
+    sel.innerHTML = '';
+    Object.entries(rules.families).forEach(([k, f]) =>
+      sel.append(new Option(f.label, k)));
+    sel.dataset.key = key;
+  }
+  const fam = rules.families[sel.value] || Object.values(rules.families)[0];
+  if (!fam) return;
+
+  box.append(el('p', '', fam.note));
+  box.append(el('p', 'muted small', fam.collision_note));
+  const how = el('p', 'muted small');
+  how.textContent = fam.mode === 'self'
+    ? 'Shapes itself from its four orthogonal neighbours — two cells touching '
+      + 'only at a corner are two separate runs. Off the map counts as '
+      + (fam.edge_is === 'same' ? 'more of the same.' : 'not the same.')
+    : 'The painted cells stay plain; the ground around them shapes itself '
+      + 'from eight-way contact, so a diagonal shows on the corner. Off the '
+      + 'map counts as '
+      + (fam.edge_is === 'same' ? 'more of the same.' : 'not the same.');
+  box.append(how);
+  if (fam.protected && fam.protected.length) {
+    box.append(el('p', 'muted small',
+      'Never overwrites: ' + fam.protected.join(', ') + '.'));
+  }
+  const miss = (rules.missing || {})[sel.value];
+  if (miss && miss.length) {
+    const p = el('p', 'warn small');
+    p.textContent = `This brush needs ${miss.length} map tile(s) the project ` +
+                    `does not have.`;
+    box.append(p);
+    const b = el('button', '', 'Add them…');
+    b.type = 'button';
+    b.onclick = offerProvision;
+    box.append(b);
+  }
+  const pins = (st.pins || []).length;
+  box.append(el('p', 'muted small',
+    pins ? `${pins} cell(s) pinned by hand — brushes leave those alone. `
+           + `Press P on a cell to pin or release it.`
+         : 'Press P on a cell to pin it: a pinned cell is never changed by a '
+           + 'terrain rule.'));
+}
+
+function renderStamps() {
+  const st = S.state;
+  const lib = (st && st.stamps) || {stamps: []};
+  const box = $('stampPanel');
+  box.innerHTML = '';
+  const sel = $('stampPick');
+  const key = lib.stamps.map((x) => x.name).join();
+  if (sel.dataset.key !== key) {
+    sel.innerHTML = '';
+    if (!lib.stamps.length) sel.append(new Option('(none saved)', ''));
+    lib.stamps.forEach((x) => sel.append(
+      new Option(`${x.name} ${x.width}×${x.height}`, x.name)));
+    sel.dataset.key = key;
+  }
+  if (!lib.stamps.length) {
+    box.append(el('p', 'muted',
+      'Select a rectangle and press Save stamp to make one. A stamp is '
+      + 'ordinary cells: deleting it later cannot disturb copies you have '
+      + 'already placed.'));
+  } else {
+    lib.stamps.forEach((x) => {
+      const row = el('div', 'row tight');
+      row.append(el('span', 'mono small',
+        `${x.name}  ${x.width}×${x.height}  ${x.opaque} cell(s)`
+        + (x.transparent ? `, ${x.transparent} clear` : '')));
+      const ren = el('button', '', 'Rename');
+      ren.type = 'button';
+      ren.onclick = async () => {
+        const to = prompt('Rename the stamp to', x.name);
+        if (!to || to === x.name) return;
+        try { await api('stamp_rename', {name: x.name, to}); }
+        catch (e) { alert(e.message); }
+      };
+      const dup = el('button', '', 'Duplicate');
+      dup.type = 'button';
+      dup.onclick = async () => {
+        const as = prompt('Duplicate as', x.name + '_copy');
+        if (!as) return;
+        try { await api('stamp_duplicate', {name: x.name, as}); }
+        catch (e) { alert(e.message); }
+      };
+      const rm = el('button', '', 'Remove');
+      rm.type = 'button';
+      rm.onclick = async () => {
+        const warned = await ask('Remove this stamp?',
+          `Remove the template "${x.name}"?\n\nCopies you have already ` +
+          `placed on a map are ordinary cells and are NOT affected.`);
+        if (!warned) return;
+        try { await api('stamp_remove', {name: x.name}); }
+        catch (e) { alert(e.message); }
+      };
+      row.append(ren, dup, rm);
+      box.append(row);
+    });
+  }
+  const save = el('button', '', 'Save selection as a stamp…');
+  save.type = 'button';
+  save.onclick = saveStamp;
+  box.append(save);
+
+  const presets = (st && st.buildings) || {presets: {}};
+  const bsel = $('buildPreset');
+  const bkey = Object.keys(presets.presets || {}).join();
+  if (bsel.dataset.key !== bkey) {
+    bsel.innerHTML = '';
+    Object.entries(presets.presets || {}).forEach(([k, p]) =>
+      bsel.append(new Option(p.label, k)));
+    bsel.dataset.key = bkey;
+  }
+}
+
+async function saveStamp() {
+  if (!S.state.selection) {
+    say('select a rectangle on the map first, then save it as a stamp');
+    return;
+  }
+  const name = prompt('Name this stamp');
+  if (!name) return;
+  const clear = await ask('Transparent cells?',
+    'Leave grass out of the stamp, so whatever is underneath shows through ' +
+    'where the stamp has grass?\n\nYes keeps the stamp to its solid parts. ' +
+    'No records the rectangle exactly as it is.');
+  try {
+    const rec = await api('stamp_save',
+      {name, transparent: clear ? ['grass'] : [], rows: false});
+    say(`saved ${rec.name}: ${rec.width}×${rec.height}, ${rec.opaque} cell(s)`
+        + (rec.transparent ? `, ${rec.transparent} transparent` : ''));
+  } catch (e) {
+    if (String(e.message).includes('already exists')) {
+      if (await ask('Replace it?', e.message)) {
+        try {
+          await api('stamp_save', {name, replace: true,
+                                   transparent: clear ? ['grass'] : [],
+                                   rows: false});
+        } catch (e2) { alert(e2.message); }
+      }
+      return;
+    }
+    alert(e.message);
+  }
+}
+
+/* The footprint, clamped to what the preset allows while the drag happens
+ * rather than refused when it ends. */
+function footprintFrom(start, to) {
+  const p = ((S.state.buildings || {}).presets || {})[$('buildPreset').value]
+         || {min: [3, 3], max: [null, null]};
+  const w = Math.max(p.min[0], Math.abs(to[0] - start[0]) + 1);
+  const h = Math.max(p.min[1], Math.abs(to[1] - start[1]) + 1);
+  return {
+    x: Math.min(start[0], to[0]),
+    y: Math.min(start[1], to[1]),
+    w: p.max[0] ? Math.min(w, p.max[0]) : w,
+    h: p.max[1] ? Math.min(h, p.max[1]) : h,
+  };
+}
+
+function previewBuilding(start, to) {
+  const f = footprintFrom(start, to);
+  S.build.w = f.w;
+  S.build.h = f.h;
+  return fetchPreview('building_preview', {
+    preset: $('buildPreset').value, at: [f.x, f.y],
+    width: f.w, height: f.h, door_side: $('buildDoor').value,
+    door_offset: S.build.door,
+  }, describeBuild);
+}
+
+async function placeBuilding(start, to) {
+  const f = footprintFrom(start, to);
+  clearPreview();
+  try {
+    const p = await api('building_place', {
+      preset: $('buildPreset').value, at: [f.x, f.y],
+      width: f.w, height: f.h, door_side: $('buildDoor').value,
+      door_offset: S.build.door,
+    });
+    if (!p.applied) { say('refused: ' + p.blocked[0]); return; }
+    say(p.message + ' — ' + p.door_note);
+    await reloadRoutes();
+  } catch (e) { fail(e); }
+}
+
+function wireMap4() {
+  $('terrainFamily').onchange = () => {
+    /* CHANGING THE BRUSH RESETS THE ACTION. Leaving it on `erase` after a
+     * switch meant the next brush quietly deleted instead of painting -- a
+     * sticky mode that gives no sign of itself until the stroke has run. */
+    $('terrainAction').value = 'paint';
+    renderTerrain();
+    clearPreview();
+  };
+  $('terrainAction').onchange = () => clearPreview();
+  $('buildPreset').onchange = () => {
+    const p = ((S.state.buildings || {}).presets || {})[$('buildPreset').value];
+    if (p) { S.build.w = p.min[0]; S.build.h = p.min[1]; S.build.door = null; }
+    clearPreview();
+  };
+  $('buildDoor').onchange = () => clearPreview();
+  $('stampPick').onchange = () => clearPreview();
+}
+
 /* ================================================== the guide and warnings ==
  *
  * The guide is a PANEL, not a dialog. A dialog would make reading and painting
@@ -1963,6 +2539,7 @@ const REFUSAL_GUARANTEE =
 const STAGE_TOPIC = {
   validation: 'saving', compiler: 'saving', destructive: 'saving',
   shared: 'sharing', source_drift: 'saving', staging: 'saving',
+  terrain: 'terrain', building: 'buildings', stamp: 'stamps',
 };
 const STAGE_HEADLINE = {
   validation: 'Save refused — the map has problems to fix first',
@@ -1971,6 +2548,9 @@ const STAGE_HEADLINE = {
   shared: 'Save would reach artwork shared with another project',
   source_drift: 'Save refused — the files changed outside Studio',
   staging: 'Save refused — the staged copy could not be prepared',
+  terrain: 'That terrain brush cannot run here',
+  building: 'That building cannot be placed here',
+  stamp: 'That stamp cannot be placed here',
 };
 
 function noteRefusal(r, draftPath) {
@@ -2196,6 +2776,7 @@ function wireGuide() {
 (async function start() {
   wire();
   wireGuide();
+  wireMap4();
   setTool('pencil');
   try {
     await refresh();
@@ -2215,7 +2796,9 @@ function wireGuide() {
 window.__studio = {
   S, cellAt, cellPx, api, refresh, drawMap, metatileCanvas,
   openGuide, renderGuide, guideSearch, showPanel, collapseSide, warnAbout,
-  renderIssues, issueCard,
+  renderIssues, issueCard, offerProvision, previewTerrain, previewBuilding,
+  footprintFrom, clearPreview,
+  get preview() { return PREVIEW; },
   // The guide's own data, so a check can assert the content is complete
   // rather than only that a panel opened. `const` at script level is not a
   // window property, so it has to be handed over deliberately.

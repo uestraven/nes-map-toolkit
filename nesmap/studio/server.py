@@ -111,6 +111,76 @@ class Studio:
 
             # ---- mutations, all of which need the token ----------------
             rev = body.get("revision")
+
+            # ---- MAP-4: terrain automation, buildings and stamps --------
+            # Every one of these names a FAMILY or a PRESET by validated
+            # identifier, never a path and never a rule. The rule set itself
+            # is chosen at launch, not by the client: a client that could name
+            # a rule file could name any file.
+            if route == "terrain_preview":
+                return s.terrain_preview(
+                    check_id(body.get("family"), "terrain brush"),
+                    [check_cell(c) for c in body.get("cells") or []],
+                    action=self._action(body.get("action")))
+            if route == "terrain_apply":
+                return s.terrain_apply(
+                    check_id(body.get("family"), "terrain brush"),
+                    [check_cell(c) for c in body.get("cells") or []],
+                    action=self._action(body.get("action")), revision=rev)
+            if route == "terrain_provision":
+                return s.terrain_provision(
+                    [check_id(k, "terrain brush")
+                     for k in body.get("families") or []] or None)
+            if route == "apply_provision":
+                return s.apply_provision(
+                    [check_id(k, "terrain brush")
+                     for k in body.get("families") or []] or None,
+                    revision=rev)
+            if route == "pin":
+                return s.set_pin(check_cell(body.get("cell")),
+                                 pinned=bool(body.get("pinned", True)),
+                                 revision=rev)
+            if route == "building_preview":
+                return s.building_preview(
+                    check_id(body.get("preset"), "building"),
+                    *check_cell(body.get("at")),
+                    w=self._span(body.get("width")),
+                    h=self._span(body.get("height")),
+                    door_side=self._side(body.get("door_side")),
+                    door_offset=self._span(body.get("door_offset"),
+                                           allow_zero=True))
+            if route == "building_place":
+                return s.building_place(
+                    check_id(body.get("preset"), "building"),
+                    *check_cell(body.get("at")),
+                    w=self._span(body.get("width")),
+                    h=self._span(body.get("height")),
+                    door_side=self._side(body.get("door_side")),
+                    door_offset=self._span(body.get("door_offset"),
+                                           allow_zero=True),
+                    revision=rev)
+            if route == "stamp_save":
+                return s.stamp_from_selection(
+                    check_id(body.get("name"), "stamp"),
+                    transparent=[check_id(t, "metatile")
+                                 for t in body.get("transparent") or []],
+                    replace=bool(body.get("replace")))
+            if route == "stamp_preview":
+                return s.stamp_preview(check_id(body.get("name"), "stamp"),
+                                       *check_cell(body.get("at")))
+            if route == "stamp_place":
+                return s.stamp_place(check_id(body.get("name"), "stamp"),
+                                     *check_cell(body.get("at")),
+                                     revision=rev)
+            if route == "stamp_rename":
+                return s.stamp_rename(check_id(body.get("name"), "stamp"),
+                                      check_id(body.get("to"), "stamp"))
+            if route == "stamp_duplicate":
+                return s.stamp_duplicate(check_id(body.get("name"), "stamp"),
+                                         check_id(body.get("as"), "stamp"))
+            if route == "stamp_remove":
+                return s.stamp_remove(check_id(body.get("name"), "stamp"))
+
             if route == "open_map":
                 return {"map": s.open_map(check_id(body.get("map"), "map"))}
             if route == "preview":
@@ -219,6 +289,39 @@ class Studio:
                                         for x in body.get("scope") or []],
                                        self._suffix(body.get("suffix")))
             raise ApiError(f"no such route {route!r}", 404)
+
+    #: The terrain actions a client may ask for. A fixed set, like every
+    #: other verb here -- nothing the client sends reaches a rule or a path.
+    ACTIONS = ("paint", "erase", "reroll")
+
+    @classmethod
+    def _action(cls, value):
+        if value is None:
+            return "paint"
+        if value not in cls.ACTIONS:
+            raise ApiError(f"action must be one of "
+                           f"{', '.join(cls.ACTIONS)}, not {value!r}")
+        return value
+
+    @staticmethod
+    def _side(value):
+        if value is None:
+            return "south"
+        if value not in ("north", "south", "east", "west"):
+            raise ApiError(f"door_side must be north, south, east or west, "
+                           f"not {value!r}")
+        return value
+
+    @staticmethod
+    def _span(value, allow_zero=False):
+        """A width, a height or a door offset: a small non-negative integer."""
+        if value is None:
+            return None
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ApiError(f"{value!r} must be a whole number")
+        if value < (0 if allow_zero else 1) or value > 255:
+            raise ApiError(f"{value!r} is out of range")
+        return value
 
     @staticmethod
     def _rows(rows, optional=False):

@@ -25,7 +25,7 @@ sys.path.insert(0, str(HERE))
 
 import browser                                            # noqa: E402
 import studio_checks as C                                 # noqa: E402
-from browser import down, move, pause, up                 # noqa: E402
+from browser import down, key_down, key_up, move, pause, up   # noqa: E402
 from nesmap import compiler, export                       # noqa: E402
 from nesmap.studio import server as server_mod            # noqa: E402
 
@@ -47,6 +47,12 @@ def main() -> int:
 
     srv, studio, url = server_mod.build(
         work, engine_path, draft_root=ROOT / "build" / "studio-shots-drafts")
+    # THE RULES ARE LOADED BY THE LAUNCHER, exactly as `python3 -m
+    # nesmap.studio` does it. Without this the terrain and building menus are
+    # empty and the MAP-4 shots photograph an editor with its automation
+    # switched off -- which is what the first run of this script did.
+    studio.session.load_rules(ROOT / "rules" / "watermill-starter.json")
+    studio.session.load_presets(ROOT / "rules" / "watermill-buildings.json")
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     shots = []
 
@@ -213,6 +219,64 @@ def main() -> int:
         shots.append(("13-learn-more", "Learn more opened the matching guide "
                                        "page beside the issue, map still live"))
         b.screenshot(OUT / "13-learn-more.png")
+        # ---- MAP-4 -------------------------------------------------------
+        C.provision_if_needed(b)
+        C.open_map_in_browser(b, "watermill_i")
+        C.click_button(b, "btnFit")
+
+        assert b.script("""
+          return Array.prototype.map.call(
+            document.querySelectorAll('#terrainFamily option'),
+            function (o) { return o.value; });
+        """), "the terrain menu is empty -- the rules did not load"
+        pre = C.terrain_drag(b, [(3, 4), (4, 4), (5, 5), (5, 6), (5, 7)],
+                             family="river")
+        assert pre and pre["painted"], f"the river brush did nothing: {pre}"
+        shots.append(("14-terrain-preview",
+                      "a river bend, previewed mid-drag: green is what the "
+                      "designer drew, amber what the rule reached on its own, and "
+                      "the status line counts both"))
+        b.screenshot(OUT / "14-terrain-preview.png")
+        C.terrain_release(b)
+        shots.append(("15-terrain-applied",
+                      "the same stroke applied: the banks took shape around the "
+                      "water, and the bridge downstream is untouched"))
+        b.screenshot(OUT / "15-terrain-applied.png")
+
+        C.terrain_drag(b, [(x, y) for y in range(4, 8) for x in range(21, 27)],
+                       family="forest")
+        C.terrain_release(b)
+        C.terrain_drag(b, [(23, y) for y in range(4, 8)], family="road_dirt")
+        C.terrain_release(b)
+        shots.append(("16-forest-road",
+                      "a road kept through a forest: the road outranks the trees, "
+                      "so re-running the forest leaves its way open"))
+        b.screenshot(OUT / "16-forest-road.png")
+
+        C.set_tool(b, "building")
+        gx, gy = C.cell_xy(b, 3, 15)
+        tx, ty = C.cell_xy(b, 8, 19)
+        b.pointer([move(gx, gy), down(), pause(90), move(tx, ty, 220),
+                   pause(500)])
+        time.sleep(0.9)
+        shots.append(("17-building-preview",
+                      "a cottage footprint dragged out: roof, walls, windows, the "
+                      "door, and a dashed square for where a player must stand to "
+                      "use it -- which Studio says is scenery until it is linked"))
+        b.screenshot(OUT / "17-building-preview.png")
+        b.pointer([up()])
+        time.sleep(1.5)
+        shots.append(("18-building-placed", "the same cottage, placed"))
+        b.screenshot(OUT / "18-building-placed.png")
+
+        # Native scale, so the artwork can be judged at the size it ships at.
+        C.click_button(b, "btnNative")
+        time.sleep(0.6)
+        shots.append(("19-native-scale",
+                      "the automated terrain at NATIVE scale -- one screen pixel "
+                      "per NES pixel, which is the only honest way to judge it"))
+        b.screenshot(OUT / "19-native-scale.png")
+        C.click_button(b, "btnFit")
     finally:
         b.stop()
         srv.shutdown()

@@ -47,9 +47,13 @@ const GUIDE = [
       'Click <b>Artwork…</b>, pick the <b>bank_dry</b> tile, and drag on the ' +
       'big grid. You are painting the riverbank in every period that shares ' +
       'it — the panel tells you which. Close the dialog.',
-      'Pick <b>\'Z\' stone_wall</b> and paint over the four bridge squares. ' +
-      'Press <b>Save</b>. It is refused, and it tells you why: the far bank ' +
-      'cannot be reached. Nothing was written.',
+      'Press <b>7</b> for <b>Terrain</b>, pick <b>River</b>, and drag a bend ' +
+      'through the grass north of the path. The banks appear by themselves.',
+      'Press <b>8</b> for <b>Building</b> and drag out a cottage. The ghost ' +
+      'shows its door and the square a player would stand on.',
+      'Pick <b>\'Z\' stone_wall</b> with the pencil and paint over the four ' +
+      'bridge squares. Press <b>Save</b>. It is refused, and it tells you ' +
+      'why: the far bank cannot be reached. Nothing was written.',
       'Press <b>Reopen</b> to throw that away, then paint something harmless ' +
       'and Save again. The chip reads SAVED.'
     ]},
@@ -210,6 +214,193 @@ const GUIDE = [
 },
 
 /* -------------------------------------------------------------- concepts -- */
+{
+  id: 'terrain',
+  title: 'Terrain — rules that shape what you paint',
+  tool: 'terrain',
+  keys: ['automation', 'auto', 'autotile', 'river', 'road', 'path', 'forest',
+         'fence', 'bank', 'rule', 'rules', 'brush', 'variation', 'tuft', '7',
+         'shape', 'edges', 'joins', 'junction', 'bend'],
+  body: [
+    {purpose: 'Paints a whole kind of terrain and shapes the cells around it ' +
+              'so the edges, bends, junctions and ends look right.'},
+    {steps: [
+      'Press <b>7</b>, then pick a brush — <b>River</b>, <b>Dirt road</b>, ' +
+      '<b>Stone path</b>, <b>Forest</b>, <b>Fence</b> or ' +
+      '<b>Grass variation</b>.',
+      'Drag on the map. A preview appears: <b>green</b> outlines the cells ' +
+      'you drew, <b>amber</b> the ones the rule reached on its own.',
+      'Release to apply, or press <b>Escape</b> to cancel it.'
+    ]},
+    {example: 'Pick <b>River</b> and drag a bend through the grass. The water ' +
+              'goes where you dragged; the land either side grows a sandy ' +
+              'bank on exactly the corners the water reaches, including ' +
+              'diagonally.'},
+    {undo: '<b>Ctrl+Z</b> — the stroke and everything the rule did with it are ' +
+           'one change. <b>Escape</b> cancels before it is applied.'},
+
+    {h: 'The first time: adding the map tiles'},
+    {p: 'A brush is built from 16×16 map tiles for every shape it needs. If ' +
+        'your project does not have them, Studio says so and offers to add ' +
+        'them, <b>showing the cost first</b>. They are assembled from 8×8 ' +
+        'artwork you already have, so they cost map-tile slots and <b>no ' +
+        'graphics memory at all</b>. Nothing is ever added without asking.'},
+
+    {h: 'Which neighbours matter'},
+    {p: 'A <b>road</b>, a <b>fence</b> and a <b>forest</b> shape themselves ' +
+        'from their four <b>orthogonal</b> neighbours — up, down, left, ' +
+        'right. Two cells touching only at a corner are two separate runs, ' +
+        'which is what you want: a road does not connect diagonally.'},
+    {p: 'A <b>river</b> works the other way round. The water stays water and ' +
+        'the <b>land around it</b> shapes itself, from all <b>eight</b> ' +
+        'neighbours, because a corner of a cell can touch water diagonally ' +
+        'and the shoreline has to show it.'},
+    {p: 'The edge of the map counts as whatever the brush declares. A road ' +
+        'running off the edge grows no end cap; a river gets its bank drawn ' +
+        'against the border. The Terrain panel on the right says which, for ' +
+        'the brush you have picked.'},
+
+    {h: 'Which rule wins where two meet'},
+    {p: 'Each brush has a rank. Where two would claim a cell the higher one ' +
+        'wins, and the lower one treats it as foreign — so a road keeps its ' +
+        'way through a forest, and painting forest across a road <b>leaves ' +
+        'the road</b> and tells you which outranks which. Erase the road ' +
+        'first if you really want trees there.'},
+    {p: 'Some cells are <b>protected</b> by every brush: a bridge, a door. ' +
+        'Widen a river across a bridge and the bridge survives. That is how ' +
+        'an intentional crossing or ford stays put.'},
+
+    {h: 'Erasing, and repairing what is left'},
+    {p: 'Switch the second menu to <b>erase</b>. Taking a cell out of the ' +
+        'middle of a road leaves the two remaining ends capped rather than ' +
+        'dangling, and removing a river segment lets the bank beside it go ' +
+        'back to plain ground.'},
+
+    {h: 'Decoration that stays put'},
+    {p: '<b>Grass variation</b> scatters tufts. The choice for a cell is ' +
+        'worked out from the map name and the cell itself, so <b>the same ' +
+        'cell always gets the same one</b> — it survives a reload, an ' +
+        'unrelated edit and an undo. Switch to <b>reroll</b> and drag over a ' +
+        'patch to ask for different ones; only that patch changes.'},
+    {p: 'A variation can never change walkability: every alternative is ' +
+        'declared with the same collision class and terrain as what it ' +
+        'replaces.'},
+
+    {h: 'When a shape has no artwork'},
+    {p: 'If a rule wants a shape your project has no map tile for, Studio ' +
+        'marks the affected squares with a <b>?</b>, leaves them as they ' +
+        'were, and says how many. It does not invent one and it never ' +
+        'changes a collision class to make missing art fit.'}
+  ]
+},
+{
+  id: 'pins',
+  title: 'Pinning a cell you edited by hand',
+  keys: ['pin', 'pinned', 'lock', 'keep', 'protect', 'hand edit', 'manual',
+         'p'],
+  body: [
+    {purpose: 'Fixes one cell so no terrain rule will ever change it.'},
+    {steps: [
+      'Paint the cell however you like with the ordinary <b>pencil</b>.',
+      'Hover it and press <b>P</b>. A magenta cross appears over it.',
+      'Press <b>P</b> again to release it.'
+    ]},
+    {example: 'You hand-place a stone slab where the bank meets the path. ' +
+              'Pin it, then keep painting river nearby: the slab stays, and ' +
+              'everything around it still shapes itself normally.'},
+    {undo: 'Pinning and releasing are each one change, so <b>Ctrl+Z</b> takes ' +
+           'them back. A pin never changes a cell — it only stops something ' +
+           'else from changing one.'},
+    {p: 'Pins are kept with the map and <b>survive a save and a reopen</b>. ' +
+        'Painting a pinned cell with a terrain brush is refused and says ' +
+        'which cell and why, rather than being quietly ignored.'}
+  ]
+},
+{
+  id: 'buildings',
+  title: 'Buildings — cottage, workshop and mill',
+  tool: 'building',
+  keys: ['building', 'cottage', 'workshop', 'watermill', 'mill', 'house',
+         'roof', 'door', 'window', 'footprint', 'preset', '8', 'resize'],
+  body: [
+    {purpose: 'Drags out a whole building — roof, walls, windows and a door — ' +
+              'in one go.'},
+    {steps: [
+      'Press <b>8</b> and choose a preset and a door side.',
+      'Press where the top-left corner should go and <b>drag out the ' +
+      'footprint</b>. A ghost shows the roof, walls, windows, the door, and ' +
+      'a dashed square for where a player would stand to use it.',
+      'Release to place it.'
+    ]},
+    {example: 'Drag a <b>Cottage</b> from 3×3 up to 10×8 — it stops growing ' +
+              'at its limit rather than being refused afterwards. A ' +
+              '<b>Workshop</b> starts at 5×4 and has a deeper roof; the ' +
+              '<b>Watermill</b> is a fixed 5×4, because a stretched mill ' +
+              'stops reading as a mill.'},
+    {undo: '<b>Ctrl+Z</b> — one building is one change. <b>Escape</b> cancels ' +
+           'the preview.'},
+
+    {h: 'The door is scenery'},
+    {p: 'A painted door is a <b>picture of a door</b>. It leads nowhere until ' +
+        'somebody links it to a real transition, and Studio says so every ' +
+        'time rather than letting you assume otherwise. Nothing is created ' +
+        'for it: no destination, no character, no event.'},
+    {p: 'The door may sit anywhere along its side <b>except a corner</b>, ' +
+        'because a corner is where two walls meet and cannot hold one.'},
+
+    {h: 'The approach'},
+    {p: 'The dashed square in front of the door is where a player has to ' +
+        'stand. If it is not walkable — a wall, water, or the building ' +
+        'itself when the door faces into it — Studio flags it before you ' +
+        'release.'},
+
+    {h: 'Whole, or not at all'},
+    {p: 'A building that does not fit on the map is <b>refused</b>, not ' +
+        'cropped: a cropped building is one with a wall missing. A footprint ' +
+        'over a starting position, a character, an arrival square, an exit or ' +
+        'a landmark is <b>reported but allowed</b> — that is your call, not ' +
+        'the tool\'s — and nothing underneath is erased from the map\'s own ' +
+        'records.'}
+  ]
+},
+{
+  id: 'stamps',
+  title: 'Stamps — save a selection and reuse it',
+  tool: 'stamp',
+  keys: ['stamp', 'stamps', 'template', 'library', 'reuse', 'copy', 'paste',
+         'transparent', '9', 'duplicate', 'rename'],
+  body: [
+    {purpose: 'Turns any rectangle you have drawn into a named piece you can ' +
+              'place again, in this session or a year from now.'},
+    {steps: [
+      'Press <b>5</b> and drag a box around what you want to keep.',
+      'In the <b>Stamps</b> panel press <b>Save selection as a stamp…</b> ' +
+      'and name it. Studio asks whether grass should be transparent.',
+      'Press <b>9</b>, pick it from the menu, and click to place it.'
+    ]},
+    {example: 'Select the mill and its surroundings, save it as ' +
+              '<b>mill_block</b> with grass transparent, and stamp it ' +
+              'elsewhere — the grass you drew stays, and only the solid parts ' +
+              'of the stamp land on top.'},
+    {undo: '<b>Ctrl+Z</b> — one placement is one change. <b>Escape</b> ' +
+           'cancels the preview.'},
+
+    {h: 'The library outlives the session'},
+    {p: 'Stamps are kept with the project and come back after a restart. ' +
+        'They are editor-only: the game never reads them.'},
+    {p: '<b>Deleting a stamp cannot disturb a copy you already placed.</b> A ' +
+        'placed copy is ordinary cells — there is no link back from the map ' +
+        'to the library, deliberately.'},
+
+    {h: 'When a stamp cannot be placed'},
+    {p: 'A stamp that would hang over the edge is refused whole, like a ' +
+        'building. One that uses artwork this project does not have is ' +
+        'refused with the names of the missing map tiles and what to do about ' +
+        'it. One made from a different tileset is refused rather than placed ' +
+        'on a guess, because the same name can mean different artwork in two ' +
+        'projects.'}
+  ]
+},
 {
   id: 'collision',
   title: 'Walkable, solid and water',
@@ -482,6 +673,8 @@ const GUIDE = [
   body: [
     {table: [
       ['1 2 3 4 5 6', 'pencil · rectangle · fill · pick · select · screen'],
+      ['7 8 9', 'terrain · building · stamp'],
+      ['P', 'pin or release the cell under the cursor'],
       ['drag', 'paint (one change per drag)'],
       ['right-click', 'pick up the terrain under the cursor'],
       ['Ctrl+Z / Ctrl+Y', 'undo / redo'],

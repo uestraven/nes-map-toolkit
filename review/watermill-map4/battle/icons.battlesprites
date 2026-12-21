@@ -1,0 +1,89 @@
+# The battle selection indicators. 8x8, one native sprite each.
+#
+# SEPARATE FROM THE CHARACTER SHEETS because they are not characters and
+# there is one set of them however many party members exist.
+#
+# -----------------------------------------------------------------------------
+# **TWO ICONS, NOT THREE -- 020-E.**
+#
+# `ind_active`, the arrow that sat beside the acting character, is GONE. §4.1
+# forbids a second persistent cursor: the acting member is identified by its
+# READY POSITION instead -- it steps eight pixels toward the enemies -- so
+# nothing points at it.
+#
+# `ind_target`, the circular reticle, is GONE too. §5 rules out crosshairs,
+# circular reticles and ambiguous shapes, and the Executive found it
+# artistically unsatisfactory.
+#
+# What replaces both is ONE directional cursor, `ind_cursor`, whose
+# presentation changes with the interface phase -- §4's unified cursor system.
+# Reducing the allocation from three indicator tiles to two is deliberate: §9
+# prefers reusing or replacing indicator artwork over expanding it.
+#
+# -----------------------------------------------------------------------------
+# ind_cursor -- POINTS LEFT, AND IS FLIPPED FOR THE OTHER DIRECTION
+#
+# A solid arrowhead: a five-pixel-wide triangle with its apex at the left and
+# a dark trailing edge. Original work; no Final Fantasy artwork was copied.
+#
+# **IT POINTS LEFT BY DEFAULT BECAUSE THE ENEMIES ARE ON THE LEFT.** The
+# cursor sits to the RIGHT of the enemy it selects, between that enemy and the
+# party, and points back at it -- never behind or underneath the artwork,
+# which §4.3 forbids. For an ALLY, the cursor sits to the LEFT of the member
+# and the runtime sets OAM attribute bit 6, mirroring it to point right. One
+# tile serves both directions, which is what §5 permits.
+#
+# **COLOUR 2 IS THE FILL AND COLOUR 3 IS A COMPLETE OUTLINE**, in sprite
+# palette 3 -- `0F 18 27 0F`. The fill is $27, a light orange; the outline is
+# $0F, black.
+#
+# THE OUTLINE IS NOT DECORATION. The first version edged only the trailing
+# diagonal and, rendered at native resolution, the cursor was hard to pick out
+# beside a grub: MEADOW's enemy body is $28 and the cursor's fill is $27 --
+# ADJACENT NES entries, and they read as the same orange at 8x8. A closed
+# black outline separates the cursor from the enemy AND from the grass, which
+# is what §5's "strong contrast" and "readability at native resolution"
+# actually require here.
+#
+# **THERE IS NO BRIGHTER OPTION.** All four sprite palettes are
+# `0F <body> 27 0F`: entry 2 is $27 in every one and entry 3 is black in every
+# one. Entry 3 cannot be repurposed -- measured, all four character sheets use
+# colour 3 for their outlines, 315 to 816 pixels each -- and entry 1 is each
+# member's own body colour. So $27 over black is the whole of the available
+# contrast, and widening the shape is the only lever left. Colour 1 is
+# deliberately unused: $18 olive is close enough to MEADOW's grass to vanish
+# into it.
+icon ind_cursor
+...33...
+..3223..
+.32223..
+322223..
+322223..
+.32223..
+..3223..
+...33...
+
+# ind_mark -- the illustrative Resonance mark. REDRAWN for 020-E.1 §4.
+#
+# It is not a selection cursor: it marks an enemy during an action and nothing
+# consumes it. BATTLE_SYSTEM_DESIGN.md rule 11.
+#
+# **IT WAS THE EXECUTIVE'S "STRANGE BROWN GRAPHIC".** The old artwork drew in
+# icon colour 1, which is sprite palette 3's $18 -- a dark olive that reads as
+# a brown smudge rather than an effect. It is now a four-point SPARKLE in
+# colour 2 ($27, light orange) over a colour-3 outline ($0F, black), the same
+# pairing the directional cursor uses, so it reads as a deliberate mark
+# against both battlefields.
+#
+# The other two halves of that defect were in the runtime, not here: the mark
+# never expired, and an ALLY action marked an unrelated enemy. See
+# `bt_demo_dispatch`.
+icon ind_mark
+...3....
+..323...
+.32223..
+3222223.
+.32223..
+..323...
+...3....
+........

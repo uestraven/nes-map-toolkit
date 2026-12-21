@@ -1,10 +1,10 @@
 {
   "engine": {
-    "root": "/local/home/paulcoh/workplace/jrpg-engine",
-    "config": "/local/home/paulcoh/workplace/jrpg-engine/config/engine-demo.json",
-    "revision": "c461c141160cf846b1e969806024ad2c0e28519f",
-    "describe": "m2f6-complete-2-gc461c14",
-    "branch": "main",
+    "root": "/local/home/paulcoh/workplace/nes-map-toolkit/build/engine-m2f6",
+    "config": "/local/home/paulcoh/workplace/nes-map-toolkit/build/engine-m2f6/config/engine-demo.json",
+    "revision": "",
+    "describe": "(not a git checkout)",
+    "branch": "",
     "dirty": false,
     "ahead_of_origin_main": 0
   },

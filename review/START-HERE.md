@@ -14,8 +14,13 @@ disconnected.
 Open a terminal in the repository folder and run:
 
 ```
-./studio
+./studio --project review/watermill-map4 --engine build/engine-m2f6
 ```
+
+That is the **MAP-4 review sample**: your own copy, with the terrain brushes
+already set up so you can draw a river in the first ten seconds. Plain
+`./studio` opens the earlier review copy instead, where the brushes still have
+to be switched on.
 
 That is the whole command. It will print something like
 
@@ -78,8 +83,9 @@ are most likely to see:
   Village has three. Editing one does not touch the others.
 * The **chip** beside it is the honest state: `CLEAN`, `UNSAVED: 2 maps,
   tileset`, `VALIDATING`, `SAVED`, `FAILED` or `DRAFT`.
-* **Tools** — pencil, rectangle, fill, pick, select, and **Screen** (`6`),
-  which moves the first screen the player sees.
+* **Tools** — pencil, rectangle, fill, pick, select, **Screen** (`6`), and
+  then the three that do more than one cell at a time: **Terrain** (`7`),
+  **Building** (`8`) and **Stamp** (`9`).
 * **Brush** — the terrain you are painting with. Click one; its name,
   whether it blocks the player, and its colour set are underneath.
 * **Capacity** — how much of the cartridge this is using. The numbers come
@@ -113,6 +119,60 @@ Press **?**, or click the **Guide** tab on the right.
   A **‹** handle brings it back.
 
 Everything is on your machine. The guide works with the network disconnected.
+
+---
+
+## 2b. Five minutes: a river, a road and a cottage
+
+This is the whole of MAP-4 in five minutes.
+
+**A winding river.** Press **7** for **Terrain**, pick **River**, and drag a
+bend through the grass north of the path. While you drag, a preview appears:
+**green** outlines the cells you drew, **amber** the ones the rule worked out
+for itself. Release. The water goes where you dragged and the land either side
+grows a sandy bank on exactly the corners the water reaches.
+
+> Drag the same stroke again. **Nothing happens** — it tells you so. A rule
+> that has already been satisfied has nothing left to do.
+
+**Widen it across the bridge.** Drag the river along row 12, right across the
+four bridge squares. The bridge **survives**, and the status line says it was
+left alone because it is protected. That is how a crossing you meant to keep
+stays put.
+
+**A road to the crossing.** Pick **Dirt road** and drag from the west edge
+towards the bridge, then turn a corner. The ends, the bend and the straights
+each take their own shape. Now switch the second menu to **erase** and click
+the corner: the two remaining ends **cap themselves** rather than being left
+dangling.
+
+**A forest with a path through it.** Pick **Forest** and drag out a block.
+Pick **Dirt road** and drag a line straight through it. Now pick **Forest**
+again and drag over the whole block: **the road stays**, and Studio says the
+road outranks the forest. Erase the road first if you really want trees there.
+
+**A fence with a gate.** Pick **Fence**, drag a run, then **erase** one cell in
+the middle. The gap stays a gap — the two ends cap themselves rather than
+reaching across it.
+
+**A cottage.** Press **8**, pick **Cottage**, and drag out a footprint from
+3×3 up to 10×8. The ghost shows the roof, the walls, the windows, the door, and
+a dashed square for where a player would have to stand to use it. Change the
+door side and watch it move. Release to place it.
+
+> The door is a **picture of a door**. Studio says so every time: it leads
+> nowhere until somebody links it to a real transition, and nothing was created
+> for it.
+
+**Save it for reuse.** Press **5**, drag a box around the cottage, and press
+**Save selection as a stamp…** in the Stamps panel. Press **9**, pick it, and
+click elsewhere to place another. It is still there after a restart — and
+deleting the template later cannot disturb the copies you placed.
+
+**Keep one corner by hand.** Paint a cell with the ordinary **pencil**, hover
+it and press **P**. A magenta cross appears. Now paint river right next to it:
+the pinned cell **stays exactly as you left it**, and everything around it still
+shapes itself normally. Press **P** again to release it.
 
 ---
 
@@ -257,14 +317,19 @@ Stated so you are not surprised:
 * Where a problem is one Studio cannot fix — a map file\'s own shape, a doorway
   that leads nowhere — it says so plainly instead of offering a control that
   does not exist.
-* It is a **review build**. Terrain automation, object and NPC authoring,
-  wider AI authoring and full period management are later milestones.
+* It will not invent artwork. If a rule wants a shape your project has no map
+  tile for, it marks those squares with a **?**, leaves them alone, and says
+  how many — it never changes a collision class to make missing art fit.
+* It will not add map tiles without asking, and shows the cost first.
+* It is a **review build**. Object and NPC authoring, wider AI authoring and
+  full period management are later milestones.
 
 ---
 
 ## 8. Tested where
 
-Studio was qualified in **Firefox 153.8.0esr on Linux x86-64**, driven through
+Studio was qualified against engine **m2f6-complete** (commit `81436ee`) in
+**Firefox 153.8.0esr on Linux x86-64**, driven through
 real pointer and keyboard events. That is the only environment it is claimed to
 work in. It uses no framework and no browser-specific feature, so other current
 desktop browsers are likely to work — but they have not been tested, and this

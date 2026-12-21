@@ -341,3 +341,16 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
   #palette { width: 150px; flex-basis: 150px; }
   #side { width: 265px; flex-basis: 265px; }
 }
+
+/* ======================================================= MAP-4 surfaces ===
+   Terrain automation, buildings and stamps. The toolbar grew two groups, so
+   the rows have to wrap rather than overflow at laptop width. */
+#toolbar .row { flex-wrap: wrap; row-gap: 4px; }
+#terrainGroup select, #buildPreset, #buildDoor, #stampPick { max-width: 11em; }
+#terrainPanel p, #stampPanel p { margin: 0 0 5px; line-height: 1.4; }
+#terrainPanel .warn, .warn { color: var(--warn); }
+#stampPanel .row { align-items: center; margin-bottom: 3px; }
+#stampPanel button { font-size: 10.5px; padding: 1px 6px; }
+#provisionDialog .dlg-body { max-width: 46em; }
+#provCost { background: var(--bg); border: 1px solid var(--line);
+            border-radius: 3px; padding: 6px 8px; margin: 6px 0; }

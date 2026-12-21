@@ -1,16 +1,16 @@
 {
  "source": "/local/home/paulcoh/workplace/nes-map-toolkit/fixtures/watermill-art",
  "engine": {
-  "root": "/local/home/paulcoh/workplace/jrpg-engine",
-  "config": "/local/home/paulcoh/workplace/jrpg-engine/config/engine-demo.json",
-  "revision": "c461c141160cf846b1e969806024ad2c0e28519f",
-  "describe": "m2f6-complete-2-gc461c14",
-  "branch": "main",
+  "root": "/local/home/paulcoh/workplace/nes-map-toolkit/build/engine-m2f6",
+  "config": "/local/home/paulcoh/workplace/nes-map-toolkit/build/engine-m2f6/config/engine-demo.json",
+  "revision": "",
+  "describe": "(not a git checkout)",
+  "branch": "",
   "dirty": false,
   "ahead_of_origin_main": 0
  },
  "files": {
-  "README-REVIEW-COPY.md": "a298a75eae4cb7e24d18da705e04d9fb4e4e3beee78923c608d4e328d97b1c35",
+  "README-REVIEW-COPY.md": "21070b219300d6fac325cf410e49222e837afcf3e3429e536ed517faac0590d3",
   "battle/battle.json": "99f6813ad8bd695763c3893b8f21b90d3ec9c9a338d8cb00e63d373a657c015d",
   "battle/chars_briar.battlesprites": "aa48c4f206609f8d0ac7cc8890c22e0fbcd627f96c4710edbbace05dfdb2ccb6",
   "battle/chars_rowan.battlesprites": "32c41c6f81719565b1c3ea26758aa4d4ec23840d7d773c91cfbe1bbbe4fa25e2",
