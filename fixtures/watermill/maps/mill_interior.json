@@ -15,6 +15,32 @@
   "width": 16,
   "height": 15,
   "$return_comment": "THREE RETURN DOORS, ONE PER PERIOD. A transition carries exactly one destination map id, so a shared interior cannot return to whichever period the player entered from. Each door is individually valid, which is what step 3 asks for; the general case is unresolved dependency D2.",
+  "$editor": {
+    "routes": [
+      {
+        "from": "spawn",
+        "to": "exit:watermill_i",
+        "requirement": "required"
+      },
+      {
+        "from": "spawn",
+        "to": "exit:watermill_ii",
+        "requirement": "required"
+      },
+      {
+        "from": "spawn",
+        "to": "exit:watermill_iii",
+        "requirement": "required"
+      },
+      {
+        "from": "entrance",
+        "to": "exit:watermill_i",
+        "requirement": "required",
+        "note": "whichever door you came in by, you can reach a way out"
+      }
+    ],
+    "$note": "The interior is not a period of anything, so it declares no `place` and no landmarks -- only the routes that must stay walkable. Route checks and period comparison are independent features and a map may use either without the other."
+  },
   "legend": {
     "K": "wall_brick",
     "f": "floor",

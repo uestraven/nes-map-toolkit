@@ -378,14 +378,28 @@ class EditorApp:
                               pathlib.Path(tree) / "maps" / target)
 
         # No precheck here: the author has ALREADY been shown the findings
-        # above and may have chosen to save anyway. Re-refusing in the export
-        # gate would make that choice unreachable. The compiler still gates.
+        # above and may have chosen to save anyway. Re-refusing in the
+        # validation gate would make that choice unreachable. The DESTRUCTIVE
+        # gate and the compiler still gate, and the destructive one asks --
+        # because a deleted region is not something the report pane can show
+        # the way it shows a blocked spawn.
         res = compiler.staged_export(write_fn, self.resource_root, self.engine)
+        if not res["ok"] and res.get("stage") == "destructive":
+            if not self.messagebox.askyesno(
+                    "This save deletes authored content",
+                    res["stderr"][:1500] + "\n\nSave anyway?"):
+                self.status.config(text="destructive save refused; the "
+                                        "previous export is intact")
+                self.refresh_report(result)
+                return
+            res = compiler.staged_export(write_fn, self.resource_root,
+                                         self.engine, allow_destructive=True)
         if not res["ok"]:
             self.messagebox.showerror(
-                "The engine refused this map -- nothing was written",
+                f"Refused at the {res.get('stage')} gate -- nothing was "
+                f"written",
                 compiler.first_error_line(res["stderr"])[:2000]
-                or "see the console")
+                or res["stderr"][:2000] or "see the console")
             self.refresh_report(result)
             return
         self.doc._saved_revision = self.doc.revision
@@ -490,14 +504,8 @@ class EditorApp:
         others = [m for m in self.maps if m["name"] != edited["name"]]
         merged = others + [edited]
         merged.sort(key=lambda m: m.get("id", 0))
-        result = validate.validate_set(merged, self.tileset, self.limits,
-                                       self.bank_bytes)
-        for place, group in sorted(periods.period_sets(merged).items()):
-            result["findings"] += periods.check_landmarks(
-                group, result["grids"], self.tileset)
-        result["errors"] = [f for f in result["findings"] if f.is_error]
-        result["ok"] = not result["errors"]
-        return result
+        return validate.validate_set(merged, self.tileset, self.limits,
+                                     self.bank_bytes)
 
     def refresh_report(self, result=None):
         result = result or self._validate_with(self.doc.map)

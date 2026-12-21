@@ -142,6 +142,13 @@ def to_tiled(m: dict, ts: dict) -> tuple:
             _prop("nesmap_palette", "int", m.get("palette", 0)),
             _prop("nesmap_legend", "string",
                   json.dumps(legend, ensure_ascii=True, sort_keys=False)),
+            # THE BASE REVISION, so a stale export can be refused on import.
+            # Without it the adapter can only check that the base has the right
+            # NAME, and a map edited in the editor after the export would be
+            # silently overwritten by whatever Tiled still held -- which is the
+            # same defect `nesmap.proposal` exists to prevent, reached by a
+            # different door. MAP-1 item 2.
+            _prop("nesmap_base_revision", "string", _revision(m)),
             _prop("nesmap_init_view", "string",
                   json.dumps(m.get("init_view") or [0, 0])),
         ],
@@ -170,6 +177,14 @@ def to_tiled(m: dict, ts: dict) -> tuple:
             f"a round trip through this adapter preserves it and an import "
             f"WITHOUT the base map would lose it"))
     return doc, losses
+
+
+def _revision(m: dict) -> str:
+    """The authored map's content revision. Imported lazily to keep
+    `nesmap.tiled` free of a cycle through `nesmap.document`."""
+    from . import document
+    return document.revision({k: v for k, v in m.items()
+                              if not k.startswith("_")})
 
 
 def _prop(name, ptype, value):
@@ -220,12 +235,24 @@ def write(doc: dict, path) -> pathlib.Path:
 
 # ------------------------------------------------------------- import ----
 
-def from_tiled(doc: dict, base: dict, ts: dict) -> tuple:
+def from_tiled(doc: dict, base: dict, ts: dict,
+               allow_stale_base: bool = False) -> tuple:
     """`(authored_map, losses)` -- the Tiled grid and objects onto a base map.
 
     `base` is the authored engine map this Tiled file was exported from. It
-    supplies every field Tiled cannot hold. Passing the wrong base is caught:
-    the `nesmap_map` property must name it.
+    supplies every field Tiled cannot hold.
+
+    TWO WAYS THE BASE CAN BE WRONG AND BOTH ARE REFUSED. The wrong MAP is
+    caught by `nesmap_map`. The right map at the wrong TIME is caught by
+    `nesmap_base_revision`: if the engine map has been edited since the export,
+    importing would silently discard those edits in favour of whatever Tiled
+    still held. A missing revision property means the file predates this check
+    and is treated as stale, because a file that cannot prove it is current
+    cannot be assumed to be.
+
+    `allow_stale_base=True` overrides it, for an author who has decided the
+    Tiled file is the newer truth. Like a forced proposal, that is a decision
+    with a name on it rather than a default.
     """
     from . import periods
     losses = []
@@ -242,6 +269,24 @@ def from_tiled(doc: dict, base: dict, ts: dict) -> tuple:
             f"this Tiled file was exported from map {claimed!r} but the base "
             f"map is {base.get('name')!r}. Importing it onto the wrong base "
             f"would graft one map's grid onto another's metadata")
+
+    if not allow_stale_base:
+        current = _revision(base)
+        exported_from = props.get("nesmap_base_revision")
+        if exported_from is None:
+            raise TiledError(
+                f"this Tiled file carries no `nesmap_base_revision`, so it "
+                f"cannot prove which revision of {base.get('name')!r} it was "
+                f"exported from. Re-export it, or import with the stale-base "
+                f"override if you are certain the Tiled file is newer")
+        if exported_from != current:
+            raise TiledError(
+                f"STALE BASE. This Tiled file was exported from revision "
+                f"{exported_from} of {base.get('name')!r}; the authored map is "
+                f"now at revision {current}. The engine map has been edited "
+                f"since the export, and importing would discard those edits. "
+                f"Re-export from the current map, or import with the "
+                f"stale-base override")
 
     layer = _the_tile_layer(doc)
     w, h = doc["width"], doc["height"]

@@ -36,7 +36,7 @@ def _rows_with(m, y, x0, text):
 CASES = [
     ("blocked spawn", "watermill_i", "BLOCKED_SPAWN",
      lambda m: m.update(spawn=[15, 5])),
-    ("unreachable required exit", "watermill_i", "UNREACHABLE_EXIT",
+    ("unreachable required exit", "watermill_i", "ROUTE_UNREACHABLE",
      lambda m: _rows_with(m, 12, 14, "W~~W")),
     ("missing destination", "watermill_ii", "MISSING_DESTINATION",
      lambda m: m["transitions"][0].update(to="mill_cellar")),

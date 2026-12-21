@@ -14,7 +14,7 @@ import pathlib
 import sys
 
 from . import (capacity, compiler, document, engineio, periods, proposal,
-               tiled, validate)
+               routes, tiled, validate)
 
 DEFAULT_ENGINE = "~/workplace/jrpg-engine"
 
@@ -105,12 +105,12 @@ def cmd_validate(args) -> int:
     eng = _engine(args)
     root, ts, maps = _load_tree(args)
     result = validate.validate_set(maps, ts, eng.limits(), eng.bank_bytes())
-    for place, group in sorted(periods.period_sets(maps).items()):
-        result["findings"] += periods.check_landmarks(
-            group, result["grids"], ts)
-    result["errors"] = [f for f in result["findings"] if f.is_error]
-    result["ok"] = not result["errors"]
-    print(validate.format_report(result))
+    print(validate.format_report(result, show_info=args.info))
+    if args.routes:
+        print()
+        print("-- declared routes --")
+        print(routes.format_route_table(
+            routes.route_table(maps, ts, result["grids"])))
     if args.compile:
         print()
         print("-- the engine's own compiler --")
@@ -244,7 +244,8 @@ def cmd_import_tiled(args) -> int:
         return 2
     base = by_name[base_name]
     try:
-        merged, losses = tiled.from_tiled(doc, base, ts)
+        merged, losses = tiled.from_tiled(doc, base, ts,
+                                          allow_stale_base=args.allow_stale_base)
     except tiled.TiledError as exc:
         print(f"REFUSED: {exc}", file=sys.stderr)
         return 1
@@ -255,7 +256,8 @@ def cmd_import_tiled(args) -> int:
 
     res = compiler.staged_export(
         write_fn, root, eng,
-        precheck=compiler.toolkit_precheck(ts, eng.limits(), eng.bank_bytes()))
+        precheck=compiler.toolkit_precheck(ts, eng.limits(), eng.bank_bytes()),
+        allow_destructive=args.allow_destructive)
     if not res["ok"]:
         print(f"REFUSED at the {res.get('stage')} gate; the resource tree is "
               f"UNCHANGED:", file=sys.stderr)
@@ -337,7 +339,8 @@ def cmd_apply(args) -> int:
 
     res = compiler.staged_export(
         write_fn, root, eng,
-        precheck=compiler.toolkit_precheck(ts, eng.limits(), eng.bank_bytes()))
+        precheck=compiler.toolkit_precheck(ts, eng.limits(), eng.bank_bytes()),
+        allow_destructive=args.allow_destructive)
     if not res["ok"]:
         print(f"\nREFUSED at the {res.get('stage')} gate; the resource tree is "
               f"UNCHANGED:", file=sys.stderr)
@@ -399,6 +402,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--compile", action="store_true",
                    help="also run the engine's compiler and cross-check")
     p.add_argument("--out", help="where to put generated artifacts")
+    p.add_argument("--routes", action="store_true",
+                   help="also print the declared-route table")
+    p.add_argument("--info", action="store_true",
+                   help="also print informational findings")
     p.set_defaults(fn=cmd_validate)
 
     p = with_root(sub.add_parser("compile", help="run the engine's compiler"))
@@ -421,6 +428,11 @@ def build_parser() -> argparse.ArgumentParser:
                                  help="Tiled JSON back onto its base map"))
     p.add_argument("--file", required=True)
     p.add_argument("--map", help="override the base map name")
+    p.add_argument("--allow-stale-base", action="store_true",
+                   help="import even though the authored map has changed since "
+                        "the export, discarding those edits")
+    p.add_argument("--allow-destructive", action="store_true",
+                   help="allow an edit that deletes authored content")
     p.set_defaults(fn=cmd_import_tiled)
 
     with_root(sub.add_parser("periods", help="compare periods of a place")
@@ -443,6 +455,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--file", required=True)
     p.add_argument("--force", action="store_true",
                    help="apply a STALE proposal over a newer revision")
+    p.add_argument("--allow-destructive", action="store_true",
+                   help="allow an edit that deletes authored content")
     p.set_defaults(fn=cmd_apply)
 
     p = with_root(sub.add_parser("render", help="maps as PPM images"))

@@ -1,0 +1,91 @@
+{
+  "script": "/local/home/paulcoh/workplace/nes-map-toolkit/harness/qualify_map1_edited.lua",
+  "declared_mode": "authentic",
+  "reported_mode": "authentic",
+  "args": [],
+  "exit_code": 0,
+  "exit_meaning": "all assertions passed",
+  "expected_exit": 0,
+  "ok": true,
+  "wall_clock_seconds": 5.3,
+  "timeouts": {
+    "mesen_seconds": 400,
+    "shell_seconds": 460,
+    "subprocess_seconds": 580
+  },
+  "rom": "/local/home/paulcoh/workplace/nes-map-toolkit/build/map1/integration/rom-edited/map1-edited.nes",
+  "rom_name": "m0-diagnostics",
+  "symbol_profile": "world",
+  "rom_sha256": "d25cdb499d0ed5e4822c9d012371aaf9ddb0528d7abf591abf2ba0cd2964ad53",
+  "emulator": "Mesen 2.1.1 (containerised, reference configuration)",
+  "evidence_class": "emulation-verified, authentic execution",
+  "meta": {
+    "mode": "authentic",
+    "frame_budget": "60000",
+    "period_i_row12_crossed": "4",
+    "period_i_row12_end": "17,12",
+    "period_ii_row12_blocked": "true",
+    "period_ii_row7_crossed": "4",
+    "period_ii_row7_end": "17,7",
+    "period_iii_row12_crossed": "4",
+    "period_iii_row12_end": "17,12",
+    "period_iii_row18_crossed": "4",
+    "period_iii_row18_end": "17,18",
+    "failures": "0",
+    "mode_final": "authentic",
+    "mutating_calls": "0",
+    "frames": "1354",
+    "checks": "25"
+  },
+  "report_lines": [
+    "PASS boots on Period I (got 0, want 0)",
+    "PASS spawns at the authored column (got 3, want 3)",
+    "PASS spawns at the authored row (got 12, want 12)",
+    "PASS period_i_row12: reached the west bank at row 12",
+    "PASS Period I still crosses all four river columns on row 12 -- the Period II edit did not reach it (got 4, want 4)",
+    "INFO screenshot map1-period-i-crossing: 3648 bytes PNG",
+    "PASS reached Period II with the map selector",
+    "PASS Period II is loaded (got 1, want 1)",
+    "PASS Period II spawns at the authored column (got 3, want 3)",
+    "PASS Period II spawns at the authored row (got 12, want 12)",
+    "PASS Period II: reached the west bank at the OLD bridge row",
+    "PASS Period II REFUSES the old row-12 crossing: the edit replaced it with water",
+    "PASS the player did not enter the river (got 13, want 13)",
+    "PASS and did not leave the row (got 12, want 12)",
+    "INFO screenshot map1-period-ii-old-row-blocked: 3525 bytes PNG",
+    "PASS period_ii_row7: reached the west bank at row 7",
+    "PASS Period II crosses all four river columns on row 7 -- the moved bridge carries on hardware (got 4, want 4)",
+    "INFO screenshot map1-period-ii-moved-crossing: 3504 bytes PNG",
+    "PASS reached Period III with the map selector",
+    "PASS Period III is loaded (got 2, want 2)",
+    "PASS period_iii_row12: reached the west bank at row 12",
+    "PASS Period III crosses on row 12 (got 4, want 4)",
+    "PASS period_iii_row18: reached the west bank at row 18",
+    "PASS Period III ALSO crosses on row 18 -- the ford the alternate-route analysis depends on is real terrain, not a declaration (got 4, want 4)",
+    "INFO screenshot map1-period-iii-ford: 3706 bytes PNG"
+  ],
+  "checks": 21,
+  "failures": [],
+  "blobs": {
+    "map1-period-i-crossing": {
+      "bytes": 3648,
+      "crc32": "9DACAAA1"
+    },
+    "map1-period-ii-moved-crossing": {
+      "bytes": 3504,
+      "crc32": "31C94260"
+    },
+    "map1-period-ii-old-row-blocked": {
+      "bytes": 3525,
+      "crc32": "C9AB5616"
+    },
+    "map1-period-iii-ford": {
+      "bytes": 3706,
+      "crc32": "A39F53C0"
+    }
+  },
+  "transport_problems": [],
+  "nvram_seeded_sha256": null,
+  "nvram_result_sha256": "9f1dcbc35c350d6027f98be0f5c8b43b42ca52b7604459c0c42be3aa88913d47",
+  "sram_channel": null
+}

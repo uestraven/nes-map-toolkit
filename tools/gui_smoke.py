@@ -28,9 +28,36 @@ import traceback
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
-from nesmap import art, compiler, document, editor, engineio, proposal
+from nesmap import art, compiler, document, editor, engineio, proposal, routes
 
 CELL = art.METATILE_PX * editor.CELL_SCALE
+
+
+class FakeBox:
+    """A scripted stand-in for `tkinter.messagebox`.
+
+    A real dialog blocks the event loop forever with nobody to click it, so a
+    driven session has to answer its own questions. Every call is RECORDED, so
+    the test can assert that the editor actually asked -- which is the point:
+    a destructive save that promoted without asking would otherwise look
+    exactly like one the user approved.
+    """
+
+    def __init__(self):
+        self.asked = []
+        self.errors = []
+        self.infos = []
+        self.answer = False
+
+    def askyesno(self, title, message):
+        self.asked.append((title, message))
+        return self.answer
+
+    def showerror(self, title, message):
+        self.errors.append((title, message))
+
+    def showinfo(self, title, message):
+        self.infos.append((title, message))
 
 
 class Smoke:
@@ -93,9 +120,25 @@ class Smoke:
         self.app.win.update()
 
 
+def validate_summary(result) -> str:
+    return "; ".join(str(f) for f in result["errors"][:3]) or "clean"
+
+
 def run(app, out, prop_path) -> Smoke:
     s = Smoke(app, out)
     doc = app.doc
+
+    # THE DIALOG STUB GOES IN FIRST, NOT HALFWAY THROUGH. A real
+    # `messagebox.askyesno` blocks Tk's event loop until somebody clicks it,
+    # and in a driven session nobody ever does -- the run just stops, with no
+    # error and no output. That is exactly what happened the first time this
+    # script reached `on_save` after the route checks arrived: moving the
+    # bridge without moving its landmark now breaks a declared route, the
+    # editor asked "save anyway?", and the container sat on the X socket until
+    # it was killed. Stubbing every dialog from the start makes an unexpected
+    # question a FAILED ASSERTION instead of a hang.
+    box = FakeBox()
+    app.messagebox = box
 
     s.check(app.win.winfo_exists(), "the editor window exists")
     s.check(app.canvas.winfo_width() > 1 or True,
@@ -173,8 +216,28 @@ def run(app, out, prop_path) -> Smoke:
             repr(doc.map["rows"][7][14:18]))
     s.check(s.shot("05-proposal-applied"), "captured the applied proposal")
 
+    # ---- the route check now objects, and it is RIGHT to -----------------
+    # The paint moved the bridge; the landmarks that name it did not move, so
+    # `spawn -> landmark:bridge_west` is a required route to a water tile.
+    mid = app._validate_with(doc.map)
+    s.check(not mid["ok"],
+            "a moved bridge with un-moved landmarks must refuse the export",
+            f"{len(mid['errors'])} error(s)")
+    s.check(any(f.code == "ROUTE_UNREACHABLE" for f in mid["errors"]),
+            "the refusal is the declared route, not something vaguer")
+    doc.set_landmark("bridge_west", (14, 7))
+    doc.set_landmark("bridge_east", (17, 7))
+    after = app._validate_with(doc.map)
+    s.check(after["ok"], "moving the landmarks with the terrain clears it",
+            validate_summary(after))
+
     # ---- save through the staged export, then reopen --------------------
+    box.asked.clear()
     app.on_save()
+    s.check(box.asked == [], "a clean save asks nothing",
+            f"{[t for t, _ in box.asked]}")
+    s.check(box.errors == [], "a clean save reports no error",
+            f"{[t for t, _ in box.errors]}")
     s.check(not doc.dirty, "the save cleared the dirty flag")
     saved = doc.revision
     app.on_reopen()
@@ -192,6 +255,46 @@ def run(app, out, prop_path) -> Smoke:
             "Period I still has its bridge on row 12",
             repr(app.doc.map["rows"][12][14:18]))
     s.check(s.shot("07-period-one"), "captured Period I")
+
+    # ---- MAP-1: the report pane carries routes and warnings -------------
+    app.open_map("watermill_iii")
+    app.on_validate()
+    text = app.report.get("1.0", "end")
+    s.check("LANDMARK_INCOMPLETE" in text,
+            "the report pane shows the period-local landmark warnings")
+    result = app._validate_with(app.doc.map)
+    rows = routes.route_table([engineio.strip_private(m) for m in app.maps],
+                              app.tileset, result["grids"])
+    gated = [r for r in rows if r["requirement"] == "gated"]
+    s.check(len(gated) == 1 and not gated[0]["reachable"],
+            "the gated loft route is closed as declared",
+            f"{len(gated)} gated route(s)")
+    s.check(result["ok"], "Period III validates with the gate declared")
+    s.check(s.shot("09-period-three-routes"), "captured Period III")
+
+    # ---- MAP-1: a destructive save asks, and NO leaves the file alone ---
+    box.asked.clear()
+    target = pathlib.Path(app.doc.path)
+    before_bytes = target.read_bytes()
+    # Shrink to 20 rows: still a legal map -- init_view [0,2] fits and the
+    # spawn at (3,12) survives -- so the DESTRUCTIVE gate is the only thing
+    # that can object, which is what this step is testing.
+    app.doc.set_field("height", 20)
+    app.doc.set_field("rows", app.doc.map["rows"][:20])
+    box.answer = False
+    app.on_save()
+    titles = [t for t, _ in box.asked]
+    s.check(any("deletes authored content" in t for t in titles),
+            "the editor ASKED before a destructive save", f"{titles}")
+    shrink = [m for t, m in box.asked if "deletes authored content" in t]
+    s.check(shrink and "SHRINK_DROPS_CELLS" in shrink[0],
+            "the dialog carries the actionable diagnostic")
+    s.check(target.read_bytes() == before_bytes,
+            "answering No left the previous export byte-identical")
+    s.check(app.doc.dirty, "the document is still dirty after a refused save")
+    while app.doc.can_undo:
+        app.on_undo()
+    s.check(not app.doc.dirty, "undone back to the saved state")
     return s
 
 

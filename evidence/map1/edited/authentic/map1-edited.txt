@@ -1,0 +1,25 @@
+PASS boots on Period I (got 0, want 0)
+PASS spawns at the authored column (got 3, want 3)
+PASS spawns at the authored row (got 12, want 12)
+PASS period_i_row12: reached the west bank at row 12
+PASS Period I still crosses all four river columns on row 12 -- the Period II edit did not reach it (got 4, want 4)
+INFO screenshot map1-period-i-crossing: 3648 bytes PNG
+PASS reached Period II with the map selector
+PASS Period II is loaded (got 1, want 1)
+PASS Period II spawns at the authored column (got 3, want 3)
+PASS Period II spawns at the authored row (got 12, want 12)
+PASS Period II: reached the west bank at the OLD bridge row
+PASS Period II REFUSES the old row-12 crossing: the edit replaced it with water
+PASS the player did not enter the river (got 13, want 13)
+PASS and did not leave the row (got 12, want 12)
+INFO screenshot map1-period-ii-old-row-blocked: 3525 bytes PNG
+PASS period_ii_row7: reached the west bank at row 7
+PASS Period II crosses all four river columns on row 7 -- the moved bridge carries on hardware (got 4, want 4)
+INFO screenshot map1-period-ii-moved-crossing: 3504 bytes PNG
+PASS reached Period III with the map selector
+PASS Period III is loaded (got 2, want 2)
+PASS period_iii_row12: reached the west bank at row 12
+PASS Period III crosses on row 12 (got 4, want 4)
+PASS period_iii_row18: reached the west bank at row 18
+PASS Period III ALSO crosses on row 18 -- the ford the alternate-route analysis depends on is real terrain, not a declaration (got 4, want 4)
+INFO screenshot map1-period-iii-ford: 3706 bytes PNG

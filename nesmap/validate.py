@@ -47,7 +47,12 @@ class Finding:
 
     def __init__(self, code, severity, map_name, cell, message, detail=None):
         self.code = code
-        self.severity = severity          # "error" | "warning"
+        # "error" refuses an export. "warning" is a design question the author
+        # should see -- an open gate, a drifted landmark. "info" is a reported
+        # observation that is never a problem, such as an optional route's
+        # verdict. Keeping the three apart is what lets a gated exit be stated
+        # rather than failed.
+        self.severity = severity          # "error" | "warning" | "info"
         self.map_name = map_name
         self.cell = cell                  # (x, y) in metatiles, or None
         self.message = message
@@ -332,43 +337,14 @@ def check_transitions(m: dict, ts: dict, by_name: dict, grids: dict) -> list:
     return out
 
 
-def check_reachability(m: dict, ts: dict, grid) -> list:
-    """UNREACHABLE REQUIRED EXIT: an exit the spawn cannot walk to.
-
-    A four-way flood from the spawn over walkable cells. Every transition
-    trigger must be in it. This is the check that catches a bridge removed in
-    one period and a door left on the far bank -- which is exactly the MAP-0
-    period-editing hazard, so it is not a theoretical check.
-    """
-    name, out = m.get("name", m.get("_name")), []
-    spawn, trans = m.get("spawn"), m.get("transitions") or []
-    if not trans or not spawn or not grid:
-        return out
-    sx, sy = spawn
-    if not walkable_at(ts, grid, sx, sy):
-        return out                   # BLOCKED_SPAWN already reported it
-    seen = {(sx, sy)}
-    queue = collections.deque([(sx, sy)])
-    while queue:
-        x, y = queue.popleft()
-        for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-            if (nx, ny) not in seen and walkable_at(ts, grid, nx, ny):
-                seen.add((nx, ny))
-                queue.append((nx, ny))
-    for i, t in enumerate(trans):
-        at = t.get("at")
-        if not at or len(at) != 2:
-            continue
-        ax, ay = at
-        if (ax, ay) not in seen:
-            out.append(Finding(
-                "UNREACHABLE_EXIT", "error", name, (ax, ay),
-                f"transition {i} to {t.get('to')!r} cannot be reached on foot "
-                f"from the spawn at ({sx},{sy}). {len(seen)} metatiles are "
-                f"reachable; this one is not",
-                {"destination": t.get("to"), "spawn": [sx, sy],
-                 "reachable_cells": len(seen)}))
-    return out
+#: MAP-0's `check_reachability` LIVED HERE AND IS DELETED, NOT DEPRECATED.
+#: It flooded from the spawn alone and required every transition trigger to be
+#: in the flood, which condemned a deliberately sealed exit as a broken route
+#: -- the defect MAP-1 D3 exists to fix. `nesmap.routes` subsumes it: with no
+#: declared routes it applies the same rule, widened to every entrance, and
+#: with declared routes the author says which exits are required and which are
+#: gated. Keeping both would have left two reachability authorities that could
+#: disagree, and the project has paid for a second definition six times.
 
 
 def check_npcs(m: dict, ts: dict, grid, limits: dict) -> list:
@@ -495,8 +471,14 @@ def check_map_ids(maps: list) -> list:
 # ----------------------------------------------------------- the whole set -
 
 def validate_set(maps: list, ts: dict, limits: dict,
-                 bank_bytes: int = 8192) -> dict:
-    """Every check over a whole resource tree. Reports; never raises."""
+                 bank_bytes: int = 8192, full: bool = True) -> dict:
+    """Every check over a whole resource tree. Reports; never raises.
+
+    `full=True` also runs the MAP-1 additions -- declared-route analysis and
+    period landmark comparison -- so one call is the whole gate and callers
+    cannot forget half of it. Four call sites had to remember to append the
+    landmark check by hand under MAP-0, and one of them did not.
+    """
     findings, grids = [], {}
     by_name = {m.get("name", m.get("_name")): m for m in maps}
 
@@ -513,16 +495,26 @@ def validate_set(maps: list, ts: dict, limits: dict,
         findings += check_npcs(m, ts, grid, limits)
         findings += check_per_map_budget(m, limits)
     for m in maps:
-        name = m.get("name", m.get("_name"))
         findings += check_transitions(m, ts, by_name, grids)
-        findings += check_reachability(m, ts, grids[name])
     findings += check_bank(maps, limits, bank_bytes)
 
-    errors = [f for f in findings if f.is_error]
+    if full:
+        # ROUTES REPLACE MAP-0's `check_reachability` RATHER THAN JOINING IT.
+        # Running both would report a deliberately gated exit twice, once as
+        # the design statement it is and once as the broken route D3 says it
+        # is not. `nesmap.routes` subsumes the old check: with no declared
+        # routes it applies the same rule, widened to entrances.
+        from . import periods, routes as routemod
+        findings += routemod.check_set(maps, ts, grids)
+        for _place, group in sorted(periods.period_sets(maps).items()):
+            findings += periods.check_landmarks(group, grids, ts)
+
+    errors = [f for f in findings if f.severity == "error"]
     return {
         "findings": findings,
         "errors": errors,
-        "warnings": [f for f in findings if not f.is_error],
+        "warnings": [f for f in findings if f.severity == "warning"],
+        "infos": [f for f in findings if f.severity == "info"],
         "ok": not errors,
         "grids": grids,
         "ledger": capacity.bank_ledger(maps, bank_bytes,
@@ -530,12 +522,17 @@ def validate_set(maps: list, ts: dict, limits: dict,
     }
 
 
-def format_report(result: dict) -> str:
+def format_report(result: dict, show_info: bool = False) -> str:
+    led = result["ledger"]
     if result["ok"]:
-        led = result["ledger"]
-        return (f"VALID: {len(result['ledger']['maps'])} maps, "
-                f"{led['used']} of {led['bank_bytes']} bank bytes, "
-                f"{led['free']} free")
-    lines = [f"REFUSED: {len(result['errors'])} error(s)"]
-    lines += [f"  {f}" for f in result["findings"]]
+        head = (f"VALID: {len(led['maps'])} maps, {led['used']} of "
+                f"{led['bank_bytes']} bank bytes, {led['free']} free")
+        extra = [f"  {f}" for f in result["warnings"]]
+        if show_info:
+            extra += [f"  {f}" for f in result["infos"]]
+        return "\n".join([head] + extra)
+    lines = [f"REFUSED: {len(result['errors'])} error(s), "
+             f"{len(result['warnings'])} warning(s)"]
+    lines += [f"  {f}" for f in result["findings"]
+              if show_info or f.severity != "info"]
     return "\n".join(lines)

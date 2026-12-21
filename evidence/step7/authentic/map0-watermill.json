@@ -16,7 +16,7 @@
   "rom": "/local/home/paulcoh/workplace/nes-map-toolkit/build/rom/map0-watermill.nes",
   "rom_name": "m0-diagnostics",
   "symbol_profile": "world",
-  "rom_sha256": "563e3e10b30b7e300aedd52323c418bb0d3436244003b74ed2fe91ebd35cc54d",
+  "rom_sha256": "180d8a002cd57e3f46a4378dd31e6ecb8fdb081851d93f43616e744a6e037fb3",
   "emulator": "Mesen 2.1.1 (containerised, reference configuration)",
   "evidence_class": "emulation-verified, authentic execution",
   "meta": {

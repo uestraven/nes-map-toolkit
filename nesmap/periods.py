@@ -179,7 +179,10 @@ def check_landmarks(group: list, grids: dict, tileset: dict = None) -> list:
             f"landmark {lid!r} is declared in "
             f"{len(cmp['maps']) - len(row['missing_in'])} of "
             f"{len(cmp['maps'])} periods of {cmp['place']!r}, missing in "
-            f"{', '.join(row['missing_in'])}. A landmark that is not in every "
-            f"period cannot be used to compare them",
+            f"{', '.join(row['missing_in'])}. It cannot be used to compare the "
+            f"periods. This is a WARNING and not an error because a landmark "
+            f"may legitimately be local to one period -- something that only "
+            f"exists then -- but a landmark present in most periods and absent "
+            f"from one is usually an omission",
             {"landmark": lid, "missing_in": row["missing_in"]}))
     return out

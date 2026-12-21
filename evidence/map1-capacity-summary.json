@@ -1,0 +1,90 @@
+{
+  "engine": {
+    "root": "/local/home/paulcoh/workplace/jrpg-engine",
+    "config": "/local/home/paulcoh/workplace/jrpg-engine/config/engine-demo.json",
+    "revision": "2e746a18a67477fde58863e6c1812efd7851c316",
+    "describe": "m2f5-complete-21-g2e746a1",
+    "branch": "m2f6-resonance",
+    "dirty": false,
+    "ahead_of_origin_main": 21
+  },
+  "bank_bytes": 8192,
+  "rows": [
+    {
+      "label": "baseline",
+      "maps": 6,
+      "toolkit_used": 6351,
+      "toolkit_free": 1841,
+      "map_table": 12,
+      "toolkit_ok": true,
+      "toolkit_excess": 0,
+      "compiler_ok": true,
+      "compiler_used": 6351,
+      "resmap": 6351,
+      "linked": true
+    },
+    {
+      "label": "pilot",
+      "maps": 4,
+      "toolkit_used": 2930,
+      "toolkit_free": 5262,
+      "map_table": 8,
+      "toolkit_ok": true,
+      "toolkit_excess": 0,
+      "compiler_ok": true,
+      "compiler_used": 2930,
+      "resmap": 2930,
+      "linked": true
+    },
+    {
+      "label": "exact",
+      "maps": 4,
+      "toolkit_used": 8192,
+      "toolkit_free": 0,
+      "map_table": 8,
+      "toolkit_ok": true,
+      "toolkit_excess": 0,
+      "compiler_ok": true,
+      "compiler_used": 8192,
+      "resmap": 8192,
+      "linked": true,
+      "link_error": ""
+    },
+    {
+      "label": "over_by_one",
+      "maps": 4,
+      "toolkit_used": 8193,
+      "toolkit_free": -1,
+      "map_table": 8,
+      "toolkit_ok": false,
+      "toolkit_excess": 1,
+      "compiler_ok": false,
+      "compiler_used": null,
+      "resmap": null,
+      "linked": null,
+      "compiler_error": "error: the compiled map set needs 8193 bytes and one PRG bank holds 8192. Map table 8 (2 bytes x 4 maps); per map, largest first: edge3 2047, edge0 2046, edge1 2046, edge2 2046. The largest is edge3 at 2047 (header 23 + row table 88 + tile data 1936 + transitions 0 + NPC records 0). Every individual map is inside the 8000-byte per-map budget -- it is the TOTAL that does not fit. Remove a map, shrink one, or introduce a second resource bank (which needs a runtime change: world_map_table carries no bank number)."
+    },
+    {
+      "label": "table_tips_it",
+      "maps": 4,
+      "toolkit_used": 8196,
+      "toolkit_free": -4,
+      "map_table": 8,
+      "toolkit_ok": false,
+      "toolkit_excess": 4,
+      "compiler_ok": false,
+      "compiler_used": null,
+      "resmap": null,
+      "linked": null,
+      "compiler_error": "error: the compiled map set needs 8196 bytes and one PRG bank holds 8192. Map table 8 (2 bytes x 4 maps); per map, largest first: edge0 2047, edge1 2047, edge2 2047, edge3 2047. The largest is edge0 at 2047 (header 23 + row table 88 + tile data 1936 + transitions 0 + NPC records 0). Every individual map is inside the 8000-byte per-map budget -- it is the TOTAL that does not fit. Remove a map, shrink one, or introduce a second resource bank (which needs a runtime change: world_map_table carries no bank number)."
+    }
+  ],
+  "baseline_free": 1841,
+  "combined_production_plus_pilot": 9281,
+  "combined_excess": 1089,
+  "three_real_period_maps": 2610,
+  "three_real_excess": 769,
+  "three_synthetic_32x24": 2721,
+  "three_synthetic_excess": 880,
+  "result": "PASS"
+}

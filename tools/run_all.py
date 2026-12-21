@@ -73,8 +73,13 @@ def main() -> int:
                       "--root", import_test, "--out", "build/roundtrip",
                       "--write"]))
 
-    steps.append(run("steps 3 and 6: the whole headless test suite",
+    steps.append(run("MAP-0 regression: the headless test suite",
                      [py, "tests/test_toolkit.py", "--engine", engine]))
+    steps.append(run("MAP-1: routes, destructive edits, stale bases, capacity",
+                     [py, "tests/test_map1.py", "--engine", engine]))
+    steps.append(run("MAP-1 item 4: the declared-route table",
+                     [py, "-m", "nesmap.cli", "--engine", engine, "validate",
+                      "--root", "fixtures/watermill", "--routes", "--info"]))
     steps.append(run("step 4: Tiled against the custom editor",
                      [py, "tools/run_step4_editor_comparison.py",
                       "--engine", engine]))
@@ -84,6 +89,11 @@ def main() -> int:
     steps.append(run("step 6: the six required rejections",
                      [py, "tools/run_step6_rejections.py",
                       "--engine", engine]))
+    steps.append(run("MAP-1 item 5: capacity boundaries against ld65",
+                     [py, "tools/run_map1_capacity.py", "--engine", engine]
+                     + ([] if (pathlib.Path.home()
+                               / ".local/cc65-2.19/bin/ca65").is_file()
+                        else ["--no-link"])))
     steps.append(run("render every fixture map",
                      [py, "-m", "nesmap.cli", "--engine", engine, "render",
                       "--root", "fixtures/watermill", "--out",
@@ -120,6 +130,17 @@ def main() -> int:
              "--out", ROOT / "evidence/step7", "--name", "map0-watermill",
              "--timeout", "300", "--keep-log"],
             cwd=engine))
+
+    if a.skip_mesen:
+        print("\nSKIPPED: the MAP-1 integration run (--skip-mesen)")
+    elif not shutil.which("docker") or not (
+            pathlib.Path.home() / ".local/cc65-2.19/bin/ca65").is_file():
+        print("\nSKIPPED: the MAP-1 integration run -- needs cc65 and docker")
+    else:
+        steps.append(run(
+            "MAP-1 item 6: an EDITED tree through the compiler, linker and "
+            "Mesen",
+            [py, "tools/run_map1_integration.py", "--engine", engine]))
 
     if a.skip_gui:
         print("\nSKIPPED: the editor smoke test (--skip-gui)")

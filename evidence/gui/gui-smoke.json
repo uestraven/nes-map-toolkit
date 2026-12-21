@@ -56,7 +56,7 @@
     {
       "step": "one undo took back the whole stroke",
       "ok": true,
-      "detail": "revision a2b157f91ac0f3e4"
+      "detail": "revision 6f0548dc17727c44"
     },
     {
       "step": "redo restored the stroke",
@@ -96,7 +96,7 @@
     {
       "step": "undone back to the saved revision",
       "ok": true,
-      "detail": "revision ac3de97e833600d4"
+      "detail": "revision 0d8b491eff716082"
     },
     {
       "step": "the proposal is CURRENT again once the hand edits are undone",
@@ -114,6 +114,31 @@
       "detail": ""
     },
     {
+      "step": "a moved bridge with un-moved landmarks must refuse the export",
+      "ok": true,
+      "detail": "1 error(s)"
+    },
+    {
+      "step": "the refusal is the declared route, not something vaguer",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "moving the landmarks with the terrain clears it",
+      "ok": true,
+      "detail": "clean"
+    },
+    {
+      "step": "a clean save asks nothing",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "step": "a clean save reports no error",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
       "step": "the save cleared the dirty flag",
       "ok": true,
       "detail": ""
@@ -121,7 +146,7 @@
     {
       "step": "reopen round-tripped the revision",
       "ok": true,
-      "detail": "514cd0fc3d19d8eb -> 514cd0fc3d19d8eb"
+      "detail": "13ac0ad577df629f -> 13ac0ad577df629f"
     },
     {
       "step": "the reopened map still has the moved bridge",
@@ -150,6 +175,51 @@
     },
     {
       "step": "captured Period I",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the report pane shows the period-local landmark warnings",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the gated loft route is closed as declared",
+      "ok": true,
+      "detail": "1 gated route(s)"
+    },
+    {
+      "step": "Period III validates with the gate declared",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "captured Period III",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the editor ASKED before a destructive save",
+      "ok": true,
+      "detail": "['This save deletes authored content']"
+    },
+    {
+      "step": "the dialog carries the actionable diagnostic",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "answering No left the previous export byte-identical",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the document is still dirty after a refused save",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "undone back to the saved state",
       "ok": true,
       "detail": ""
     }

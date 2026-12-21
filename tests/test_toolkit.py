@@ -226,12 +226,14 @@ def an_unreachable_required_exit_is_caught(ctx):
     """Remove the bridge and the mill door becomes unreachable on foot."""
     def mutate(m):
         rows = list(m["rows"])
-        rows[12] = rows[12][:14] + "WW~~"[0:0] + "W~~W" + rows[12][18:]
+        rows[12] = rows[12][:14] + "W~~W" + rows[12][18:]
         m["rows"] = rows
     result = _break(ctx, "watermill_i", mutate)
-    f = next(f for f in result["findings"] if f.code == "UNREACHABLE_EXIT")
-    eq(f.cell, (23, 11), "the exit that can no longer be reached")
-    ok("cannot be reached on foot" in f.message)
+    f = next(f for f in result["findings"] if f.code == "ROUTE_UNREACHABLE")
+    eq(f.cell, (23, 11), "the destination that can no longer be reached")
+    eq(f.detail["requirement"], "required")
+    eq(f.detail["start"], [3, 12], "the start must be named, not just the goal")
+    ok("cannot be walked" in f.message)
     ok(f.detail["reachable_cells"] > 0)
 
 
@@ -429,11 +431,15 @@ def the_three_periods_share_every_landmark(ctx):
     eq([m["name"] for m in group],
        ["watermill_i", "watermill_ii", "watermill_iii"], "period order")
     cmp = periods.compare_landmarks(group)
-    eq(cmp["incomplete"], [], "every landmark must be in every period")
-    eq(cmp["moved"], [], "the authored fixture starts with them agreeing")
     eq(sorted(cmp["shared"]),
        ["bridge_east", "bridge_west", "mill_door", "river_head",
-        "west_approach"])
+        "west_approach"], "the five landmarks every period carries")
+    eq(cmp["moved"], [], "the authored fixture starts with them agreeing")
+    # Period III alone carries the ford and the sealed loft, which exist only
+    # in that period. Reported as incomplete -- correctly -- and a warning
+    # rather than an error, because a period-local landmark is legitimate.
+    eq(sorted(cmp["incomplete"]), ["ford_south", "loft_door"],
+       "the two period-local landmarks")
 
 
 @test
@@ -444,7 +450,8 @@ def a_moved_landmark_is_reported_not_synchronised(ctx):
     group = periods.period_sets(maps)["watermill_village"]
     cmp = periods.compare_landmarks(group)
     eq(cmp["moved"], ["bridge_west"])
-    eq(cmp["incomplete"], [], "a moved landmark is still present")
+    ok("bridge_west" not in cmp["incomplete"],
+       "a moved landmark is still PRESENT, so it is not incomplete")
     one = next(m for m in maps if m["name"] == "watermill_i")
     eq(periods.landmarks(one)["bridge_west"], (14, 12),
        "nothing may be synchronised automatically")
@@ -457,9 +464,10 @@ def an_incomplete_landmark_warns(ctx):
     del two["$editor"]["landmarks"]["mill_door"]
     group = periods.period_sets(maps)["watermill_village"]
     findings = periods.check_landmarks(group, {})
-    f = next(f for f in findings if f.code == "LANDMARK_INCOMPLETE")
+    f = next(f for f in findings if f.code == "LANDMARK_INCOMPLETE"
+             and f.detail["landmark"] == "mill_door")
     eq(f.severity, "warning")
-    eq(f.detail["landmark"], "mill_door")
+    eq(f.detail["missing_in"], ["watermill_ii"])
 
 
 @test
@@ -853,7 +861,7 @@ def the_precheck_gate_catches_what_the_engine_does_not(ctx):
             precheck=compiler.toolkit_precheck(ctx.ts, ctx.limits, ctx.bank))
         ok(not res["ok"], "the toolkit gate must refuse it")
         eq(res["stage"], "precheck", "refused before the compiler ran")
-        ok("UNREACHABLE_EXIT" in res["stderr"], res["stderr"])
+        ok("ROUTE_UNREACHABLE" in res["stderr"], res["stderr"])
         eq(target.read_bytes(), keep, "the previous valid export must survive")
 
 

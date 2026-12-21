@@ -210,8 +210,37 @@ def cross_check_ledger(stdout: str, ledger: dict) -> dict:
 
 # ------------------------------------------------------- the safe export --
 
+def destructive_precheck(live_root, staged_root) -> tuple:
+    """`(ok, message)` -- would promoting the staged tree destroy authored work?
+
+    Compares map for map and then the sets, so a deleted or orphaned map is
+    caught as well as a shrink. A map present only in the staged tree is an
+    ADDITION and is never destructive.
+    """
+    from . import engineio, safety
+    try:
+        live = {m.get("name"): engineio.strip_private(m)
+                for m in engineio.resource_root_maps(live_root)}
+        staged = {m.get("name"): engineio.strip_private(m)
+                  for m in engineio.resource_root_maps(staged_root)}
+    except Exception as exc:
+        # A tree the reader cannot even open is a validation problem, not a
+        # destructive one. Let the next gate produce the real diagnosis.
+        return True, f"(destructive check skipped: {exc})"
+
+    findings = []
+    for name, before in live.items():
+        after = staged.get(name)
+        if after is not None:
+            findings += safety.check_map_edit(before, after)
+    findings += safety.check_set_edit(list(live.values()),
+                                      list(staged.values()))
+    return safety.refuse(findings)
+
+
 def staged_export(write_fn, resource_root, engine: EngineRef,
-                  scratch=None, precheck=None) -> dict:
+                  scratch=None, precheck=None,
+                  allow_destructive: bool = False) -> dict:
     """Write, check, compile and PROMOTE ONLY ON SUCCESS.
 
     `write_fn(root)` writes the whole resource tree into a throwaway copy. If
@@ -220,15 +249,21 @@ def staged_export(write_fn, resource_root, engine: EngineRef,
     valid export intact. A toolkit that wrote first and validated afterwards
     would destroy a good export on a bad edit.
 
-    TWO GATES, AND BOTH ARE NEEDED. The compiler is the authority on what the
-    ROM can hold, but it does not check everything an author cares about: it
-    accepts a map whose required exit cannot be reached on foot, which is the
-    exact hazard of editing one period of a place. So `precheck(staged_root)`
-    runs the toolkit's own validation on the staged tree FIRST and may refuse
-    on its own. Callers that genuinely want only the engine's opinion pass no
-    precheck and get the old behaviour.
+    THREE GATES, IN THIS ORDER, AND EACH ANSWERS A QUESTION THE NEXT CANNOT:
 
-    `precheck` returns `(ok, message)`.
+      1. DESTRUCTIVE -- "does this throw authored work away?" Needs the live
+         tree beside the staged one; a map can be valid and still have lost
+         two hundred painted cells. Skipped with `allow_destructive=True`,
+         which is a decision the caller records.
+      2. PRECHECK -- "is the result legal by the toolkit's rules?" The engine
+         accepts a map whose required exit cannot be walked to, which is the
+         exact hazard of editing one period of a place. Callers that want only
+         the engine's opinion pass no precheck.
+      3. THE COMPILER -- the authority on what the ROM can hold.
+
+    `precheck` returns `(ok, message)`. An override of gate 1 does NOT bypass
+    gates 2 and 3: assignment item 3 requires that an override cannot skip
+    export validation, and the ordering here is what enforces it.
 
     The resource tree is copied with symlinks PRESERVED, because the engine's
     own fixture trees symlink their shared art and copying through the links
@@ -242,6 +277,21 @@ def staged_export(write_fn, resource_root, engine: EngineRef,
         shutil.copytree(resource_root, staged, symlinks=True)
         write_fn(staged)
 
+        # ---- GATE 1: DESTRUCTIVE CHANGE, WHICH NEEDS BOTH STATES --------
+        # It runs FIRST and it runs here rather than in `precheck`, because it
+        # is the only check that cannot be answered from the staged tree alone:
+        # a resize that deleted two hundred painted cells leaves a map that is
+        # perfectly valid. Only the live tree beside it shows the loss.
+        if not allow_destructive:
+            ok, message = destructive_precheck(resource_root, staged)
+            if not ok:
+                return {"ok": False, "promoted": False, "stage": "destructive",
+                        "returncode": None, "stdout": "", "stderr": message,
+                        "staged_root": str(staged),
+                        "note": ("a destructive edit was refused; the live "
+                                 "resource tree was NOT modified")}
+
+        # ---- GATE 2: the toolkit's own validation -----------------------
         if precheck is not None:
             ok, message = precheck(staged)
             if not ok:
@@ -288,15 +338,15 @@ def toolkit_precheck(tileset, limits, bank_bytes):
     knowledge of export mechanics.
     """
     def check(staged_root):
-        from . import engineio, periods, validate
+        from . import engineio, validate
         maps = [engineio.strip_private(m)
                 for m in engineio.resource_root_maps(staged_root)]
+        # ONE CALL IS THE WHOLE GATE. Under MAP-0 each call site appended the
+        # landmark check by hand and the route check did not exist; MAP-1
+        # folded both into `validate_set(full=True)` so a caller cannot run
+        # half the gate by forgetting a line.
         result = validate.validate_set(maps, tileset, limits, bank_bytes)
-        for _place, group in sorted(periods.period_sets(maps).items()):
-            result["findings"] += periods.check_landmarks(
-                group, result["grids"], tileset)
-        errors = [f for f in result["findings"] if f.is_error]
-        if not errors:
+        if result["ok"]:
             return True, ""
-        return False, "\n".join(str(f) for f in errors)
+        return False, "\n".join(str(f) for f in result["errors"])
     return check

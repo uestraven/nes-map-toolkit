@@ -1,0 +1,36 @@
+PASS boots on map 0 (got 0, want 0)
+PASS spawns at the authored column (got 3, want 3)
+PASS spawns at the authored row (got 12, want 12)
+PASS background and sprite rendering are enabled
+INFO screenshot map0-boot: 2637 bytes PNG
+PASS walks east along the path to the west bank (got 14, want 14)
+PASS a step north from the bridge is BLOCKED by water
+PASS the player did not leave the bridge row (got 12, want 12)
+PASS a step south from the bridge is BLOCKED by water
+INFO screenshot map0-bridge-west: 3747 bytes PNG
+PASS crosses onto river column 15
+PASS stands on river column 15 (got 15, want 15)
+PASS crosses onto river column 16
+PASS stands on river column 16 (got 16, want 16)
+PASS crosses onto river column 17
+PASS stands on river column 17 (got 17, want 17)
+PASS reaches the east bank of the crossing (got 17, want 17)
+PASS crossed without leaving the bridge row (got 12, want 12)
+INFO screenshot map0-bridge-east: 3648 bytes PNG
+PASS the camera scrolled east of the origin
+PASS cam_x clamps at (32 - 16) * 16 = 256 (got 256, want 256)
+INFO screenshot map0-right-clamp: 2791 bytes PNG
+PASS cam_x clamps at the left edge (got 0, want 0)
+PASS stands on the path below the mill door (got 23, want 23)
+PASS stands on the path row (got 12, want 12)
+INFO screenshot map0-below-door: 2892 bytes PNG
+PASS stepping onto the door enters mill_interior (got 3, want 3)
+PASS arrives at the authored entry column (got 4, want 4)
+PASS arrives at the authored entry row (got 13, want 13)
+PASS rendering is on again after the transition
+INFO screenshot map0-interior: 3266 bytes PNG
+PASS the return door comes back to Period I (got 0, want 0)
+PASS returns to the authored return column (got 23, want 23)
+PASS returns to the authored return row (got 12, want 12)
+PASS rendering is on after the return
+INFO screenshot map0-returned: 2955 bytes PNG
