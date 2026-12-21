@@ -210,112 +210,108 @@ def cross_check_ledger(stdout: str, ledger: dict) -> dict:
 
 # ------------------------------------------------------- the safe export --
 
-def destructive_precheck(live_root, staged_root) -> tuple:
-    """`(ok, message)` -- would promoting the staged tree destroy authored work?
-
-    Compares map for map and then the sets, so a deleted or orphaned map is
-    caught as well as a shrink. A map present only in the staged tree is an
-    ADDITION and is never destructive.
-    """
-    from . import engineio, safety
+def _tileset_or_none(root):
+    """The tree's tileset, or None. A tree that cannot be read is the next
+    gate's problem, not this one's."""
+    from . import engineio
     try:
-        live = {m.get("name"): engineio.strip_private(m)
-                for m in engineio.resource_root_maps(live_root)}
-        staged = {m.get("name"): engineio.strip_private(m)
-                  for m in engineio.resource_root_maps(staged_root)}
-    except Exception as exc:
-        # A tree the reader cannot even open is a validation problem, not a
-        # destructive one. Let the next gate produce the real diagnosis.
-        return True, f"(destructive check skipped: {exc})"
-
-    findings = []
-    for name, before in live.items():
-        after = staged.get(name)
-        if after is not None:
-            findings += safety.check_map_edit(before, after)
-    findings += safety.check_set_edit(list(live.values()),
-                                      list(staged.values()))
-    return safety.refuse(findings)
+        return engineio.load_tileset(engineio.resource_root_tileset(root))
+    except Exception:
+        return None
 
 
-def staged_export(write_fn, resource_root, engine: EngineRef,
-                  scratch=None, precheck=None,
-                  allow_destructive: bool = False) -> dict:
-    """Write, check, compile and PROMOTE ONLY ON SUCCESS.
+def destructive_gate(live_root, allow_destructive: bool = False):
+    """`("destructive", fn)` -- would promoting throw authored work away?
 
-    `write_fn(root)` writes the whole resource tree into a throwaway copy. If
-    either gate refuses it, the copy is discarded and the live tree is
-    untouched -- which is what assignment step 6 means by keeping the previous
-    valid export intact. A toolkit that wrote first and validated afterwards
-    would destroy a good export on a bad edit.
-
-    THREE GATES, IN THIS ORDER, AND EACH ANSWERS A QUESTION THE NEXT CANNOT:
-
-      1. DESTRUCTIVE -- "does this throw authored work away?" Needs the live
-         tree beside the staged one; a map can be valid and still have lost
-         two hundred painted cells. Skipped with `allow_destructive=True`,
-         which is a decision the caller records.
-      2. PRECHECK -- "is the result legal by the toolkit's rules?" The engine
-         accepts a map whose required exit cannot be walked to, which is the
-         exact hazard of editing one period of a place. Callers that want only
-         the engine's opinion pass no precheck.
-      3. THE COMPILER -- the authority on what the ROM can hold.
-
-    `precheck` returns `(ok, message)`. An override of gate 1 does NOT bypass
-    gates 2 and 3: assignment item 3 requires that an override cannot skip
-    export validation, and the ordering here is what enforces it.
-
-    The resource tree is copied with symlinks PRESERVED, because the engine's
-    own fixture trees symlink their shared art and copying through the links
-    would create a second copy of every tile sheet.
+    The only gate that needs BOTH states: a map can be valid and still have
+    lost two hundred painted cells, because the compiler never saw the old one.
     """
-    resource_root = pathlib.Path(resource_root)
-    tmp = pathlib.Path(tempfile.mkdtemp(prefix="nesmap-export-",
-                                        dir=scratch))
-    try:
-        staged = tmp / resource_root.name
-        shutil.copytree(resource_root, staged, symlinks=True)
-        write_fn(staged)
+    def check(staged_root):
+        from . import engineio, safety
+        if allow_destructive:
+            return True, ""
+        try:
+            live = {m.get("name"): engineio.strip_private(m)
+                    for m in engineio.resource_root_maps(live_root)}
+            staged = {m.get("name"): engineio.strip_private(m)
+                      for m in engineio.resource_root_maps(staged_root)}
+        except Exception as exc:
+            # A tree the reader cannot open is a validation problem, not a
+            # destructive one. Let the next gate produce the real diagnosis.
+            return True, f"(destructive check skipped: {exc})"
+        live_ts = _tileset_or_none(live_root)
+        staged_ts = _tileset_or_none(staged_root)
+        findings = []
+        for name, before in live.items():
+            after = staged.get(name)
+            if after is not None:
+                findings += safety.check_map_edit(before, after,
+                                                  live_ts, staged_ts)
+        findings += safety.check_set_edit(list(live.values()),
+                                          list(staged.values()))
+        findings += safety.check_tileset_edit(live_root, staged_root)
+        return safety.refuse(findings)
+    return "destructive", check
 
-        # ---- GATE 1: DESTRUCTIVE CHANGE, WHICH NEEDS BOTH STATES --------
-        # It runs FIRST and it runs here rather than in `precheck`, because it
-        # is the only check that cannot be answered from the staged tree alone:
-        # a resize that deleted two hundred painted cells leaves a map that is
-        # perfectly valid. Only the live tree beside it shows the loss.
-        if not allow_destructive:
-            ok, message = destructive_precheck(resource_root, staged)
-            if not ok:
-                return {"ok": False, "promoted": False, "stage": "destructive",
-                        "returncode": None, "stdout": "", "stderr": message,
-                        "staged_root": str(staged),
-                        "note": ("a destructive edit was refused; the live "
-                                 "resource tree was NOT modified")}
 
-        # ---- GATE 2: the toolkit's own validation -----------------------
-        if precheck is not None:
-            ok, message = precheck(staged)
-            if not ok:
-                return {"ok": False, "promoted": False, "stage": "precheck",
-                        "returncode": None, "stdout": "", "stderr": message,
-                        "staged_root": str(staged),
-                        "note": ("the toolkit's own validation refused the "
-                                 "staged tree; the live resource tree was NOT "
-                                 "modified")}
+def validation_gate(engine: "EngineRef"):
+    """`("validation", fn)` -- the toolkit's own rules, over the STAGED tree.
 
-        result = compile_resources(engine, staged, tmp / "generated")
-        result["staged_root"] = str(staged)
-        result["stage"] = "compile"
-        if not result["ok"]:
-            result["promoted"] = False
-            result["note"] = ("the compiler refused the staged tree; the live "
-                              "resource tree was NOT modified")
-            return result
-        write_fn(resource_root)          # promote: the same writes, for real
-        result["promoted"] = True
-        result["hashes"] = hash_generated(tmp / "generated")
-        return result
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+    THE TILESET COMES FROM THE STAGED TREE, NOT THE LIVE ONE, and that is a
+    MAP-1 defect this fixes. `toolkit_precheck` closed over the live tileset,
+    so a staged map was validated against art it was not going to be compiled
+    with. Harmless while only maps were editable; wrong the moment MAP-2 let
+    the tileset be edited, because a metatile added in the same save would have
+    read as an unknown metatile.
+    """
+    limits, bank = engine.limits(), engine.bank_bytes()
+
+    def check(staged_root):
+        from . import art, engineio, validate
+        try:
+            ts = engineio.load_tileset(
+                engineio.resource_root_tileset(staged_root))
+            maps = [engineio.strip_private(m)
+                    for m in engineio.resource_root_maps(staged_root)]
+            tiles = art.parse_tile_sheet(
+                pathlib.Path(staged_root) / ts["tile_sheet"])
+        except Exception as exc:
+            return False, f"the staged tree cannot be read: {exc}"
+        result = validate.validate_set(maps, ts, limits, bank, tiles=tiles)
+        if result["ok"]:
+            return True, ""
+        # WARNINGS AND INFO NEVER REFUSE. An open gate or a drifted landmark is
+        # a design question the author should see, not a blocked save.
+        return False, "\n".join(str(f) for f in result["errors"])
+    return "validation", check
+
+
+def compiler_gate(engine: "EngineRef", out_dir=None):
+    """`("compiler", fn)` -- the engine's own asset compiler, the authority."""
+    def check(staged_root):
+        import tempfile as _tf
+        out = out_dir or pathlib.Path(_tf.mkdtemp(prefix="nesmap-gen-"))
+        res = compile_resources(engine, staged_root, out)
+        if res["ok"]:
+            return True, ""
+        return False, res["stderr"].strip() or "the compiler refused the tree"
+    return "compiler", check
+
+
+def default_gates(engine: "EngineRef", live_root,
+                  allow_destructive: bool = False) -> list:
+    """The three gates, in the order a refusal should be attributed in.
+
+    RETURNED AS A LIST RATHER THAN WIRED PER CALL SITE, because MAP-1's version
+    took the validation gate as an optional `precheck=` argument and both
+    editor call sites omitted it. The compiler accepts terrain that strands a
+    required exit, so omitting that gate let a broken route reach live
+    resources. A caller can no longer forget it: it is in the default set and
+    `allow_destructive` relaxes only the first gate.
+    """
+    return [destructive_gate(live_root, allow_destructive),
+            validation_gate(engine),
+            compiler_gate(engine)]
 
 
 def first_error_line(stderr: str) -> str:
@@ -323,30 +319,36 @@ def first_error_line(stderr: str) -> str:
 
     `gen_world_assets.py` emits advisory `note:` blocks on stderr before it
     refuses, so taking line one reports a note as though it were the failure.
+    A gate that is not the compiler has no `error:` prefix, and its whole
+    message is the diagnosis -- so the first line is returned unchanged.
     """
     lines = stderr.strip().splitlines()
     for line in lines:
         if line.startswith("error:"):
             return line
-    return lines[-1] if lines else "(no message)"
+    return lines[0] if lines else "(no message)"
 
 
-def toolkit_precheck(tileset, limits, bank_bytes):
-    """A `precheck` that runs `nesmap.validate` over the staged tree.
+def staged_export(write_fn, resource_root, engine: EngineRef, scratch=None,
+                  allow_destructive: bool = False,
+                  shared_policy: str = "refuse", label: str = "",
+                  fail_at=None, allow_source_drift: bool = False,
+                  gates=None) -> dict:
+    """Stage, gate and promote. THE one write path into a resource tree.
 
-    Built here rather than in `validate` so that module stays free of any
-    knowledge of export mechanics.
+    Delegates the mechanics to `nesmap.export` -- materialized staging, atomic
+    replacement, a journal and recovery -- and supplies the three gates. The
+    gate list is built HERE by default rather than passed in, because MAP-1 let
+    callers pass `precheck=` and two of them did not.
+
+    `allow_destructive` relaxes the FIRST gate only. There is no argument that
+    relaxes the validation gate: an invalid draft belongs outside live
+    resources, and `save_draft` is how the editor offers one.
     """
-    def check(staged_root):
-        from . import engineio, validate
-        maps = [engineio.strip_private(m)
-                for m in engineio.resource_root_maps(staged_root)]
-        # ONE CALL IS THE WHOLE GATE. Under MAP-0 each call site appended the
-        # landmark check by hand and the route check did not exist; MAP-1
-        # folded both into `validate_set(full=True)` so a caller cannot run
-        # half the gate by forgetting a line.
-        result = validate.validate_set(maps, tileset, limits, bank_bytes)
-        if result["ok"]:
-            return True, ""
-        return False, "\n".join(str(f) for f in result["errors"])
-    return check
+    from . import export
+    return export.stage_and_promote(
+        write_fn, resource_root,
+        gates if gates is not None
+        else default_gates(engine, resource_root, allow_destructive),
+        label=label, scratch=scratch, shared_policy=shared_policy,
+        fail_at=fail_at, allow_source_drift=allow_source_drift)

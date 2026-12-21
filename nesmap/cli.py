@@ -255,9 +255,8 @@ def cmd_import_tiled(args) -> int:
         engineio.save_map(merged, pathlib.Path(tree) / "maps" / target.name)
 
     res = compiler.staged_export(
-        write_fn, root, eng,
-        precheck=compiler.toolkit_precheck(ts, eng.limits(), eng.bank_bytes()),
-        allow_destructive=args.allow_destructive)
+        write_fn, root, eng, allow_destructive=args.allow_destructive,
+        label="import-tiled")
     if not res["ok"]:
         print(f"REFUSED at the {res.get('stage')} gate; the resource tree is "
               f"UNCHANGED:", file=sys.stderr)
@@ -338,9 +337,8 @@ def cmd_apply(args) -> int:
         engineio.save_map(doc.map, pathlib.Path(tree) / "maps" / target.name)
 
     res = compiler.staged_export(
-        write_fn, root, eng,
-        precheck=compiler.toolkit_precheck(ts, eng.limits(), eng.bank_bytes()),
-        allow_destructive=args.allow_destructive)
+        write_fn, root, eng, allow_destructive=args.allow_destructive,
+        label="apply-proposal")
     if not res["ok"]:
         print(f"\nREFUSED at the {res.get('stage')} gate; the resource tree is "
               f"UNCHANGED:", file=sys.stderr)

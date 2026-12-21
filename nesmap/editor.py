@@ -20,11 +20,12 @@ Ctrl-Z undoes, Ctrl-Y / Ctrl-Shift-Z redoes, Ctrl-S saves, Ctrl-R reopens.
 
 from __future__ import annotations
 
+import copy
 import pathlib
 import sys
 
-from . import (art, capacity, compiler, document, engineio, periods, proposal,
-               render, validate)
+from . import (art, capacity, compiler, document, engineio, export, periods,
+               proposal, render, shared, validate)
 
 CELL_SCALE = 2                     # screen pixels per NES pixel; 32 px a cell
 PALETTE_SCALE = 2
@@ -49,17 +50,28 @@ def _require_tk():
 class EditorApp:
     """One resource tree, one open map, one undo history."""
 
-    def __init__(self, root_tk, resource_root, engine, open_map=None):
+    def __init__(self, root_tk, resource_root, engine, open_map=None,
+                 draft_root=None):
         self.tk, self.ttk, self.filedialog, self.messagebox = _require_tk()
         self.win = root_tk
         self.resource_root = pathlib.Path(resource_root)
         self.engine = engine
         self.limits = engine.limits()
         self.bank_bytes = engine.bank_bytes()
+        # WHERE A REFUSED SAVE MAY GO, and it is NOT inside the resource tree:
+        # a draft dropped beside the maps would be compiled by the next build.
+        self.draft_root = pathlib.Path(
+            draft_root or self.resource_root.parent /
+            f"{self.resource_root.name}-drafts")
 
-        self.tileset = engineio.load_tileset(
-            engineio.resource_root_tileset(self.resource_root))
-        self.tiles = art.parse_tile_sheet(
+        self.tileset_path = engineio.resource_root_tileset(self.resource_root)
+        self.tileset = engineio.load_tileset(self.tileset_path)
+        self.tileset_rel = str(pathlib.Path(self.tileset_path)
+                               .relative_to(self.resource_root))
+        # A STRUCTURE-PRESERVING SHEET, not a {name: rows} dict. The authored
+        # sheet carries a licence header and section comments between the
+        # tiles, and a dict cannot put them back. See `art.TileSheet`.
+        self.sheet = art.TileSheet.load(
             self.resource_root / self.tileset["tile_sheet"])
         self.maps = engineio.resource_root_maps(self.resource_root)
         self.by_name = {m["name"]: m for m in self.maps}
@@ -70,9 +82,22 @@ class EditorApp:
         self.pending_proposal = None
         self._cell_images = {}            # metatile name -> PhotoImage
         self._painting = False
+        # ARTWORK DIRTINESS IS TRACKED SEPARATELY FROM THE MAP. A save must
+        # rewrite only what was edited: an untouched tile sheet has to come out
+        # byte-identical, and the promotion set is derived from what changed.
+        self.ts_dirty = False
+        self.art_dirty = False
+        self.legend_dirty = set()         # maps whose legend the art panel
+                                          # repointed, so one save carries them
+        self.art = None                   # the ArtPanel, built on demand
 
         self._build_ui()
         self.open_map(open_map or self.maps[0]["name"])
+
+    @property
+    def tiles(self) -> dict:
+        """`{name: rows}`, derived. One source of pixels, never two."""
+        return self.sheet.rows
 
     # ------------------------------------------------------------- UI ----
     def _build_ui(self):
@@ -96,6 +121,7 @@ class EditorApp:
                            ("Validate", self.on_validate),
                            ("Load proposal", self.on_load_proposal),
                            ("Apply proposal", self.on_apply_proposal),
+                           ("Tiles & metatiles", self.on_open_art),
                            ("Export PPM", self.on_export_ppm)):
             ttk.Button(bar, text=label, command=cmd).pack(side="left", padx=2)
 
@@ -355,35 +381,73 @@ class EditorApp:
         self.refresh_report()
         self.status.config(text=f"redo: {edit}" if edit else "nothing to redo")
 
-    def on_save(self):
-        """Validate, stage, compile, and only then promote.
+    def _write_fn(self):
+        """What a save writes into the staged tree.
 
-        An editor that wrote on Ctrl-S and reported the compiler's refusal
-        afterwards would have already replaced a good map with a bad one. This
-        one keeps the previous valid export intact by construction.
+        Maps AND the tileset AND the tile sheet, because MAP-2 lets all three
+        be edited and a compound edit is one save. `art_dirty` and `ts_dirty`
+        keep a save from rewriting artwork nobody touched -- an untouched
+        resource must come out byte-identical, which is also what keeps the
+        promotion set small.
         """
-        result = self._validate_with(self.doc.map)
-        if not result["ok"]:
-            if not self.messagebox.askyesno(
-                    "Validation failed",
-                    f"{len(result['errors'])} error(s). The engine will "
-                    f"refuse this map.\n\nSave anyway? The previous file stays "
-                    f"on disk until the compiler accepts the new one."):
-                self.refresh_report(result)
-                return
         target = pathlib.Path(self.doc.path).name
+        doc_map = self.doc.map
+        tileset = copy.deepcopy(self.tileset) if self.ts_dirty else None
+        sheet_text = self.sheet.dumps() if self.art_dirty else None
+        ts_rel = self.tileset_rel
+        sheet_rel = self.tileset["tile_sheet"]
+        # Maps whose LEGEND the art panel repointed. A local copy repoints one
+        # period's legend, and that map has to be in the same save or the tree
+        # is briefly inconsistent -- a legend entry naming a metatile the
+        # tileset does not have yet.
+        others = {name: copy.deepcopy(
+                      engineio.strip_private(self.by_name[name]))
+                  for name in sorted(self.legend_dirty)
+                  if name != self.doc.name}
 
         def write_fn(tree):
-            engineio.save_map(self.doc.map,
-                              pathlib.Path(tree) / "maps" / target)
+            tree = pathlib.Path(tree)
+            engineio.save_map(doc_map, tree / "maps" / target)
+            for name, m in others.items():
+                engineio.save_map(
+                    m, tree / "maps" /
+                    pathlib.Path(self.by_name[name]["_source_path"]).name)
+            if tileset is not None:
+                engineio.write_text_atomic(
+                    tree / ts_rel,
+                    engineio.dump_json(engineio.strip_private(tileset)))
+            if sheet_text is not None:
+                engineio.write_text_atomic(tree / sheet_rel, sheet_text)
+        return write_fn
 
-        # No precheck here: the author has ALREADY been shown the findings
-        # above and may have chosen to save anyway. Re-refusing in the
-        # validation gate would make that choice unreachable. The DESTRUCTIVE
-        # gate and the compiler still gate, and the destructive one asks --
-        # because a deleted region is not something the report pane can show
-        # the way it shows a blocked spawn.
-        res = compiler.staged_export(write_fn, self.resource_root, self.engine)
+    def on_save(self):
+        """Stage, gate, promote. THERE IS NO SAVE-ANYWAY PATH TO LIVE FILES.
+
+        MAP-1's version offered "Save anyway?" on a validation failure and then
+        called `staged_export` with no validation gate, so a map the engine
+        accepts but the toolkit refuses -- terrain that strands a required
+        exit -- reached live resources. MAP-2 R1 closes that:
+
+          * the gates are built by `compiler.default_gates` and cannot be
+            omitted by a call site;
+          * a DESTRUCTIVE confirmation authorises `allow_destructive` and
+            NOTHING ELSE, so the retry still faces validation and the compiler;
+          * a SHARED-ARTWORK confirmation chooses a local copy or a global
+            edit, and nothing else;
+          * a validation or compiler refusal has no override at all. The
+            author is offered a DRAFT outside live resources instead, which is
+            where an invalid draft belongs.
+        """
+        result = self._validate_with(self.doc.map)
+        if result["errors"]:
+            self._refused("validation", "\n".join(str(f) for f in
+                                                   result["errors"]), result)
+            return
+
+        res = compiler.staged_export(self._write_fn(), self.resource_root,
+                                     self.engine, label="editor save")
+
+        # ---- the destructive confirmation, which authorises ONE thing -----
         if not res["ok"] and res.get("stage") == "destructive":
             if not self.messagebox.askyesno(
                     "This save deletes authored content",
@@ -392,22 +456,134 @@ class EditorApp:
                                         "previous export is intact")
                 self.refresh_report(result)
                 return
-            res = compiler.staged_export(write_fn, self.resource_root,
-                                         self.engine, allow_destructive=True)
+            res = compiler.staged_export(
+                self._write_fn(), self.resource_root, self.engine,
+                allow_destructive=True, label="editor save (destructive)")
+
+        # ---- the shared-artwork confirmation: local copy or global edit ---
+        if not res["ok"] and res.get("stage") == "shared":
+            policy = self._ask_sharing(res)
+            if policy is None:
+                self.status.config(text="shared-artwork save cancelled; "
+                                        "nothing was written")
+                self.refresh_report(result)
+                return
+            res = compiler.staged_export(
+                self._write_fn(), self.resource_root, self.engine,
+                allow_destructive=False, shared_policy=policy,
+                label=f"editor save ({policy})")
+
         if not res["ok"]:
-            self.messagebox.showerror(
-                f"Refused at the {res.get('stage')} gate -- nothing was "
-                f"written",
-                compiler.first_error_line(res["stderr"])[:2000]
-                or res["stderr"][:2000] or "see the console")
-            self.refresh_report(result)
+            self._refused(res.get("stage"), res["stderr"], result)
             return
+
         self.doc._saved_revision = self.doc.revision
+        self.ts_dirty = False
+        self.art_dirty = False
+        self.legend_dirty.clear()
+        self._reload_tree()
+        self.refresh_report()
+        extra = ""
+        if res.get("global_edits"):
+            extra = f"; GLOBAL EDIT of {', '.join(res['global_edits'])}"
+        elif res.get("shared"):
+            extra = f"; localized {', '.join(res['shared'])}"
+        self.status.config(
+            text=f"saved {len(res.get('promoted_files') or [])} file(s); "
+                 f"gates passed; revision {self.doc.revision}{extra}")
+
+    def _refused(self, stage, message, result):
+        """Report a refusal, attribute it, and offer a DRAFT -- not an override."""
+        label = {"validation": "the toolkit's validator",
+                 "compiler": "the engine's asset compiler",
+                 "destructive": "the destructive-edit check",
+                 "shared": "the shared-artwork check",
+                 "source_drift": "the source-change check",
+                 "staging": "staging"}.get(stage, str(stage))
+        first = compiler.first_error_line(message) if message else ""
+        if self.messagebox.askyesno(
+                f"Refused by {label} -- nothing was written",
+                f"{first[:1200]}\n\n"
+                f"The live resources are unchanged and your edits are still "
+                f"open.\n\nSave a DRAFT copy outside the live resources?"):
+            self.on_save_draft()
+        else:
+            self.status.config(text=f"refused by {label}; live resources "
+                                    f"unchanged, edits retained")
+        self.refresh_report(result)
+
+    def _ask_sharing(self, res):
+        """`'localize'`, `'follow'` or None. Two questions, not one checkbox.
+
+        A global edit changes artwork other resource trees read, so it is never
+        reachable by accepting a single dialog -- the author has to decline the
+        local copy and then confirm the global edit by name.
+        """
+        shared = ", ".join(res.get("shared") or [])
+        if self.messagebox.askyesno(
+                "Shared artwork",
+                f"{res['stderr'][:1200]}\n\nMake a LOCAL COPY in this "
+                f"resource tree? ({shared})\n\nThe shared original is left "
+                f"untouched."):
+            return "localize"
+        if self.messagebox.askyesno(
+                "GLOBAL EDIT of shared artwork",
+                f"Write through to the shared original instead?\n\n{shared}"
+                f"\n\nThis changes the artwork for EVERY resource tree that "
+                f"links it, including the production game. There is no undo "
+                f"outside version control."):
+            return "follow"
+        return None
+
+    def on_save_draft(self):
+        """Write the whole edited tree to a clearly labelled draft directory.
+
+        THE ONLY PLACE AN INVALID TREE MAY BE WRITTEN. Assignment R1: an
+        invalid draft is allowed outside live resources and must be clearly
+        labelled. The draft carries a README saying what it is and why it did
+        not pass, so a draft found later is not mistaken for a resource tree.
+        """
+        out = pathlib.Path(self.draft_root) / (
+            f"{self.doc.name}-{self.doc.revision}")
+        try:
+            export.materialize(self.resource_root, out)
+            self._write_fn()(out)
+            result = self._validate_with(self.doc.map)
+            (out / "DRAFT-NOT-A-RESOURCE-TREE.md").write_text(
+                f"# DRAFT -- NOT A RESOURCE TREE\n\n"
+                f"Written by the NES Map Toolkit editor because a save was "
+                f"REFUSED.\n\n"
+                f"* map: `{self.doc.name}`\n"
+                f"* revision: `{self.doc.revision}`\n"
+                f"* source tree: `{self.resource_root}`\n\n"
+                f"## Why it was refused\n\n"
+                + "".join(f"* {f}\n" for f in result["errors"])
+                + "\n**Do not compile or ship this tree.** It exists so the "
+                  "edits are not lost while they are corrected. Fix the errors "
+                  "in the editor and save to the live tree; then delete this "
+                  "directory.\n")
+        except Exception as exc:
+            self.messagebox.showerror("Could not write the draft", str(exc))
+            return
+        self.messagebox.showinfo(
+            "Draft written",
+            f"{out}\n\nLabelled DRAFT-NOT-A-RESOURCE-TREE.md. The live "
+            f"resources are unchanged.")
+        self.status.config(text=f"draft written to {out}")
+
+    def _reload_tree(self):
         self.maps = engineio.resource_root_maps(self.resource_root)
         self.by_name = {m["name"]: m for m in self.maps}
-        self.refresh_report()
-        self.status.config(text=f"saved {target}; compiled clean; revision "
-                                f"{self.doc.revision}")
+        self.tileset_path = engineio.resource_root_tileset(self.resource_root)
+        self.tileset = engineio.load_tileset(self.tileset_path)
+        self.tileset_rel = str(pathlib.Path(self.tileset_path)
+                               .relative_to(self.resource_root))
+        self.sheet = art.TileSheet.load(
+            self.resource_root / self.tileset["tile_sheet"])
+        self._cell_images.clear()
+        if self.art is not None and self.art.win.winfo_exists():
+            self.art.sheet = self.sheet      # ONE sheet object, shared
+            self.art.refresh()
 
     def on_reopen(self):
         if self.doc.dirty and not self._confirm_discard():
@@ -422,6 +598,15 @@ class EditorApp:
 
     def on_validate(self):
         self.refresh_report(self._validate_with(self.doc.map))
+
+    def on_open_art(self):
+        """Open the pixel and metatile editor beside the map, not over it."""
+        from . import artpanel
+        if self.art is not None and self.art.win.winfo_exists():
+            self.art.win.lift()
+            return self.art
+        self.art = artpanel.ArtPanel(self)
+        return self.art
 
     def on_export_ppm(self):
         out = self.filedialog.asksaveasfilename(
@@ -505,7 +690,7 @@ class EditorApp:
         merged = others + [edited]
         merged.sort(key=lambda m: m.get("id", 0))
         return validate.validate_set(merged, self.tileset, self.limits,
-                                     self.bank_bytes)
+                                     self.bank_bytes, tiles=self.tiles)
 
     def refresh_report(self, result=None):
         result = result or self._validate_with(self.doc.map)

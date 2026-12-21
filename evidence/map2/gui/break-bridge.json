@@ -1,0 +1,31 @@
+{
+  "format": "nesmap-proposal/1",
+  "map": "watermill_i",
+  "base_revision": "982ec87fe2696089",
+  "created": "2026-12-21T07:34:43+00:00",
+  "author": "ai",
+  "summary": "remove the bridge",
+  "rationale": "",
+  "cells": [
+    [
+      14,
+      12,
+      "W"
+    ],
+    [
+      15,
+      12,
+      "~"
+    ],
+    [
+      16,
+      12,
+      "~"
+    ],
+    [
+      17,
+      12,
+      "W"
+    ]
+  ]
+}

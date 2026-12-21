@@ -2,15 +2,19 @@
 
 Reusable map tooling for the `jrpg-engine` world format: a visual editor, a
 byte ledger, author-facing validation, declared required routes, period-aware
-map sets, an AI-proposal workflow with staleness detection, destructive-edit
-refusal, and a narrow Tiled interchange adapter.
+map sets, an indexed tile and metatile editor with shared-asset analysis, an
+AI-proposal workflow with staleness detection, destructive-edit refusal,
+transactional saves with recovery, and a narrow Tiled interchange adapter.
 
 **No game content lives in this repository.** Every module reads the engine's
 authored resource format and knows nothing about any particular game's places,
-art or story. `fixtures/watermill/` is disposable test data, retained through
-MAP-1 as regression evidence, and is imported by no module.
+art or story. `fixtures/watermill/` and `fixtures/watermill-art/` are disposable
+test data, retained as regression evidence, and are imported by no module. The
+art fixture's provisional artwork is original and implies no production art
+decision.
 
-Reports: **[MAP-1 closure](docs/MAP1_REPORT.md)** ·
+Reports: **[MAP-2 closure](docs/MAP2_REPORT.md)** ·
+**[MAP-1 closure](docs/MAP1_REPORT.md)** ·
 **[Engine HQ capacity note](docs/MAP1_CAPACITY_NOTE.md)** ·
 **[MAP-0 decision package](docs/MAP0_DECISION_PACKAGE.md)** (retained).
 
@@ -32,6 +36,7 @@ Reports: **[MAP-1 closure](docs/MAP1_REPORT.md)** ·
 python3 tools/link_fixture.py --engine ~/workplace/jrpg-engine
 python3 tests/test_toolkit.py --engine ~/workplace/jrpg-engine   # 61, MAP-0
 python3 tests/test_map1.py    --engine ~/workplace/jrpg-engine   # 40, MAP-1
+python3 tests/test_map2.py    --engine ~/workplace/jrpg-engine   # 51, MAP-2
 ```
 
 The fixture borrows the engine's tileset, art, sprites, roster and battle
@@ -64,20 +69,39 @@ python3 -m nesmap.cli --engine <engine> <command> --root <resource tree>
 | `render` | maps as PNG or PPM, with changed cells outlined |
 | `edit` | the visual editor |
 
-Validation and proposals are read-only. `import-tiled` and `apply` write, and
-both go through the staged export: the tree is copied, written, then put
-through **three gates in order — destructive, validation, the engine compiler**
-— and promoted only if all three pass. A refused change leaves the previous
-valid export exactly as it was. `--allow-destructive` skips the first gate and
-**nothing else**; `--allow-stale-base` accepts a Tiled file exported from an
-older revision of its base map, discarding the newer edits.
+Validation and proposals are read-only. Everything that writes goes through
+`compiler.staged_export`, which **materializes** a copy of the tree (so no
+symlink can be written through), applies the writes there, puts it through
+**three gates in order — destructive, validation, the engine compiler** — and
+promotes **the exact validated bytes** only if all three pass, as a journalled
+transaction that `export.recover` can finish or undo.
+
+`--allow-destructive` relaxes the first gate and **nothing else**. There is no
+flag that relaxes validation: an invalid draft belongs outside the live
+resources, and the editor writes one, clearly labelled, instead.
+`--allow-stale-base` accepts a Tiled file exported from an older revision of
+its base map, discarding the newer edits.
+
+Writing a file the tree reaches through a **symlink** — shared artwork — is
+refused by default. The author chooses a **local copy** (replace the link with
+this tree's own file; the original untouched) or a **global edit** (write
+through, changing it for every tree that links it).
 
 ## The editor
 
 ```sh
 python3 -m nesmap.cli --engine ~/workplace/jrpg-engine edit \
-    --root fixtures/watermill --map watermill_ii
+    --root fixtures/watermill-art --map watermill_i
 ```
+
+Press **Tiles & metatiles** for the artwork window: an indexed 8×8 pencil,
+colour picker, fill, clear, undo/redo, grid toggle and a native-scale preview;
+the selected background palette with its universal backdrop named; a 16×16
+metatile assembled from four named quadrants with its palette, collision and
+terrain, shown beside its neighbourhood on the map; and, for every asset, which
+metatiles, map cells and periods share it, with an explicit **global edit** or
+**local copy** and the tile, metatile and CHR budgets shown separately from
+RESMAP.
 
 Left-click paints, drag paints a stroke as one undo step, right-click picks up
 the metatile under the cursor. `Ctrl-Z` undoes, `Ctrl-Y` redoes, `Ctrl-S`
@@ -93,7 +117,10 @@ cell. The left pane compares the periods of the open map's place.
 | `art` | tile sheets, NES palettes, metatiles as pixels, PPM and PNG |
 | `capacity` | the RESMAP byte ledger, mirrored from the engine's compiler |
 | `routes` | declared required routes: which cells must be walkable from which start, and which must NOT be yet |
-| `safety` | destructive-edit refusal — what replacing the old map with the new one would throw away |
+| `safety` | destructive-edit refusal — what replacing the old resources with the new ones would throw away |
+| `shared` | who uses each tile and metatile, the tile/metatile/CHR budgets, and local-copy variant plans |
+| `export` | materialized staging, atomic replacement, a journalled transaction and recovery |
+| `artpanel` | the Tk tile and metatile editor |
 | `validate` | author-facing checks that report every problem instead of raising on the first |
 | `document` | the editable map: edits, undo, redo, content revision |
 | `proposal` | AI-proposed changes, preview, and staleness against a content revision |

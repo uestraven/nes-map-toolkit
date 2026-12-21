@@ -825,7 +825,7 @@ def an_accepted_export_is_promoted(ctx):
 
 
 @test
-def the_precheck_gate_catches_what_the_engine_does_not(ctx):
+def the_validation_gate_catches_what_the_engine_does_not(ctx):
     """An unreachable required exit: the ENGINE ACCEPTS IT, the toolkit does not.
 
     This is the one case where the toolkit is stricter than the compiler, and
@@ -833,6 +833,11 @@ def the_precheck_gate_catches_what_the_engine_does_not(ctx):
     and a door on the far bank becomes unreachable. The engine compiles it
     happily. So the export gate must refuse it, and the previous valid export
     must survive.
+
+    MAP-2 R1: under MAP-1 the validation gate was an OPTIONAL `precheck=`
+    argument and both editor call sites omitted it, so this protection did not
+    reach the editor at all. The gates are now built by default and the
+    engine-only comparison is made by calling the compiler directly.
     """
     with tempfile.TemporaryDirectory() as tmp:
         live = pathlib.Path(tmp) / "live"
@@ -840,7 +845,7 @@ def the_precheck_gate_catches_what_the_engine_does_not(ctx):
         target = live / "maps" / "watermill_i.json"
         keep = target.read_bytes()
 
-        def write_fn(tree):
+        def break_bridge(tree):
             m = json.loads(target.read_text())
             rows = list(m["rows"])
             rows[12] = rows[12][:14] + "W~~W" + rows[12][18:]   # no bridge
@@ -848,19 +853,21 @@ def the_precheck_gate_catches_what_the_engine_does_not(ctx):
             engineio.save_map(m, pathlib.Path(tree) / "maps" /
                               "watermill_i.json")
 
+        # ---- what the ENGINE alone says, with no toolkit gate at all ----
         engine_only = pathlib.Path(tmp) / "engine-only"
         shutil.copytree(ctx.fixture, engine_only, symlinks=True)
-        res_engine = compiler.staged_export(write_fn, engine_only, ctx.engine)
-        ok(res_engine["ok"],
+        break_bridge(engine_only)
+        comp = compiler.compile_resources(ctx.engine, engine_only,
+                                         pathlib.Path(tmp) / "gen")
+        ok(comp["ok"],
            "the engine is expected to ACCEPT an unreachable exit; if it now "
-           "refuses, this finding is stale and the note in the decision "
-           "package must be corrected")
+           "refuses, this finding is stale and the MAP-1 report must be "
+           "corrected: " + comp["stderr"][:300])
 
-        res = compiler.staged_export(
-            write_fn, live, ctx.engine,
-            precheck=compiler.toolkit_precheck(ctx.ts, ctx.limits, ctx.bank))
+        # ---- what the export gate says ----------------------------------
+        res = compiler.staged_export(break_bridge, live, ctx.engine)
         ok(not res["ok"], "the toolkit gate must refuse it")
-        eq(res["stage"], "precheck", "refused before the compiler ran")
+        eq(res["stage"], "validation", "refused before the compiler ran")
         ok("ROUTE_UNREACHABLE" in res["stderr"], res["stderr"])
         eq(target.read_bytes(), keep, "the previous valid export must survive")
 

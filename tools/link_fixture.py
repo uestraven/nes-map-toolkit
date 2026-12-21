@@ -36,6 +36,17 @@ BORROWED = [
     ("battle", "battle"),
 ]
 
+#: The resources a tree borrows even when it owns its ARTWORK. The MAP-2 art
+#: fixture has its own tileset and tile sheet -- that is the whole point of it
+#: -- and still needs a sprite set, a roster and the battle directory, because
+#: the compiler validates the complete set before emitting one map byte.
+SHARED_ONLY = [
+    ("sprites/player.json", "sprites/player.json"),
+    ("sprites/player.sprites", "sprites/player.sprites"),
+    ("characters/roster.json", "characters/roster.json"),
+    ("battle", "battle"),
+]
+
 
 def main() -> int:
     ap = argparse.ArgumentParser()
@@ -46,6 +57,9 @@ def main() -> int:
                     help="the engine's authored resource tree")
     ap.add_argument("--relative", action="store_true",
                     help="write relative links, for a side-by-side checkout")
+    ap.add_argument("--only-shared", action="store_true",
+                    help="link only the sprite set, roster and battle "
+                         "resources, for a tree that owns its own artwork")
     a = ap.parse_args()
 
     engine = pathlib.Path(a.engine).expanduser().resolve()
@@ -59,7 +73,7 @@ def main() -> int:
               f"tools/make_watermill_fixture.py first", file=sys.stderr)
         return 2
 
-    for link_rel, src_rel in BORROWED:
+    for link_rel, src_rel in (SHARED_ONLY if a.only_shared else BORROWED):
         link = fixture / link_rel
         target = source / src_rel
         if not target.exists():

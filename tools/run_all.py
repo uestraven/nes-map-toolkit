@@ -77,6 +77,20 @@ def main() -> int:
                      [py, "tests/test_toolkit.py", "--engine", engine]))
     steps.append(run("MAP-1: routes, destructive edits, stale bases, capacity",
                      [py, "tests/test_map1.py", "--engine", engine]))
+    steps.append(run("regenerate the MAP-2 art fixture",
+                     [py, "-I", "tools/make_watermill_art.py",
+                      "--out", "fixtures/watermill-art",
+                      "--from", "fixtures/watermill"]))
+    steps.append(run("link the art fixture's borrowed resources",
+                     [py, "tools/link_fixture.py", "--engine", engine,
+                      "--fixture", "fixtures/watermill-art",
+                      "--only-shared"]))
+    steps.append(run("MAP-2: R1, R2 and the artwork workflow",
+                     [py, "tests/test_map2.py", "--engine", engine]))
+    steps.append(run("MAP-2 R2: failure injection and recovery",
+                     [py, "tools/run_map2_r2.py", "--engine", engine]))
+    steps.append(run("MAP-2 item 3: the shared riverbank demonstration",
+                     [py, "tools/run_map2_watermill.py", "--engine", engine]))
     steps.append(run("MAP-1 item 4: the declared-route table",
                      [py, "-m", "nesmap.cli", "--engine", engine, "validate",
                       "--root", "fixtures/watermill", "--routes", "--info"]))
@@ -131,6 +145,16 @@ def main() -> int:
              "--timeout", "300", "--keep-log"],
             cwd=engine))
 
+    if a.skip_mesen or a.skip_rom:
+        print("\nSKIPPED: the MAP-2 art ROM (--skip-mesen/--skip-rom)")
+    elif not shutil.which("docker") or not (
+            pathlib.Path.home() / ".local/cc65-2.19/bin/ca65").is_file():
+        print("\nSKIPPED: the MAP-2 art ROM -- needs cc65 and docker")
+    else:
+        steps.append(run(
+            "MAP-2 item 4: the edited art ROM, verified from PPU data",
+            [py, "tools/run_map2_rom.py", "--engine", engine]))
+
     if a.skip_mesen:
         print("\nSKIPPED: the MAP-1 integration run (--skip-mesen)")
     elif not shutil.which("docker") or not (
@@ -163,6 +187,10 @@ def main() -> int:
                              [py, "tools/gui_smoke.py", "--engine", engine,
                               "--root", "fixtures/watermill",
                               "--out", "evidence/gui"]))
+            steps.append(run("MAP-2: drive the editor for R1 and the art panel",
+                             [py, "tools/gui_map2.py", "--engine", engine,
+                              "--root", "fixtures/watermill-art",
+                              "--out", "evidence/map2/gui"]))
 
     print(f"\n{'=' * 74}\nsummary")
     failed = [s for s in steps if s["returncode"] != 0]

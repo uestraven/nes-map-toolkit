@@ -1,0 +1,314 @@
+{
+  "display": ":99",
+  "tk_version": "8.6",
+  "python": "3.10.12",
+  "steps": [
+    {
+      "step": "Period I is open",
+      "ok": true,
+      "detail": "watermill_i"
+    },
+    {
+      "step": "captured the art fixture",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the map is dirty after breaking the bridge",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the editor's own report already refuses it",
+      "ok": true,
+      "detail": "3 error(s)"
+    },
+    {
+      "step": "and names the stranded route",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "captured the refusal",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "EVERY LIVE HASH UNCHANGED after a save that accepted every dialog",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the unsaved edits are RETAINED, not discarded",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the painted cells are still there",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the refusal is attributed to the VALIDATOR",
+      "ok": true,
+      "detail": "[\"Refused by the toolkit's validator -- nothing was written\"]"
+    },
+    {
+      "step": "with the accurate diagnostic",
+      "ok": true,
+      "detail": "[ERROR ROUTE_UNREACHABLE] watermill_i cell (23,11): REQUIRED route from spawn (3,12) to landmark:mill_door (23,11) canno"
+    },
+    {
+      "step": "a labelled draft was offered and written",
+      "ok": true,
+      "detail": "['watermill_i-e89b706317753b48']"
+    },
+    {
+      "step": "and it is clearly labelled",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the label says why it was refused",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "and it is OUTSIDE the live resources",
+      "ok": true,
+      "detail": "/tmp/nesmap-map2-gui-qz5myxtn/drafts/watermill_i-e89b706317753b48"
+    },
+    {
+      "step": "the destructive dialog does NOT appear: validation refuses first",
+      "ok": true,
+      "detail": "[\"Refused by the toolkit's validator -- nothing was written\"]"
+    },
+    {
+      "step": "and the refusal is attributed to the validator",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "live hashes still unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "undone back to the saved state",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "a purely destructive save DOES ask",
+      "ok": true,
+      "detail": "['This save deletes authored content']"
+    },
+    {
+      "step": "and accepting it promotes, as asked",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the NPC removal landed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the promoted state is what reopens",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "and restoring it returns every live hash to the baseline",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the stale proposal was flagged",
+      "ok": true,
+      "detail": "['STALE PROPOSAL']"
+    },
+    {
+      "step": "accepting the override applied it, as asked",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "and the forced result still faced the whole gate",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "live hashes still unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "Period III with its sealed loft still validates",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "step": "the loft gate reports closed as declared",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "captured Period III",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "a clean save asks nothing",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "step": "the control save promoted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "and promoted ONLY the edited map",
+      "ok": true,
+      "detail": "['maps/watermill_ii.json']"
+    },
+    {
+      "step": "captured the successful control",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the art panel opened",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the riverbank tile is selected",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the panel shows the tile shared across all three periods",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "and the EFFECTIVE tile capacity, not the declared 256",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "with the RESMAP budget named as separate",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "captured the sharing report",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the shared tile was painted",
+      "ok": true,
+      "detail": "'22222222'"
+    },
+    {
+      "step": "the artwork is marked dirty",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "captured the global edit",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "undo restored the shared tile exactly",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "captured the undo",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the local copy was planned and applied",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the variant tile exists",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the variant metatile exists",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "Period III's legend points at the variant",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "watermill_i's legend is UNCHANGED",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "watermill_ii's legend is UNCHANGED",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "captured the variant",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the compound save was not refused",
+      "ok": true,
+      "detail": "asked=['This save deletes authored content'] errors=[] first=DESTRUCTIVE EDIT REFUSED -- nothing was written:\n  [ERROR LEGEND_REMAPPED] watermill_iii: legend entry 'W' was repointed from 'riverbank' to 'riverbank_weathered', which changes what 44 already-painte"
+    },
+    {
+      "step": "the artwork is saved",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the sheet was written: ['maps/watermill_iii.json', 'tiles/watermill.tiles', 'tilesets/watermill.json']",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "and the tileset",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "and Period III, whose legend was repointed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "and NOT Periods I and II",
+      "ok": true,
+      "detail": "['maps/watermill_iii.json', 'tiles/watermill.tiles', 'tilesets/watermill.json']"
+    },
+    {
+      "step": "captured the saved variant",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "the compound edit is ONE history entry",
+      "ok": true,
+      "detail": "['local copy bank_dry -> bank_dry_weathered for watermill_iii']"
+    }
+  ],
+  "failed": 0,
+  "result": "PASS"
+}

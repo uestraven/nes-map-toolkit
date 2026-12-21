@@ -1,0 +1,87 @@
+{
+  "script": "/local/home/paulcoh/workplace/nes-map-toolkit/harness/qualify_map2_art.lua",
+  "declared_mode": "authentic",
+  "reported_mode": "authentic",
+  "args": [
+    "TILES=bank_dry:10:ffffffffffffffffddbbde77dbb7dd6b,bank_dry_weathered:39:a56c994bb22da669a56c994bb22da669,grass_a:1:ffefffbefffbff7d0010004100040082,plank_l:12:007e007e007e007eff81ff81ff81ff81"
+  ],
+  "exit_code": 0,
+  "exit_meaning": "all assertions passed",
+  "expected_exit": 0,
+  "ok": true,
+  "wall_clock_seconds": 2.2,
+  "timeouts": {
+    "mesen_seconds": 300,
+    "shell_seconds": 360,
+    "subprocess_seconds": 480
+  },
+  "rom": "/local/home/paulcoh/workplace/nes-map-toolkit/build/map2/rom/build/map2-art.nes",
+  "rom_name": "m0-diagnostics",
+  "symbol_profile": "world",
+  "rom_sha256": "f9ab0fe0bc2d9da0663428494e090ff23f6ec27770ea32b1ba1a57145def4e71",
+  "emulator": "Mesen 2.1.1 (containerised, reference configuration)",
+  "evidence_class": "emulation-verified, authentic execution",
+  "meta": {
+    "mode": "authentic",
+    "frame_budget": "40000",
+    "ppu_tile_bank_dry": "ffffffffffffffffddbbde77dbb7dd6b",
+    "ppu_tile_bank_dry_weathered": "a56c994bb22da669a56c994bb22da669",
+    "ppu_tile_grass_a": "ffefffbefffbff7d0010004100040082",
+    "ppu_tile_plank_l": "007e007e007e007eff81ff81ff81ff81",
+    "ppu_tiles_compared": "4",
+    "water_blocks_north": "true",
+    "water_blocks_south": "true",
+    "failures": "0",
+    "mode_final": "authentic",
+    "mutating_calls": "0",
+    "frames": "441",
+    "checks": "21"
+  },
+  "report_lines": [
+    "PASS boots on Period I of the art fixture (got 0, want 0)",
+    "PASS spawns at the authored column (got 3, want 3)",
+    "PASS spawns at the authored row (got 12, want 12)",
+    "PASS background and sprite rendering are enabled",
+    "INFO screenshot map2-boot: 2936 bytes PNG",
+    "PASS PPU background tile 10 is the pattern the editor drew for 'bank_dry' (got ffffffffffffffffddbbde77dbb7dd6b, want ffffffffffffffffddbbde77dbb7dd6b)",
+    "PASS PPU background tile 39 is the pattern the editor drew for 'bank_dry_weathered' (got a56c994bb22da669a56c994bb22da669, want a56c994bb22da669a56c994bb22da669)",
+    "PASS PPU background tile 1 is the pattern the editor drew for 'grass_a' (got ffefffbefffbff7d0010004100040082, want ffefffbefffbff7d0010004100040082)",
+    "PASS PPU background tile 12 is the pattern the editor drew for 'plank_l' (got 007e007e007e007eff81ff81ff81ff81, want 007e007e007e007eff81ff81ff81ff81)",
+    "PASS at least one tile pattern was compared",
+    "PASS walks east along the dirt path to the west bank",
+    "INFO screenshot map2-west-bank: 4781 bytes PNG",
+    "PASS the wooden bridge carries the player across all four river columns (got 4, want 4)",
+    "PASS reaches the east bank (got 17, want 17)",
+    "PASS without leaving the bridge row (got 12, want 12)",
+    "INFO screenshot map2-bridge: 4873 bytes PNG",
+    "PASS standing on the bridge (got 12, want 12)",
+    "PASS a step north off the bridge is BLOCKED by the river",
+    "PASS a step south off the bridge is BLOCKED by the river",
+    "PASS the player never left the bridge row (got 12, want 12)",
+    "INFO screenshot map2-water-collision: 4744 bytes PNG"
+  ],
+  "checks": 17,
+  "failures": [],
+  "blobs": {
+    "map2-boot": {
+      "bytes": 2936,
+      "crc32": "94B2E83D"
+    },
+    "map2-bridge": {
+      "bytes": 4873,
+      "crc32": "FB467896"
+    },
+    "map2-water-collision": {
+      "bytes": 4744,
+      "crc32": "889F1490"
+    },
+    "map2-west-bank": {
+      "bytes": 4781,
+      "crc32": "A965C428"
+    }
+  },
+  "transport_problems": [],
+  "nvram_seeded_sha256": null,
+  "nvram_result_sha256": "9f1dcbc35c350d6027f98be0f5c8b43b42ca52b7604459c0c42be3aa88913d47",
+  "sram_channel": null
+}

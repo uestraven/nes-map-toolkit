@@ -27,6 +27,11 @@ from . import capacity
 # Mirrored from gen_world_assets.py at engine 2e746a1. See capacity.MIRRORED_FROM.
 TERRAIN_ALIASES = {"stone": "floor", "boundary": "structure"}
 COLLISION = {"open": 0, "solid": 1, "water": 2}
+TERRAIN = {"void": 0, "grass": 1, "path": 2, "forest": 3,
+           "water": 4, "structure": 5, "doorway": 6, "floor": 7}
+PALETTE_COUNT = 4
+PALETTE_SIZE = 4
+MAX_NES_COLOUR = 0x3F
 FACINGS = ("down", "up", "left", "right")
 BEHAVIOURS = ("still", "anim", "pace_h", "pace_v")
 MAX_TRANSITIONS_PER_MAP = 16
@@ -442,6 +447,169 @@ def check_bank(maps: list, limits: dict, bank_bytes: int) -> list:
          "ledger": led})]
 
 
+def check_tileset(ts: dict, tiles: dict, limits: dict) -> list:
+    """The tileset and its tile sheet, author-facing.
+
+    MIRRORS `gen_world_assets.validate_tileset`, which remains the authority.
+    MAP-2 needs these as findings rather than as a compiler traceback, because
+    the pixel editor has to refuse an over-capacity or dangling change while
+    the author is still holding the brush.
+
+    `tiles` is the parsed tile sheet: `{name: [8 rows of 8 chars]}`.
+    """
+    where = ts.get("name", "<tileset>")
+    out = []
+
+    if ts.get("version") != limits.get("tileset_format_version", 1):
+        out.append(Finding(
+            "TILESET_VERSION", "error", where, None,
+            f"tileset version is {ts.get('version')!r}; this engine revision "
+            f"implements version {limits.get('tileset_format_version', 1)}"))
+
+    # ---- palettes ------------------------------------------------------
+    palettes = ts.get("palettes") or []
+    if len(palettes) != PALETTE_COUNT:
+        out.append(Finding("PALETTE_COUNT", "error", where, None,
+                           f"{len(palettes)} palettes, the hardware has "
+                           f"exactly {PALETTE_COUNT} background palettes"))
+    backdrop = None
+    for i, pal in enumerate(palettes):
+        colours = pal.get("colours") or []
+        if len(colours) != PALETTE_SIZE:
+            out.append(Finding(
+                "PALETTE_SIZE", "error", where, None,
+                f"palette {i} ({pal.get('name')!r}) has {len(colours)} "
+                f"colours, expected {PALETTE_SIZE}"))
+            continue
+        for j, c in enumerate(colours):
+            try:
+                value = int(str(c), 16)
+            except ValueError:
+                out.append(Finding(
+                    "PALETTE_COLOUR", "error", where, None,
+                    f"palette {i} colour {j} is {c!r}, expected a hex NES "
+                    f"colour index"))
+                continue
+            if not 0 <= value <= MAX_NES_COLOUR:
+                out.append(Finding(
+                    "PALETTE_COLOUR", "error", where, None,
+                    f"palette {i} colour {j} is ${value:02X}; the NES "
+                    f"background palette only has "
+                    f"$00-${MAX_NES_COLOUR:02X}"))
+        # ---- THE UNIVERSAL COLOUR ----
+        # Real hardware has ONE backdrop shared by every background palette.
+        # Four different entry-0 values render as four copies of whichever was
+        # written last, so the pipeline refuses them.
+        if backdrop is None:
+            backdrop = str(colours[0]).upper()
+        elif str(colours[0]).upper() != backdrop:
+            out.append(Finding(
+                "UNIVERSAL_COLOUR", "error", where, None,
+                f"palette {i} entry 0 is {colours[0]!r} but palette 0 entry 0 "
+                f"is {backdrop!r}. Entry 0 is the UNIVERSAL BACKDROP and the "
+                f"hardware has only one of it: all four palettes must agree",
+                {"palette": i, "got": colours[0], "expected": backdrop}))
+
+    # ---- tiles ---------------------------------------------------------
+    tile_names = ts.get("tiles") or []
+    cap = limits.get("max_tiles_per_tileset", 256)
+    if not tile_names:
+        out.append(Finding("NO_TILES", "error", where, None, "no tiles listed"))
+    if len(tile_names) > cap:
+        out.append(Finding(
+            "TILE_CAPACITY", "error", where, None,
+            f"{len(tile_names)} tiles listed, the pattern table holds at most "
+            f"{cap}. Remove {len(tile_names) - cap}",
+            {"count": len(tile_names), "cap": cap}))
+    dupes = sorted({n for n in tile_names if tile_names.count(n) > 1})
+    if dupes:
+        out.append(Finding("TILE_DUPLICATE", "error", where, None,
+                           f"tile listed more than once: {', '.join(dupes)}",
+                           {"tiles": dupes}))
+    missing = [n for n in tile_names if n not in tiles]
+    if missing:
+        out.append(Finding(
+            "TILE_NOT_DRAWN", "error", where, None,
+            f"tile(s) listed but not defined in "
+            f"{ts.get('tile_sheet')!r}: {', '.join(missing)}",
+            {"tiles": missing}))
+
+    # Animation replacements are deliberately unlisted: listing one would
+    # consume an index and shift every tile above it.
+    anim = set()
+    for frame in ((ts.get("animation") or {}).get("frames") or []):
+        if isinstance(frame, dict):
+            anim.update(v for k, v in frame.items() if not k.startswith("$"))
+    unlisted = sorted(n for n in tiles
+                      if n not in tile_names and n not in anim)
+    if unlisted:
+        out.append(Finding(
+            "TILE_DRAWN_NOT_LISTED", "warning", where, None,
+            f"{len(unlisted)} tile(s) drawn but not listed, so not in the ROM "
+            f"and invisible on screen: {', '.join(unlisted)}",
+            {"tiles": unlisted}))
+
+    # ---- metatiles -----------------------------------------------------
+    metatiles = ts.get("metatiles") or []
+    mcap = limits.get("max_metatiles_per_tileset", 256)
+    if not metatiles:
+        out.append(Finding("NO_METATILES", "error", where, None,
+                           "no metatiles defined"))
+    if len(metatiles) > mcap:
+        out.append(Finding(
+            "METATILE_CAPACITY", "error", where, None,
+            f"{len(metatiles)} metatiles, the map format indexes at most "
+            f"{mcap}. Remove {len(metatiles) - mcap}",
+            {"count": len(metatiles), "cap": mcap}))
+    seen = set()
+    listed = set(tile_names)
+    for i, mt in enumerate(metatiles):
+        name = mt.get("name")
+        if not name:
+            out.append(Finding("METATILE_NAME", "error", where, None,
+                               f"metatile {i} has no name"))
+            continue
+        if name in seen:
+            out.append(Finding("METATILE_DUPLICATE", "error", where, None,
+                               f"duplicate metatile {name!r}"))
+        seen.add(name)
+        quad = mt.get("tiles") or []
+        if len(quad) != 4:
+            out.append(Finding(
+                "METATILE_QUADRANTS", "error", where, None,
+                f"metatile {name!r} lists {len(quad)} tiles, expected 4 "
+                f"(top-left, top-right, bottom-left, bottom-right)"))
+        for q, t in enumerate(quad):
+            if t not in listed:
+                out.append(Finding(
+                    "METATILE_DANGLING_TILE", "error", where, None,
+                    f"metatile {name!r} quadrant "
+                    f"{('tl', 'tr', 'bl', 'br')[q] if q < 4 else q} references "
+                    f"tile {t!r}, which the tileset does not list",
+                    {"metatile": name, "tile": t, "quadrant": q}))
+        pal = mt.get("palette")
+        if not isinstance(pal, int) or not 0 <= pal < PALETTE_COUNT:
+            out.append(Finding(
+                "METATILE_PALETTE", "error", where, None,
+                f"metatile {name!r} palette is {pal!r}, expected "
+                f"0-{PALETTE_COUNT - 1}"))
+        terrain = TERRAIN_ALIASES.get(mt.get("terrain"), mt.get("terrain"))
+        if terrain not in TERRAIN:
+            out.append(Finding(
+                "METATILE_TERRAIN", "error", where, None,
+                f"metatile {name!r} terrain is {mt.get('terrain')!r}; "
+                f"supported: "
+                f"{', '.join(sorted(set(TERRAIN) | set(TERRAIN_ALIASES)))}",
+                {"metatile": name, "terrain": mt.get("terrain")}))
+        if mt.get("collision") not in COLLISION:
+            out.append(Finding(
+                "METATILE_COLLISION", "error", where, None,
+                f"metatile {name!r} collision is {mt.get('collision')!r}; "
+                f"supported: {', '.join(sorted(COLLISION))}",
+                {"metatile": name, "collision": mt.get("collision")}))
+    return out
+
+
 def check_map_ids(maps: list) -> list:
     """Dense from zero, which the engine requires so the table can be indexed."""
     out, seen = [], {}
@@ -471,17 +639,26 @@ def check_map_ids(maps: list) -> list:
 # ----------------------------------------------------------- the whole set -
 
 def validate_set(maps: list, ts: dict, limits: dict,
-                 bank_bytes: int = 8192, full: bool = True) -> dict:
+                 bank_bytes: int = 8192, full: bool = True,
+                 tiles: dict = None) -> dict:
     """Every check over a whole resource tree. Reports; never raises.
 
     `full=True` also runs the MAP-1 additions -- declared-route analysis and
     period landmark comparison -- so one call is the whole gate and callers
     cannot forget half of it. Four call sites had to remember to append the
     landmark check by hand under MAP-0, and one of them did not.
+
+    `tiles` is the parsed tile sheet. When it is supplied the TILESET itself is
+    validated too -- palettes, the universal backdrop, tile and metatile
+    capacity, dangling quadrant references. MAP-2 supplies it from every write
+    path; it is optional only so a caller holding maps and no artwork can still
+    check the maps.
     """
     findings, grids = [], {}
     by_name = {m.get("name", m.get("_name")): m for m in maps}
 
+    if tiles is not None:
+        findings += check_tileset(ts, tiles, limits)
     findings += check_map_ids(maps)
     for m in maps:
         name = m.get("name", m.get("_name"))

@@ -459,8 +459,7 @@ def the_destructive_gate_leaves_the_previous_export_intact(ctx):
                               "watermill_i.json")
 
         res = compiler.staged_export(
-            write_fn, live, ctx.engine,
-            precheck=compiler.toolkit_precheck(ctx.ts, ctx.limits, ctx.bank))
+            write_fn, live, ctx.engine)
         ok(not res["ok"])
         eq(res["stage"], "destructive",
            "the destructive gate must run before validation and the compiler")
@@ -489,10 +488,10 @@ def an_override_cannot_bypass_export_validation(ctx):
 
         res = compiler.staged_export(
             write_fn, live, ctx.engine,
-            precheck=compiler.toolkit_precheck(ctx.ts, ctx.limits, ctx.bank),
             allow_destructive=True)
         ok(not res["ok"], "the override must not make an invalid map exportable")
-        eq(res["stage"], "precheck", "it is refused at the VALIDATION gate")
+        eq(res["stage"], "validation",
+           "it is refused at the VALIDATION gate, named as such")
         ok("SPAWN_OUTSIDE" in res["stderr"], res["stderr"])
         eq(target.read_bytes(), keep, "the live file must be untouched")
 
@@ -686,8 +685,7 @@ def an_accepted_edit_still_promotes(ctx):
                               "watermill_ii.json")
 
         res = compiler.staged_export(
-            write_fn, live, ctx.engine,
-            precheck=compiler.toolkit_precheck(ctx.ts, ctx.limits, ctx.bank))
+            write_fn, live, ctx.engine)
         ok(res["ok"], res["stderr"])
         ok(res["promoted"])
         eq(json.loads(target.read_text())["rows"][20][5], "T")

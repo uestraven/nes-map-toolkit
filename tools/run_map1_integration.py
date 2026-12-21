@@ -110,8 +110,7 @@ def main() -> int:
                           pathlib.Path(tree) / "maps" / "watermill_ii.json")
 
     res = compiler.staged_export(
-        write_fn, live, engine,
-        precheck=compiler.toolkit_precheck(ts, limits, bank))
+        write_fn, live, engine)
     if not res["ok"]:
         print(f"  REFUSED at the {res.get('stage')} gate:")
         print(res["stderr"][:1200], file=sys.stderr)

@@ -29,6 +29,7 @@ whitespace drift. See docs/MAP0_DECISION_PACKAGE.md section 2.
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 from typing import Any
 
@@ -54,6 +55,23 @@ def dump_json(obj: Any) -> str:
 def load_json(path: pathlib.Path) -> dict:
     """Parse, keeping key order and every key -- known or not."""
     return json.loads(pathlib.Path(path).read_text())
+
+
+def write_text_atomic(path, text: str) -> None:
+    """Replace a text file atomically, never writing through a symlink.
+
+    A path that IS a symlink is refused here rather than silently localized:
+    which of the two an author wants -- a local copy or a global edit on the
+    shared original -- is a decision `nesmap.export` makes them state.
+    """
+    from . import export
+    path = pathlib.Path(path)
+    if path.is_symlink():
+        raise LossError(
+            f"{path} is a symlink to {os.readlink(path)}. Writing it would "
+            f"change art that other resource trees read. Promote through "
+            f"`nesmap.export` and choose a local copy or a global edit")
+    export.atomic_write_bytes(path, text.encode())
 
 
 def check_semantic(original: Any, emitted_text: str) -> None:
@@ -168,8 +186,12 @@ def save_map(m: dict, path: pathlib.Path = None) -> dict:
     if m.get("_source_text") is not None:
         fidelity = format_fidelity(m["_source_text"], text)
 
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text)
+    # ATOMIC, NOT `write_text`. A truncating write leaves a zero-length map
+    # where a valid one was if it is interrupted between the truncate and the
+    # write -- and `write_text` also FOLLOWS A SYMLINK, so saving a map in a
+    # tree that links its resources would write straight through into whatever
+    # the link points at. MAP-2 R2.
+    write_text_atomic(target, text)
     return {"path": str(target), "bytes": len(text.encode()),
             "format_fidelity_vs_loaded": fidelity}
 
@@ -182,6 +204,23 @@ def load_tileset(path: pathlib.Path) -> dict:
     return ts
 
 
+def _recover_first(root) -> None:
+    """Finish or undo an interrupted promotion BEFORE anything reads the tree.
+
+    This is what makes "no mixed versions exposed to compilation" a fact rather
+    than a likelihood: the two functions below are how every consumer opens a
+    resource tree, and neither of them can see a half-promoted set.
+    """
+    from . import export
+    try:
+        export.recover(root)
+    except Exception:
+        # Recovery must never make a tree unreadable. A journal that cannot be
+        # resolved is reported by `export.recover` to whoever calls it
+        # directly; a reader just reads what is on disk.
+        pass
+
+
 def resource_root_tileset(root: pathlib.Path) -> pathlib.Path:
     """The ONE tileset of a resource tree.
 
@@ -190,6 +229,7 @@ def resource_root_tileset(root: pathlib.Path) -> pathlib.Path:
     this raises the same way rather than picking a winner.
     """
     root = pathlib.Path(root)
+    _recover_first(root)
     found = sorted((root / "tilesets").glob("*.json"))
     if len(found) != 1:
         raise LossError(
@@ -208,6 +248,7 @@ def resource_root_maps(root: pathlib.Path) -> list:
     with it would report a different map as map 0.
     """
     root = pathlib.Path(root)
+    _recover_first(root)
     paths = sorted((root / "maps").glob("*.json"), key=lambda p: p.stem)
     maps = [load_map(p) for p in paths]
     maps.sort(key=lambda m: m.get("id", -1))

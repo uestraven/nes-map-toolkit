@@ -75,21 +75,24 @@ class Smoke:
         if not ok:
             self.failed += 1
 
-    def shot(self, name):
-        """Capture the window through Tk itself, as a PPM.
+    def shot(self, name, window=None):
+        """Capture a window by its X id.
 
-        `xwd` would capture the whole root window including the window manager
-        there is not one of; a Tk-side capture is the widget tree as drawn.
+        `window` NAMES WHICH ONE. With no window manager under Xvfb, capturing
+        the main window while a Toplevel covers it returns solid black -- which
+        is how the first MAP-2 art-panel captures came out. Pass the Toplevel
+        to photograph the Toplevel.
         """
-        self.app.win.update_idletasks()
-        self.app.win.update()
+        win = window or self.app.win
+        win.update_idletasks()
+        win.update()
         path = self.out / f"{name}.png"
         try:
             # Tk's own postscript export does not cover a Canvas with images,
             # so the screen is grabbed with ImageMagick's `import` against the
             # window id, which is the whole point of running under Xvfb.
             import subprocess
-            wid = self.app.win.winfo_id()
+            wid = win.winfo_id()
             subprocess.run(["import", "-window", str(wid), str(path)],
                            check=True, capture_output=True, timeout=60)
             return path.is_file()

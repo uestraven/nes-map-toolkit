@@ -42,10 +42,13 @@ CASES = [
      lambda m: m["transitions"][0].update(to="mill_cellar")),
     ("invalid metatile", "watermill_iii", "INVALID_METATILE",
      lambda m: _rows_with(m, 3, 7, "Q")),
+    # GROWN, not rebuilt: the transitions and NPC records are kept so the
+    # DESTRUCTIVE gate has nothing to say and the refusal is attributable to
+    # the budget alone. An earlier version dropped them and was refused one
+    # gate earlier, which is correct behaviour and useless as evidence.
     ("oversized individual map", "watermill_i", "OVERSIZED_MAP",
      lambda m: m.update(width=120, height=80, rows=["." * 120] * 80,
-                        spawn=[1, 1], init_view=[0, 0], transitions=[],
-                        npcs=[])),
+                        spawn=[1, 1], init_view=[0, 0])),
 ]
 
 
@@ -124,17 +127,21 @@ def main() -> int:
             # compiler accepts and the toolkit refuses is a gap in the ENGINE's
             # validation, and the decision package needs to know which cases
             # those are rather than having them hidden behind a passing gate.
+            # THE ENGINE ALONE, by calling its compiler directly. Under MAP-1
+            # this used `staged_export` without a precheck; MAP-2 R1 made the
+            # gates mandatory, so an engine-only reading has to bypass the
+            # export path entirely rather than ask it to be lenient.
             engine_only = pathlib.Path(tmp) / "engine-only"
             shutil.copytree(fixture, engine_only, symlinks=True)
-            engine_res = compiler.staged_export(write_fn, engine_only, engine)
+            write_fn(engine_only)
+            engine_res = compiler.compile_resources(
+                engine, engine_only, pathlib.Path(tmp) / "engine-gen")
             print(f"  engine compiler alone: "
                   f"{'REFUSED' if not engine_res['ok'] else 'ACCEPTED'}")
             print(f"    "
                   f"{compiler.first_error_line(engine_res['stderr'])[:240]}")
 
-            res = compiler.staged_export(
-                write_fn, live, engine,
-                precheck=compiler.toolkit_precheck(ts, limits, bank))
+            res = compiler.staged_export(write_fn, live, engine)
             print(f"  toolkit-gated export: "
                   f"REFUSED at the {res.get('stage')} gate"
                   if not res["ok"] else "  toolkit-gated export: ACCEPTED")
@@ -191,8 +198,13 @@ def main() -> int:
             for m in aggregate_case(ts):
                 engineio.save_map(m, mdir / f"{m['name']}.json")
 
-        res = compiler.staged_export(write_big, live, engine)
-        print(f"  compiler: {'REFUSED' if not res['ok'] else 'ACCEPTED'}")
+        # Replacing the WHOLE map set is deliberately destructive, so the
+        # first gate is authorised here and the refusal must come from the
+        # second -- which is the thing this case is about.
+        res = compiler.staged_export(write_big, live, engine,
+                                     allow_destructive=True)
+        print(f"  export gate: {res.get('stage')} "
+              f"{'REFUSED' if not res['ok'] else 'ACCEPTED'}")
         print(f"    {compiler.first_error_line(res['stderr'])[:300]}")
         intact = all(p.read_bytes() == keep[p.name]
                      for p in (live / "maps").glob("*.json")) \

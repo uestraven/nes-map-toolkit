@@ -1,0 +1,77 @@
+{
+  "engine": {
+    "root": "/local/home/paulcoh/workplace/jrpg-engine",
+    "config": "/local/home/paulcoh/workplace/jrpg-engine/config/engine-demo.json",
+    "revision": "2e746a18a67477fde58863e6c1812efd7851c316",
+    "describe": "m2f5-complete-21-g2e746a1",
+    "branch": "m2f6-resonance",
+    "dirty": false,
+    "ahead_of_origin_main": 21
+  },
+  "tile": "bank_dry",
+  "shared_across": {
+    "watermill_village": [
+      1,
+      2,
+      3
+    ]
+  },
+  "global_edit_affected_maps": [
+    "watermill_i",
+    "watermill_ii",
+    "watermill_iii"
+  ],
+  "undo_restored_all_ten_artifacts": true,
+  "variant_plan": {
+    "new_tile": "bank_dry_weathered",
+    "new_metatiles": [
+      "riverbank_weathered"
+    ],
+    "repoints": [
+      {
+        "map": "watermill_iii",
+        "char": "W",
+        "from": "riverbank",
+        "to": "riverbank_weathered"
+      }
+    ],
+    "untouched": [
+      "watermill_i",
+      "watermill_ii"
+    ],
+    "cost": {
+      "tiles": 1,
+      "metatiles": 1
+    }
+  },
+  "variant_changed_files": [
+    "maps/watermill_iii.json",
+    "tiles/watermill.tiles",
+    "tilesets/watermill.json"
+  ],
+  "chr_binary_changed": true,
+  "legends_changed": {
+    "mill_interior": {},
+    "watermill_i": {},
+    "watermill_ii": {},
+    "watermill_iii": {
+      "W": [
+        "riverbank",
+        "riverbank_weathered"
+      ]
+    }
+  },
+  "decoded_patterns_identical": {
+    "mill_interior": true,
+    "watermill_i": true,
+    "watermill_ii": true,
+    "watermill_iii": false
+  },
+  "compiled_blocks_identical": {
+    "mill_interior": true,
+    "watermill_i": true,
+    "watermill_ii": true,
+    "watermill_iii": false
+  },
+  "result": "PASS"
+}

@@ -21,6 +21,8 @@ place and what to do instead.
 
 from __future__ import annotations
 
+import pathlib
+
 from .validate import Finding
 
 #: How much of a map's cells may change in one save before it is treated as a
@@ -61,8 +63,14 @@ def _background(m: dict) -> str:
 
 # ----------------------------------------------------------- one map ----
 
-def check_map_edit(before: dict, after: dict) -> list:
-    """Everything destructive about replacing `before` with `after`."""
+def check_map_edit(before: dict, after: dict, before_ts: dict = None,
+                   after_ts: dict = None) -> list:
+    """Everything destructive about replacing `before` with `after`.
+
+    `before_ts` / `after_ts` are the tilesets on each side. They are optional,
+    and supplying them is what lets a LEGEND REPOINT be judged properly: see
+    `LEGEND_REMAPPED` below.
+    """
     name = before.get("name") or after.get("name")
     out = []
 
@@ -117,19 +125,64 @@ def check_map_edit(before: dict, after: dict) -> list:
                 f"breaks, but the alias was part of the authored vocabulary",
                 {"char": ch, "metatile": lb[ch]}))
 
-    # ---- 3. a legend entry repointed, silently changing every user -----
+    # ---- 3. a legend entry repointed ------------------------------------
+    # AN APPEARANCE VARIANT IS NOT A SILENT REINTERPRETATION, and treating them
+    # alike made MAP-2's own local-copy workflow unusable: repointing Period
+    # III's `W` from `riverbank` to `riverbank_weathered` was refused as data
+    # loss, when the two metatiles differ only in which tile one quadrant names.
+    #
+    # The line drawn here is BEHAVIOUR. If the new metatile has the same
+    # collision class and the same terrain, the cells still behave exactly as
+    # they did and only their picture changed -- that is a variant, and it
+    # warns. If either changed, the cells now obstruct or carry the player
+    # differently without one row being touched, which is the hazard, and it
+    # is an error. With no tilesets supplied there is no way to tell, so the
+    # strict reading stands.
     for ch in sorted(set(lb) & set(la)):
-        if lb[ch] != la[ch]:
-            affected = sum(row.count(ch) for row in after.get("rows") or [])
+        if lb[ch] == la[ch]:
+            continue
+        affected = sum(row.count(ch) for row in after.get("rows") or [])
+        was_mt = _metatile(before_ts, lb[ch])
+        now_mt = _metatile(after_ts, la[ch])
+        same_behaviour = (
+            was_mt is not None and now_mt is not None
+            and was_mt.get("collision") == now_mt.get("collision")
+            and was_mt.get("terrain") == now_mt.get("terrain"))
+        if same_behaviour:
+            out.append(Finding(
+                "LEGEND_REVARIANTED", "warning", name, None,
+                f"legend entry {ch!r} was repointed from {lb[ch]!r} to "
+                f"{la[ch]!r}, changing how {affected} cell(s) LOOK. Collision "
+                f"({now_mt.get('collision')}) and terrain "
+                f"({now_mt.get('terrain')}) are unchanged, so nothing behaves "
+                f"differently -- this is an appearance variant",
+                {"char": ch, "was": lb[ch], "now": la[ch],
+                 "cells_affected": affected,
+                 "collision": now_mt.get("collision"),
+                 "terrain": now_mt.get("terrain")}))
+        else:
+            detail = {"char": ch, "was": lb[ch], "now": la[ch],
+                      "cells_affected": affected}
+            if was_mt is not None and now_mt is not None:
+                detail["collision"] = [was_mt.get("collision"),
+                                       now_mt.get("collision")]
+                detail["terrain"] = [was_mt.get("terrain"),
+                                     now_mt.get("terrain")]
+                why = (f" Collision goes {was_mt.get('collision')} -> "
+                       f"{now_mt.get('collision')} and terrain "
+                       f"{was_mt.get('terrain')} -> {now_mt.get('terrain')}, "
+                       f"so those cells now BEHAVE differently.")
+            else:
+                why = (" The tilesets were not supplied, so whether the "
+                       "behaviour changed cannot be established.")
             out.append(Finding(
                 "LEGEND_REMAPPED", "error", name, None,
                 f"legend entry {ch!r} was repointed from {lb[ch]!r} to "
                 f"{la[ch]!r}, which changes what {affected} already-painted "
-                f"cell(s) depict without touching one row. If you meant to "
-                f"change those cells, repaint them; if you meant to add a "
-                f"metatile, add a new legend character",
-                {"char": ch, "was": lb[ch], "now": la[ch],
-                 "cells_affected": affected}))
+                f"cell(s) mean without touching one row.{why} If you meant to "
+                f"change those cells, repaint them; if you meant a variant, "
+                f"keep the collision and terrain the same",
+                detail))
 
     # ---- 4. identity changes -------------------------------------------
     if before.get("name") != after.get("name"):
@@ -288,3 +341,181 @@ def format_findings(findings: list) -> str:
     if not findings:
         return "  no destructive change"
     return "\n".join(f"  {f}" for f in findings)
+
+
+# --------------------------------------------------- tileset and artwork --
+
+def _load_pair(root):
+    """`(tileset, tiles)` for a tree, or `None` if it cannot be read."""
+    from . import art, engineio
+    try:
+        ts = engineio.load_tileset(engineio.resource_root_tileset(root))
+        tiles = art.parse_tile_sheet(pathlib.Path(root) / ts["tile_sheet"])
+        return ts, tiles
+    except Exception:
+        return None
+
+
+def check_tileset_edit(live_root, staged_root) -> list:
+    """Destructive changes to the tileset and the tile sheet.
+
+    THE ARTWORK IS THE MOST SHARED THING IN THE TREE, which is why MAP-2's
+    assignment gates writes to it behind R1 and R2. One tile is referenced by
+    many metatiles; one metatile by many map cells across many periods. A
+    rename is a dangling reference, a deletion is every user of it broken, and
+    a REORDER changes the CHR index of every tile above it -- which breaks
+    nothing by itself, because metatiles name tiles, and still rewrites the
+    whole CHR binary.
+    """
+    live, staged = _load_pair(live_root), _load_pair(staged_root)
+    if live is None or staged is None:
+        return []
+    (ts_b, tiles_b), (ts_a, tiles_a) = live, staged
+    where = ts_b.get("name", "<tileset>")
+    out = []
+
+    if ts_b.get("name") != ts_a.get("name"):
+        out.append(Finding(
+            "TILESET_RENAMED", "error", where, None,
+            f"the tileset is renamed from {ts_b.get('name')!r} to "
+            f"{ts_a.get('name')!r}. Every map declares its tileset by name and "
+            f"the compiler refuses a map whose declaration disagrees",
+            {"was": ts_b.get("name"), "now": ts_a.get("name")}))
+    if ts_b.get("tile_sheet") != ts_a.get("tile_sheet"):
+        out.append(Finding(
+            "TILE_SHEET_REPOINTED", "error", where, None,
+            f"the tile sheet moves from {ts_b.get('tile_sheet')!r} to "
+            f"{ts_a.get('tile_sheet')!r}. The old sheet is left on disk and "
+            f"nothing reads it",
+            {"was": ts_b.get("tile_sheet"), "now": ts_a.get("tile_sheet")}))
+
+    # ---- tiles ---------------------------------------------------------
+    names_b = list(ts_b.get("tiles") or [])
+    names_a = list(ts_a.get("tiles") or [])
+    users = _tile_users(ts_a)
+    for name in [n for n in names_b if n not in names_a]:
+        by = users.get(name, [])
+        out.append(Finding(
+            "TILE_DELISTED", "error", where, None,
+            f"tile {name!r} is no longer listed"
+            + (f", and {len(by)} metatile(s) still use it: "
+               f"{', '.join(by)}" if by
+               else ". Nothing references it, but its CHR index is gone and "
+                    "every tile above it shifts down"),
+            {"tile": name, "used_by": by}))
+    for name in sorted(set(tiles_b) - set(tiles_a)):
+        out.append(Finding(
+            "TILE_ART_DELETED", "error", where, None,
+            f"the pixels of tile {name!r} are gone from the sheet. Artwork is "
+            f"not recoverable from the tileset, which only names it",
+            {"tile": name}))
+    kept = [n for n in names_b if n in names_a]
+    if [names_a.index(n) for n in kept] != sorted(names_a.index(n)
+                                                  for n in kept):
+        out.append(Finding(
+            "TILE_ORDER_CHANGED", "warning", where, None,
+            "the order of existing tiles changed. Metatiles name tiles rather "
+            "than index them, so nothing breaks -- but tile order IS the CHR "
+            "index, so the whole CHR binary and every tile index in the ROM "
+            "move",
+            {"before": names_b, "after": names_a}))
+
+    # ---- metatiles -----------------------------------------------------
+    mb = {mt.get("name"): mt for mt in (ts_b.get("metatiles") or [])}
+    ma = {mt.get("name"): mt for mt in (ts_a.get("metatiles") or [])}
+    cell_users = _metatile_users(live_root)
+    for name in sorted(set(mb) - set(ma)):
+        where_used = cell_users.get(name, {})
+        total = sum(where_used.values())
+        out.append(Finding(
+            "METATILE_DELETED", "error", where, None,
+            f"metatile {name!r} is gone"
+            + (f", and {total} map cell(s) still use it across "
+               f"{len(where_used)} map(s): "
+               + ", ".join(f"{m} x{n}" for m, n in sorted(where_used.items()))
+               if where_used
+               else ". No map cell uses it, but every metatile above it "
+                    "shifts index"),
+            {"metatile": name, "cells": where_used}))
+    order_b = [n for n in mb if n in ma]
+    if [list(ma).index(n) for n in order_b] != sorted(list(ma).index(n)
+                                                      for n in order_b):
+        out.append(Finding(
+            "METATILE_ORDER_CHANGED", "error", where, None,
+            "the order of existing metatiles changed. Metatile order IS the "
+            "index stored in every map cell, so reordering silently repaints "
+            "every map that uses them",
+            {"before": list(mb), "after": list(ma)}))
+    for name in sorted(set(mb) & set(ma)):
+        b, a = mb[name], ma[name]
+        if b.get("collision") != a.get("collision"):
+            where_used = cell_users.get(name, {})
+            out.append(Finding(
+                "METATILE_COLLISION_CHANGED", "warning", where, None,
+                f"metatile {name!r} collision changes from "
+                f"{b.get('collision')!r} to {a.get('collision')!r}, which "
+                f"changes where the player can walk in "
+                f"{len(where_used)} map(s). Every affected map is revalidated",
+                {"metatile": name, "was": b.get("collision"),
+                 "now": a.get("collision"), "maps": sorted(where_used)}))
+        lost = [k for k in b if k not in a]
+        if lost:
+            out.append(Finding(
+                "METATILE_FIELD_DROPPED", "error", where, None,
+                f"metatile {name!r} would lose field(s) "
+                f"{', '.join(repr(k) for k in lost)}. A field no tool "
+                f"recognises is still authored content",
+                {"metatile": name, "fields": lost}))
+
+    # ---- palettes and annotations --------------------------------------
+    pb, pa = ts_b.get("palettes") or [], ts_a.get("palettes") or []
+    if len(pa) < len(pb):
+        out.append(Finding(
+            "PALETTES_DROPPED", "error", where, None,
+            f"{len(pb) - len(pa)} palette(s) would be removed. The hardware "
+            f"has exactly four background palettes and metatiles index them"))
+    for key in sorted(k for k in ts_b if k not in ts_a):
+        out.append(Finding(
+            "TILESET_FIELD_DROPPED", "error", where, None,
+            f"tileset field {key!r} would be removed",
+            {"field": key}))
+    return out
+
+
+def _metatile(ts: dict, name: str):
+    if not ts:
+        return None
+    for mt in ts.get("metatiles") or []:
+        if mt.get("name") == name:
+            return mt
+    return None
+
+
+def _tile_users(ts: dict) -> dict:
+    """`{tile name: [metatiles using it]}`."""
+    out = {}
+    for mt in ts.get("metatiles") or []:
+        for t in mt.get("tiles") or []:
+            out.setdefault(t, [])
+            if mt.get("name") not in out[t]:
+                out[t].append(mt.get("name"))
+    return out
+
+
+def _metatile_users(root) -> dict:
+    """`{metatile name: {map name: cell count}}` across a whole tree."""
+    from . import engineio
+    out = {}
+    try:
+        maps = engineio.resource_root_maps(root)
+    except Exception:
+        return out
+    for m in maps:
+        legend = m.get("legend") or {}
+        for ch, mtname in legend.items():
+            n = sum(row.count(ch) for row in m.get("rows") or [])
+            if n:
+                out.setdefault(mtname, {})
+                out[mtname][m.get("name")] = \
+                    out[mtname].get(m.get("name"), 0) + n
+    return out

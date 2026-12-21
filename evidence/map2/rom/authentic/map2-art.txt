@@ -1,0 +1,21 @@
+PASS boots on Period I of the art fixture (got 0, want 0)
+PASS spawns at the authored column (got 3, want 3)
+PASS spawns at the authored row (got 12, want 12)
+PASS background and sprite rendering are enabled
+INFO screenshot map2-boot: 2936 bytes PNG
+PASS PPU background tile 10 is the pattern the editor drew for 'bank_dry' (got ffffffffffffffffddbbde77dbb7dd6b, want ffffffffffffffffddbbde77dbb7dd6b)
+PASS PPU background tile 39 is the pattern the editor drew for 'bank_dry_weathered' (got a56c994bb22da669a56c994bb22da669, want a56c994bb22da669a56c994bb22da669)
+PASS PPU background tile 1 is the pattern the editor drew for 'grass_a' (got ffefffbefffbff7d0010004100040082, want ffefffbefffbff7d0010004100040082)
+PASS PPU background tile 12 is the pattern the editor drew for 'plank_l' (got 007e007e007e007eff81ff81ff81ff81, want 007e007e007e007eff81ff81ff81ff81)
+PASS at least one tile pattern was compared
+PASS walks east along the dirt path to the west bank
+INFO screenshot map2-west-bank: 4781 bytes PNG
+PASS the wooden bridge carries the player across all four river columns (got 4, want 4)
+PASS reaches the east bank (got 17, want 17)
+PASS without leaving the bridge row (got 12, want 12)
+INFO screenshot map2-bridge: 4873 bytes PNG
+PASS standing on the bridge (got 12, want 12)
+PASS a step north off the bridge is BLOCKED by the river
+PASS a step south off the bridge is BLOCKED by the river
+PASS the player never left the bridge row (got 12, want 12)
+INFO screenshot map2-water-collision: 4744 bytes PNG

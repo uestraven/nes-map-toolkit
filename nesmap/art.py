@@ -109,7 +109,18 @@ def _finish(tiles: dict, name: str, rows: list, path) -> None:
 
 
 def format_tile_sheet(tiles: dict, header: str = "") -> str:
-    """Back to the authored text form, so painted art stays diff-reviewable."""
+    """A tile sheet from names and pixels alone -- NO SURROUNDING TEXT.
+
+    USE `TileSheet` INSTEAD FOR ANYTHING THAT EDITS AN AUTHORED FILE. The
+    engine's own sheet carries a 25-line licence-and-format header AND section
+    comments INTERLEAVED BETWEEN TILES (`# ---- terrain ---`), and this
+    function cannot reproduce them: it sees only `{name: rows}`. Re-emitting
+    `village.tiles` through it loses every interleaved comment, which is
+    authored content MAP-2 is required to preserve.
+
+    Kept because it is the right tool for a sheet being created from nothing,
+    which is what the Watermill art fixture does.
+    """
     out = []
     if header:
         out.extend("# " + l if l else "#" for l in header.splitlines())
@@ -119,6 +130,261 @@ def format_tile_sheet(tiles: dict, header: str = "") -> str:
         out.extend(rows)
         out.append("")
     return "\n".join(out).rstrip("\n") + "\n"
+
+
+def sheet_header(path) -> str:
+    """The leading comment block of a sheet, without its `# ` prefixes."""
+    out = []
+    for raw in pathlib.Path(path).read_text().splitlines():
+        line = raw.strip()
+        if line.startswith("tile "):
+            break
+        if line.startswith("#"):
+            out.append(line[1:].lstrip() if len(line) > 1 else "")
+        elif not line:
+            out.append("")
+    return "\n".join(out).strip("\n")
+
+
+class TileSheet:
+    """An authored tile sheet that survives being edited.
+
+    THE WHOLE POINT IS THE TEXT AROUND THE TILES. The authored sheet is a
+    reviewable document: a header explaining the format and the provenance, and
+    section comments grouping the tiles. `{name: rows}` throws all of it away,
+    so this class keeps the FILE'S OWN LINES and splices edits into them. An
+    untouched sheet re-emits byte-identically -- asserted by a test against the
+    engine's own `village.tiles` -- and an edited one produces the smallest
+    diff that expresses the edit.
+
+    `rows` is the editable view: `{name: [8 strings of 8 chars]}`. Mutating it
+    does nothing; call `set_tile`.
+    """
+
+    __slots__ = ("lines", "_index", "path", "_source")
+
+    def __init__(self, lines, index, path=None, source=None):
+        self.lines = lines
+        self._index = index        # {name: (header_line, first_row_line)}
+        self.path = path
+        self._source = source
+
+    # ------------------------------------------------------------ load --
+    @classmethod
+    def load(cls, path):
+        path = pathlib.Path(path)
+        text = path.read_text()
+        return cls.loads(text, path)
+
+    @classmethod
+    def loads(cls, text: str, path=None) -> "TileSheet":
+        lines = text.split("\n")
+        if lines and lines[-1] == "":
+            lines = lines[:-1]      # the trailing newline, restored on dump
+        index, name, rows_at, count = {}, None, None, 0
+        for i, raw in enumerate(lines):
+            line = raw.strip()
+            if line.startswith("tile "):
+                if name is not None and count != TILE_PX:
+                    raise ArtError(f"{path or '<text>'}: tile {name!r} has "
+                                   f"{count} rows, expected {TILE_PX}")
+                name = line[5:].strip()
+                if not name:
+                    raise ArtError(f"{path or '<text>'}:{i + 1}: `tile` with "
+                                   f"no name")
+                if name in index:
+                    raise ArtError(f"{path or '<text>'}:{i + 1}: tile "
+                                   f"{name!r} defined twice")
+                index[name] = (i, i + 1)
+                rows_at, count = i + 1, 0
+                continue
+            if not line or line.startswith("#"):
+                continue
+            if name is None:
+                raise ArtError(f"{path or '<text>'}:{i + 1}: pixel row before "
+                               f"any `tile` line")
+            if count >= TILE_PX:
+                raise ArtError(f"{path or '<text>'}:{i + 1}: tile {name!r} has "
+                               f"more than {TILE_PX} rows")
+            if len(line) != TILE_PX:
+                raise ArtError(f"{path or '<text>'}:{i + 1}: row is "
+                               f"{len(line)} characters, expected {TILE_PX}")
+            bad = [c for c in line if c not in INK]
+            if bad:
+                raise ArtError(f"{path or '<text>'}:{i + 1}: character(s) "
+                               f"{sorted(set(bad))!r} are not colour indices; "
+                               f"use . 1 2 3")
+            count += 1
+        if name is not None and count != TILE_PX:
+            raise ArtError(f"{path or '<text>'}: tile {name!r} has {count} "
+                           f"rows, expected {TILE_PX}")
+        if not index:
+            raise ArtError(f"{path or '<text>'}: no tiles")
+        return cls(lines, index, path, text)
+
+    # ------------------------------------------------------------ read --
+    @property
+    def names(self) -> list:
+        """Sheet order, which is NOT the tileset's CHR order."""
+        return list(self._index)
+
+    @property
+    def rows(self) -> dict:
+        return {n: self.tile(n) for n in self._index}
+
+    def tile(self, name: str) -> list:
+        head, first = self._index[name]
+        out = []
+        i = first
+        while len(out) < TILE_PX:
+            line = self.lines[i].strip()
+            if line and not line.startswith("#"):
+                out.append(line)
+            i += 1
+        return out
+
+    def has(self, name: str) -> bool:
+        return name in self._index
+
+    # ----------------------------------------------------------- write --
+    def set_tile(self, name: str, rows: list) -> None:
+        """Replace one tile's pixels in place, leaving every comment alone."""
+        if len(rows) != TILE_PX or any(len(r) != TILE_PX for r in rows):
+            raise ArtError(f"tile {name!r}: expected {TILE_PX} rows of "
+                           f"{TILE_PX} characters")
+        for r in rows:
+            bad = [c for c in r if c not in INK]
+            if bad:
+                raise ArtError(f"tile {name!r}: character(s) "
+                               f"{sorted(set(bad))!r} are not colour indices")
+        if name not in self._index:
+            return self.add_tile(name, rows)
+        _head, first = self._index[name]
+        i, written = first, 0
+        while written < TILE_PX:
+            line = self.lines[i].strip()
+            if line and not line.startswith("#"):
+                self.lines[i] = rows[written]
+                written += 1
+            i += 1
+
+    def add_tile(self, name: str, rows: list, after: str = None) -> None:
+        """Append a tile, or insert it after another. Comments are untouched."""
+        if name in self._index:
+            raise ArtError(f"tile {name!r} already exists")
+        block = [f"tile {name}"] + list(rows) + [""]
+        if after is None:
+            at = len(self.lines)
+            while at > 0 and not self.lines[at - 1].strip():
+                at -= 1           # before the trailing blank lines
+            self.lines[at:at] = [""] + block[:-1]
+        else:
+            if after not in self._index:
+                raise ArtError(f"tile {after!r} does not exist")
+            _h, first = self._index[after]
+            at = first
+            seen = 0
+            while seen < TILE_PX:
+                if self.lines[at].strip() and not self.lines[at].strip() \
+                        .startswith("#"):
+                    seen += 1
+                at += 1
+            self.lines[at:at] = block
+        self._reindex()
+
+    def rename_tile(self, old: str, new: str) -> None:
+        if old not in self._index:
+            raise ArtError(f"tile {old!r} does not exist")
+        if new in self._index:
+            raise ArtError(f"tile {new!r} already exists")
+        head, _first = self._index[old]
+        self.lines[head] = f"tile {new}"
+        self._reindex()
+
+    def remove_tile(self, name: str) -> None:
+        """Delete a tile block, and the blank line that separated it.
+
+        The SECTION COMMENT above it is deliberately kept: it describes a group
+        the author wrote, and removing one member of a group does not make the
+        heading wrong.
+        """
+        if name not in self._index:
+            raise ArtError(f"tile {name!r} does not exist")
+        head, first = self._index[name]
+        end, seen = first, 0
+        while seen < TILE_PX:
+            if self.lines[end].strip() and not self.lines[end].strip() \
+                    .startswith("#"):
+                seen += 1
+            end += 1
+        while end < len(self.lines) and not self.lines[end].strip():
+            end += 1
+        del self.lines[head:end]
+        self._reindex()
+
+    def _reindex(self) -> None:
+        fresh = self.loads(self.dumps(), self.path)
+        self._index = fresh._index
+        self.lines = fresh.lines
+
+    # ------------------------------------------------------------ dump --
+    def dumps(self) -> str:
+        return "\n".join(self.lines) + "\n"
+
+    def unchanged(self) -> bool:
+        return self._source is not None and self.dumps() == self._source
+
+
+def encode_tile(rows: list) -> bytes:
+    """8x8 colour indices -> 16 bytes of NES 2-bitplane pattern data.
+
+    MIRRORS `gen_world_assets.encode_tile`. Plane 0 holds bit 0 of each pixel
+    for all eight rows, then plane 1 holds bit 1 -- the hardware layout, not a
+    project convention: https://www.nesdev.org/wiki/PPU_pattern_tables
+    (read 2026-12-06).
+
+    The toolkit needs it to CHECK ITS OWN ART against the compiler's CHR
+    output. A test encodes every tile here and compares the result with the
+    bytes `build_chr` actually wrote, so a drawing the editor shows and a
+    pattern the ROM holds cannot disagree.
+
+    `rows` may be either the sheet's characters or integer indices.
+    """
+    plane0, plane1 = bytearray(TILE_PX), bytearray(TILE_PX)
+    for y, row in enumerate(rows):
+        b0 = b1 = 0
+        for x, value in enumerate(row):
+            v = INK[value] if isinstance(value, str) else value
+            bit = 7 - x
+            b0 |= (v & 1) << bit
+            b1 |= ((v >> 1) & 1) << bit
+        plane0[y], plane1[y] = b0, b1
+    return bytes(plane0 + plane1)
+
+
+def decode_tile(data: bytes) -> list:
+    """16 bytes of pattern data -> eight rows of sheet characters.
+
+    The inverse of `encode_tile`, so a tile can be read back OUT of a built CHR
+    binary and compared with what the editor drew. That is how MAP-2 verifies
+    displayed art from PPU data rather than from its own rasteriser agreeing
+    with itself.
+    """
+    if len(data) != TILE_BYTES:
+        raise ArtError(f"a pattern is {TILE_BYTES} bytes, got {len(data)}")
+    out = []
+    for y in range(TILE_PX):
+        b0, b1 = data[y], data[y + TILE_PX]
+        row = ""
+        for x in range(TILE_PX):
+            bit = 7 - x
+            v = ((b0 >> bit) & 1) | (((b1 >> bit) & 1) << 1)
+            row += "." if v == 0 else str(v)
+        out.append(row)
+    return out
+
+
+TILE_BYTES = 16
 
 
 def palette_rgb(ts: dict, index: int) -> list:
