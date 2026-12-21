@@ -1,0 +1,46 @@
+{
+ "version": 1,
+ "name": "Watermill starter buildings",
+ "note": "Building presets for Studio. Each names map tiles in the active tileset; there are no coordinates here and nothing is specific to any one map. Provisional original art. Edit freely -- see docs/MAP4_RULES.md.",
+ "presets": {
+  "cottage": {
+   "label": "Cottage",
+   "resizable": true,
+   "min_width": 3,
+   "min_height": 3,
+   "max_width": 10,
+   "max_height": 8,
+   "roof_rows": 1,
+   "windows": true,
+   "door_sides": ["south", "north", "east", "west"],
+   "parts": {"roof": "roof", "wall": "wall", "door": "door", "window": "window"},
+   "note": "Timber walls under a tiled roof. Drag out any size from 3x3 to 10x8; the door may go on any side, anywhere along it except a corner."
+  },
+  "workshop": {
+   "label": "Workshop",
+   "resizable": true,
+   "min_width": 5,
+   "min_height": 4,
+   "max_width": 12,
+   "max_height": 8,
+   "roof_rows": 2,
+   "windows": true,
+   "door_sides": ["south", "north"],
+   "parts": {"roof": "roof", "wall": "wall_brick", "door": "door", "window": "window"},
+   "note": "Brick walls and a deeper roof. Wider than a cottage at the minimum, because a workshop needs a working frontage; the door faces north or south."
+  },
+  "watermill": {
+   "label": "Watermill exterior",
+   "resizable": false,
+   "min_width": 5,
+   "min_height": 4,
+   "max_width": 5,
+   "max_height": 4,
+   "roof_rows": 2,
+   "windows": true,
+   "door_sides": ["south"],
+   "parts": {"roof": "roof", "wall": "wall", "door": "door", "window": "window"},
+   "note": "A fixed 5x4 mill house. Not resizable: the proportions are the building, and a stretched mill stops reading as one. Place it against a river and give the wheel side to the water."
+  }
+ }
+}

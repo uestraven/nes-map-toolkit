@@ -29,8 +29,9 @@ import hashlib
 import pathlib
 import time
 
-from . import (art, capacity, compiler, diagnostics, document, engineio,
-               export, gestures, periods, proposal, routes, shared, validate)
+from . import (art, buildings, capacity, compiler, diagnostics, document,
+               engineio, export, gestures, periods, proposal, routes, shared,
+               terrain, validate)
 
 #: The session states, in the order they are reached.
 STATES = ("clean", "dirty", "validating", "saved", "failed", "draft")
@@ -68,6 +69,13 @@ class Session:
         self._result = None
         self._result_for = None
         self._opened_at = time.time()
+        #: The terrain rule set, if one has been loaded. Studio loads the
+        #: project's own `rules/` default at startup when there is one; a
+        #: session with no rules simply has no terrain brushes.
+        self.rules = None
+        self.rules_path = None
+        self.presets = None
+        self.presets_path = None
         self._load_tree()
         self.open_map(self.maps[0]["name"])
 
@@ -90,6 +98,10 @@ class Session:
         #: What was on disk when the tree was last read. An EXTERNAL change --
         #: another process, another checkout, a text editor -- is detected
         #: against this rather than assumed away.
+        #: Editor-only state that lives beside the project but is not part of
+        #: it: the stamp library. Excluded from the drift comparison below,
+        #: because saving a stamp is not an external change to the project.
+        self.library = buildings.Library(self.root)
         self.disk_hashes = export.tree_hashes(self.root)
 
     @property
@@ -825,6 +837,447 @@ class Session:
     def findings(self) -> list:
         return [f.as_dict() for f in self.validate()["findings"]]
 
+    # ====================================== buildings and reusable stamps ==
+
+    def load_presets(self, path=None) -> dict:
+        target = pathlib.Path(path) if path else self.presets_path
+        if target is None:
+            raise SessionError("no building presets have been loaded")
+        ps = buildings.PresetSet.load(target)
+        self.presets = ps
+        self.presets_path = pathlib.Path(target)
+        self.last_message = f"loaded building presets from {target.name}"
+        return self.presets_summary()
+
+    def presets_summary(self) -> dict:
+        if self.presets is None:
+            return {"loaded": False, "presets": {}, "missing": {}}
+        missing = self.presets.missing(self.tileset)
+        d = self.presets.as_dict()
+        d.update({"loaded": True, "path": str(self.presets_path),
+                  "missing": missing,
+                  "ready": sorted(k for k in self.presets.presets
+                                  if k not in missing)})
+        return d
+
+    def _placement_context(self) -> dict:
+        """What a placement must check itself against, gathered once."""
+        return {
+            "protected": sorted(self.rules.protected) if self.rules else (),
+            "landmarks": {k: list(v) for k, v in
+                          periods.landmarks(self.doc.map).items()},
+            "transitions": {tuple(e["cell"]): e["from_map"] for e in
+                            routes.entrances(self.doc.name,
+                                             self._authored_maps())},
+        }
+
+    def building_preview(self, preset, x, y, w=None, h=None,
+                         door_side="south", door_offset=None) -> dict:
+        """The whole building, previewed. PURE -- nothing is placed."""
+        if self.presets is None:
+            raise SessionError("no building presets have been loaded")
+        p = self.presets.preset(preset)
+        w = int(w or p.min_w)
+        h = int(h or p.min_h)
+        return buildings.plan_place(
+            engineio.strip_private(self.doc.map), self.tileset, p,
+            int(x), int(y), w, h, door_side, door_offset,
+            **self._placement_context())
+
+    def building_place(self, preset, x, y, w=None, h=None, door_side="south",
+                       door_offset=None, revision=None) -> dict:
+        """Place a building as ONE undoable action, or refuse as a unit."""
+        self.require_revision(revision)
+        plan = self.building_preview(preset, x, y, w, h, door_side,
+                                     door_offset)
+        if not plan["ok"]:
+            self.last_refusal = {"stage": "building",
+                                 "by": "the building placement check",
+                                 "errors": list(plan["blocked"])}
+            self.last_message = plan["blocked"][0]
+            plan["applied"] = False
+            return plan
+        plan["applied"] = self._write_cells(
+            plan["cells"], f"place a {plan['label'].lower()} "
+                           f"{plan['size'][0]}x{plan['size'][1]} at ({x},{y})")
+        plan["message"] = self.last_message
+        return plan
+
+    def _write_cells(self, cells, label) -> bool:
+        """Apply `[[x, y, metatile, char], ...]` as one edit, spelling as it
+        goes. Shared by buildings and stamps because both are rectangles of
+        ordinary metatiles and neither may half-apply."""
+        grid = self._grid()
+        for cx, cy, name, _ch in cells:
+            if not grid.can_spell(name):
+                raise SessionError(
+                    f"this project's artwork has no map tile {name!r}")
+            grid.set(cx, cy, name)
+        changed = self.doc.apply_result(rows=grid.as_rows(),
+                                        legend=grid.legend, label=label,
+                                        source="hand")
+        if grid.added_legend:
+            self.legend_dirty.add(self.doc.name)
+        self._result = None
+        self._touch()
+        note = (f"; this map gained {len(grid.added_legend)} legend entries"
+                if grid.added_legend else "")
+        self.last_message = (f"{label}{note}" if changed
+                             else f"{label}: nothing changed")
+        return changed
+
+    # ------------------------------------------------------------ stamps --
+    def stamps(self) -> dict:
+        return self.library.as_dict()
+
+    def stamp_from_selection(self, name, transparent=(), replace=False) -> dict:
+        """Turn the current selection into a named reusable stamp."""
+        if not self.selection:
+            raise SessionError("select a rectangle first, then save it as a "
+                               "stamp")
+        if not name or not str(name).strip():
+            raise SessionError("a stamp needs a name")
+        x0, y0, x1, y1 = self.selection
+        st = buildings.Stamp.from_region(
+            engineio.strip_private(self.doc.map), x0, y0, x1, y1,
+            str(name).strip(), transparent=transparent,
+            tileset=self.tileset.get("name"))
+        self.library.add(st, replace=replace)
+        self.last_message = (
+            f"saved the stamp {st.name!r}: {st.width}x{st.height}, "
+            f"{st.as_dict()['opaque']} cell(s) and "
+            f"{st.as_dict()['transparent']} transparent")
+        return st.as_dict()
+
+    def stamp_preview(self, name, x, y) -> dict:
+        return self.library.get(name).plan_place(
+            engineio.strip_private(self.doc.map), self.tileset,
+            int(x), int(y), **self._placement_context())
+
+    def stamp_place(self, name, x, y, revision=None) -> dict:
+        self.require_revision(revision)
+        plan = self.stamp_preview(name, x, y)
+        if not plan["ok"]:
+            self.last_refusal = {"stage": "stamp",
+                                 "by": "the stamp placement check",
+                                 "errors": list(plan["blocked"])}
+            self.last_message = plan["blocked"][0]
+            plan["applied"] = False
+            return plan
+        plan["applied"] = self._write_cells(
+            plan["cells"], f"place the stamp {name!r} at ({x},{y})")
+        plan["message"] = self.last_message
+        return plan
+
+    def stamp_rename(self, old, new) -> dict:
+        s = self.library.rename(old, new)
+        self.last_message = f"renamed the stamp {old!r} to {new!r}"
+        return s.as_dict()
+
+    def stamp_duplicate(self, name, as_name) -> dict:
+        s = self.library.duplicate(name, as_name)
+        self.last_message = f"duplicated {name!r} as {as_name!r}"
+        return s.as_dict()
+
+    def stamp_remove(self, name) -> dict:
+        self.library.remove(name)
+        self.last_message = (f"removed the stamp {name!r}; copies already "
+                             f"placed on a map are untouched")
+        return {"removed": name, "message": self.last_message}
+
+    # ================================================ terrain automation ==
+    #
+    # ALL OF IT RUNS IN THE EDITOR. Every cell still holds one ordinary
+    # metatile index and the save path is untouched -- a rule decides WHICH
+    # index, and nothing else about the pipeline knows a rule was involved.
+
+    def load_rules(self, path=None) -> dict:
+        """Load a rule set. `None` reloads the one already in use."""
+        target = pathlib.Path(path) if path else self.rules_path
+        if target is None:
+            raise SessionError("no rule set has been loaded")
+        rs = terrain.RuleSet.load(target)
+        self.rules = rs
+        self.rules_path = pathlib.Path(target)
+        self.last_message = f"loaded terrain rules: {rs.name}"
+        return self.rules_summary()
+
+    def rules_summary(self) -> dict:
+        if self.rules is None:
+            return {"loaded": False, "families": {}, "missing": {},
+                    "protected": []}
+        missing = self.rules.missing(self.tileset)
+        d = self.rules.as_dict()
+        d.update({
+            "loaded": True,
+            "path": str(self.rules_path),
+            # WHICH BRUSHES CAN ACTUALLY RUN, checked before one is offered
+            # rather than discovered when it fails.
+            "missing": missing,
+            "ready": sorted(k for k in self.rules.families
+                            if k not in missing),
+        })
+        return d
+
+    # ------------------------------------------------------- provision ---
+    def terrain_provision(self, families=None) -> dict:
+        """What this rule set needs that the artwork does not have, and its
+        cost. A PLAN, not an action."""
+        if self.rules is None:
+            raise SessionError("no rule set has been loaded")
+        plan = terrain.provision_plan(self.rules, self.tileset, families)
+        cap = self.capacity()
+        plan["cost"] = {
+            "metatiles_used": cap["metatiles"]["used"],
+            "metatiles_cap": cap["metatiles"]["cap"],
+            "metatiles_after": cap["metatiles"]["used"] + plan["new_metatiles"],
+            "tiles_used": cap["tiles"]["used"],
+            "tiles_cap": cap["tiles"]["cap"],
+            "tiles_after": cap["tiles"]["used"] + plan["new_tiles"],
+        }
+        plan["fits"] = (plan["cost"]["metatiles_after"]
+                        <= plan["cost"]["metatiles_cap"]
+                        and plan["cost"]["tiles_after"]
+                        <= plan["cost"]["tiles_cap"])
+        return plan
+
+    def apply_provision(self, families=None, revision=None) -> dict:
+        """Add the map tiles a rule set needs, as ONE undoable change.
+
+        NOTHING IS ADDED SILENTLY: the caller has the plan and its cost first,
+        and an over-budget plan is refused here rather than discovered at the
+        capacity gate after the artwork has grown.
+        """
+        self.require_revision(revision)
+        plan = self.terrain_provision(families)
+        if plan["missing_recipe"]:
+            raise SessionError(
+                f"the rule set names map tile(s) "
+                f"{', '.join(plan['missing_recipe'][:6])} but says nothing "
+                f"about how to build them; add a `provision.metatiles` entry "
+                f"for each, or change the rule to use artwork that exists")
+        if plan["missing_tiles"]:
+            first = plan["missing_tiles"][0]
+            raise SessionError(
+                f"building {first['metatile']!r} needs 8x8 tile(s) "
+                f"{', '.join(first['tiles'])}, which this artwork does not "
+                f"have. Draw them in Artwork... first, or change the rule")
+        if not plan["fits"]:
+            c = plan["cost"]
+            raise SessionError(
+                f"adding {plan['new_metatiles']} map tiles would take this "
+                f"project to {c['metatiles_after']} of {c['metatiles_cap']}. "
+                f"Remove map tiles this project does not use, or use a rule "
+                f"set with fewer shapes")
+        if not plan["add"]:
+            return {"added": 0, "message": "nothing to add"}
+
+        ts = self.tileset
+        before = copy.deepcopy(ts["metatiles"])
+        records = [{"name": a["name"], "tiles": list(a["tiles"]),
+                    "palette": a["palette"], "collision": a["collision"],
+                    "terrain": a["terrain"]} for a in plan["add"]]
+
+        def do():
+            ts["metatiles"].extend(copy.deepcopy(records))
+
+        def undo():
+            ts["metatiles"][:] = copy.deepcopy(before)
+
+        self.history.push(document.Edit(
+            "provision",
+            f"add {len(records)} map tile(s) for terrain brushes",
+            do, undo))
+        self.ts_dirty = True
+        self._result = None
+        self._touch()
+        self.last_message = (
+            f"added {len(records)} map tile(s) assembled from artwork this "
+            f"project already has; no new 8x8 tiles, so no graphics memory "
+            f"was used")
+        return {"added": len(records),
+                "names": [r["name"] for r in records],
+                "message": self.last_message}
+
+    # ------------------------------------------------------------ pins ---
+    def pins(self) -> list:
+        meta = periods.editor_meta(self.doc.map)
+        return [list(c) for c in (meta.get("pins") or [])]
+
+    def set_pin(self, cell, pinned=True, revision=None) -> dict:
+        """Fix a cell by hand, or release it.
+
+        A PIN IS THE DESIGNER OVERRULING THE RULE. It is honoured by every
+        automatic change, it is stored with the map's other editor-only notes
+        so it survives a save and a reopen, and it never changes a cell: it
+        only stops something else from changing one.
+        """
+        self.require_revision(revision)
+        x, y = int(cell[0]), int(cell[1])
+        if not gestures.in_bounds(self.doc.width, self.doc.height, x, y):
+            raise SessionError(f"({x},{y}) is outside the map")
+        meta = copy.deepcopy(periods.editor_meta(self.doc.map))
+        have = [list(c) for c in (meta.get("pins") or [])]
+        now = [c for c in have if c != [x, y]]
+        if pinned:
+            now.append([x, y])
+            now.sort()
+        if now == have:
+            return {"pins": have, "changed": False}
+        meta["pins"] = now
+        self.doc.apply_result(editor=meta,
+                              label=("pin" if pinned else "release") +
+                                    f" ({x},{y})", source="hand")
+        self._result = None
+        self._touch()
+        mt = self.doc.metatile_at(x, y)
+        self.last_message = (
+            f"({x},{y}) is pinned: terrain brushes will leave it alone"
+            if pinned else f"({x},{y}) released; brushes may shape it again")
+        return {"pins": now, "changed": True, "pinned": pinned,
+                "terrain": mt["name"] if mt else None}
+
+    # -------------------------------------------------------- the brush --
+    def _grid(self, allow_new=True) -> "terrain.Grid":
+        return terrain.Grid(self.doc.map["rows"], self.doc.map.get("legend"),
+                            self.doc.name, allow_new=allow_new)
+
+    def _variants(self) -> dict:
+        return dict(periods.editor_meta(self.doc.map).get("variants") or {})
+
+    def _terrain_plan(self, family, cells, action="paint", variants=None):
+        if self.rules is None:
+            raise SessionError("no terrain rule set has been loaded")
+        grid = self._grid()
+        pins = self.pins()
+        use = self._variants() if variants is None else variants
+        have = {mt.get("name") for mt in (self.tileset.get("metatiles") or [])}
+        if action == "paint":
+            plan = terrain.plan_paint(grid, self.rules, family, cells,
+                                      pins=pins, variants=use,
+                                      map_name=self.doc.name,
+                                      have_metatiles=have)
+            return plan, grid, use
+        if action == "erase":
+            plan = terrain.plan_erase(grid, self.rules, family, cells,
+                                      pins=pins, variants=use,
+                                      map_name=self.doc.name,
+                                      have_metatiles=have)
+            return plan, grid, use
+        if action == "reroll":
+            plan, use = terrain.plan_reroll(grid, self.rules, family, cells,
+                                            use, pins=pins,
+                                            map_name=self.doc.name)
+            return plan, grid, use
+        raise SessionError(f"unknown terrain action {action!r}")
+
+    def terrain_preview(self, family, cells, action="paint") -> dict:
+        """EVERY cell the gesture would change, including the automatic ones.
+
+        PURE. The plan runs against a copy of the rows; nothing is painted,
+        no undo step is made, and the cells it reports are exactly the cells
+        `terrain_apply` would change, because both run the same function.
+        """
+        plan, _grid, _v = self._terrain_plan(family, cells, action)
+        out = plan.as_dict()
+        out["action"] = action
+        out["warnings"] = self._terrain_warnings(plan)
+        return out
+
+    def terrain_apply(self, family, cells, action="paint",
+                      revision=None) -> dict:
+        """Run a terrain gesture. ONE undoable action for the whole thing."""
+        self.require_revision(revision)
+        plan, grid, variants = self._terrain_plan(family, cells, action)
+        out = plan.as_dict()
+        out["action"] = action
+        out["warnings"] = self._terrain_warnings(plan)
+        if not plan.ok:
+            self.last_refusal = {
+                "stage": "terrain", "by": "the terrain rules",
+                "errors": list(plan.blocked)}
+            self.last_message = "; ".join(plan.blocked)
+            out["applied"] = False
+            return out
+        if not plan.changes and variants == self._variants():
+            self.last_message = f"{family}: nothing to change"
+            out["applied"] = False
+            return out
+
+        meta = copy.deepcopy(periods.editor_meta(self.doc.map))
+        if variants != self._variants():
+            meta["variants"] = variants
+        label = (f"{self.rules.family(family).label.lower()} "
+                 f"{action}: {len(plan.changes)} cell(s)")
+        self.doc.apply_result(rows=grid.as_rows(), legend=grid.legend,
+                              editor=meta, label=label, source="rule")
+        if grid.added_legend:
+            self.legend_dirty.add(self.doc.name)
+        self._result = None
+        self._touch()
+        note = ""
+        if plan.added_legend:
+            note = (f"; this map gained {len(plan.added_legend)} legend "
+                    f"entr{'y' if len(plan.added_legend) == 1 else 'ies'}")
+        self.last_message = (
+            f"{label}"
+            f" ({out['painted']} painted, {out['shaped']} shaped by the rule)"
+            f"{note}")
+        out["applied"] = True
+        out["message"] = self.last_message
+        return out
+
+    def _terrain_warnings(self, plan) -> list:
+        """What the gesture would disturb that the map depends on.
+
+        The same three things the manual brush warns about -- the starting
+        position, a character, a square another map arrives at -- plus a
+        required path's end, checked against the cells the RULE would change
+        and not only the ones the designer drew.
+        """
+        m = self.doc.map
+        blocked_names = set()
+        for mt in self.tileset["metatiles"]:
+            try:
+                if validate.collision_of(mt) not in validate.WALKABLE:
+                    blocked_names.add(mt["name"])
+            except KeyError:
+                continue
+        touched = [c for c in plan.changes if c.now in blocked_names
+                   and c.was not in blocked_names]
+        if not touched:
+            return []
+        cells = {(c.x, c.y): c for c in touched}
+        out = []
+        spawn = m.get("spawn")
+        if spawn and tuple(spawn) in cells:
+            out.append({"kind": "spawn", "cell": list(spawn),
+                        "what": "the player's starting position"})
+        for n in m.get("npcs") or []:
+            at = tuple(n.get("at") or ())
+            if at in cells:
+                out.append({"kind": "npc", "cell": list(at),
+                            "what": f"{n.get('name')} stands here"})
+        for e in routes.entrances(self.doc.name, self._authored_maps()):
+            if tuple(e["cell"]) in cells:
+                out.append({"kind": "entrance", "cell": list(e["cell"]),
+                            "what": f"players arrive here from "
+                                    f"{e['from_map']}"})
+        marks = periods.landmarks(m)
+        for r in routes.declared_routes(m):
+            if r.get("requirement") != "required":
+                continue
+            for end in ("from", "to"):
+                lab = str(r.get(end) or "")
+                if not lab.startswith("landmark:"):
+                    continue
+                at = marks.get(lab[len("landmark:"):])
+                if at and tuple(at) in cells:
+                    out.append({"kind": "route", "cell": list(at),
+                                "what": f"a required path ends at "
+                                        f"{lab[len('landmark:'):]}"})
+        return out
+
     # --------------------------------------------- presented diagnostics -
     def issues(self) -> list:
         """The findings as a designer reads them: grouped, in plain language.
@@ -1210,6 +1663,12 @@ class Session:
             "viewport": [self.limits["viewport_metatiles_x"],
                          self.limits["viewport_metatiles_y"]],
             "palette": self.legend_entries(),
+            # Terrain automation, and the cells the designer has fixed by
+            # hand against it.
+            "rules": self.rules_summary(),
+            "buildings": self.presets_summary(),
+            "stamps": self.stamps(),
+            "pins": self.pins(),
             "brush": self.brush,
             "selection": list(self.selection) if self.selection else None,
             "clip": ({"width": self.clip.width, "height": self.clip.height}

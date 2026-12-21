@@ -76,13 +76,24 @@ class EngineRef:
                                       timeout=60).stdout.strip()
             except (OSError, subprocess.SubprocessError):
                 return ""
-        ref.revision = git("rev-parse", "HEAD")
-        ref.describe = git("describe", "--always", "--dirty")
-        ref.branch = git("branch", "--show-current")
-        ref.dirty = bool(git("status", "--porcelain"))
-        counts = git("rev-list", "--left-right", "--count", "origin/main...HEAD")
-        if counts and "\t" in counts:
-            ref.ahead_of_origin_main = int(counts.split("\t")[1] or 0)
+        # THE REVISION MUST BE THIS TREE'S OWN. `git -C <dir>` walks UPWARDS to
+        # find a repository, so an engine tree that is not itself a checkout --
+        # an export, an extracted tag, a copy under the toolkit's own build/ --
+        # would otherwise be recorded with whatever repository encloses it. The
+        # whole project's provenance rests on this field, so it is left empty
+        # rather than filled in with somebody else's commit.
+        top = git("rev-parse", "--show-toplevel")
+        if top and pathlib.Path(top).resolve() == root:
+            ref.revision = git("rev-parse", "HEAD")
+            ref.describe = git("describe", "--always", "--dirty")
+            ref.branch = git("branch", "--show-current")
+            ref.dirty = bool(git("status", "--porcelain"))
+            counts = git("rev-list", "--left-right", "--count",
+                         "origin/main...HEAD")
+            if counts and "\t" in counts:
+                ref.ahead_of_origin_main = int(counts.split("\t")[1] or 0)
+        else:
+            ref.describe = "(not a git checkout)"
         return ref
 
     def has_compiler(self) -> bool:

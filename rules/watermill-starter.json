@@ -1,0 +1,1121 @@
+{
+ "version": 1,
+ "name": "Watermill starter rules",
+ "tileset": "watermill",
+ "generated_by": "tools/make_rules.py",
+ "note": "Terrain rules for Studio. Metatiles are named, never numbered, and no coordinate of any particular map appears here. Edit freely -- nothing regenerates this at runtime. See docs/MAP4_RULES.md.",
+ "families": {
+  "river": {
+   "label": "River",
+   "mode": "fringe",
+   "paints": "water",
+   "ground": "grass",
+   "edge_is": "different",
+   "precedence": 30,
+   "protected": [
+    "bridge",
+    "door"
+   ],
+   "masks": {
+    "1": "bank_01",
+    "2": "bank_02",
+    "3": "bank_03",
+    "4": "bank_04",
+    "5": "bank_05",
+    "6": "bank_06",
+    "7": "bank_07",
+    "8": "bank_08",
+    "9": "bank_09",
+    "10": "bank_10",
+    "11": "bank_11",
+    "12": "bank_12",
+    "13": "bank_13",
+    "14": "bank_14",
+    "15": "bank_15"
+   },
+   "note": "Paints water. The land beside it grows a sandy bank on the corners the water reaches. Bridges and doors are never overwritten, so a crossing survives the river being widened around it.",
+   "collision_note": "Water is impassable and the bank is walkable. Nothing here changes a collision class to fit the art: the bank cells are land and are declared open."
+  },
+  "road_dirt": {
+   "label": "Dirt road",
+   "mode": "self",
+   "paints": "road_15",
+   "ground": "grass",
+   "edge_is": "same",
+   "precedence": 40,
+   "protected": [
+    "bridge",
+    "door"
+   ],
+   "members": [
+    "road_00",
+    "road_01",
+    "road_02",
+    "road_03",
+    "road_04",
+    "road_05",
+    "road_06",
+    "road_07",
+    "road_08",
+    "road_09",
+    "road_10",
+    "road_11",
+    "road_12",
+    "road_13",
+    "road_14",
+    "road_15"
+   ],
+   "masks": {
+    "0": "road_00",
+    "1": "road_01",
+    "2": "road_02",
+    "3": "road_03",
+    "4": "road_04",
+    "5": "road_05",
+    "6": "road_06",
+    "7": "road_07",
+    "8": "road_08",
+    "9": "road_09",
+    "10": "road_10",
+    "11": "road_11",
+    "12": "road_12",
+    "13": "road_13",
+    "14": "road_14",
+    "15": "road_15"
+   },
+   "note": "Connects to neighbouring dirt. Ends keep a half cell, bends keep three quarters, and straights and junctions fill the cell -- at one metatile wide they are the same picture. Erasing a segment repairs the ends either side.",
+   "collision_note": "Walkable throughout."
+  },
+  "path_stone": {
+   "label": "Stone path",
+   "mode": "self",
+   "paints": "flag_15",
+   "ground": "grass",
+   "edge_is": "same",
+   "precedence": 45,
+   "protected": [
+    "bridge",
+    "door"
+   ],
+   "members": [
+    "flag_00",
+    "flag_01",
+    "flag_02",
+    "flag_03",
+    "flag_04",
+    "flag_05",
+    "flag_06",
+    "flag_07",
+    "flag_08",
+    "flag_09",
+    "flag_10",
+    "flag_11",
+    "flag_12",
+    "flag_13",
+    "flag_14",
+    "flag_15"
+   ],
+   "masks": {
+    "0": "flag_00",
+    "1": "flag_01",
+    "2": "flag_02",
+    "3": "flag_03",
+    "4": "flag_04",
+    "5": "flag_05",
+    "6": "flag_06",
+    "7": "flag_07",
+    "8": "flag_08",
+    "9": "flag_09",
+    "10": "flag_10",
+    "11": "flag_11",
+    "12": "flag_12",
+    "13": "flag_13",
+    "14": "flag_14",
+    "15": "flag_15"
+   },
+   "note": "A separate material from the dirt road: stone flags with mortar at the open edges. Where the two meet, the stone path wins, because it has the higher precedence.",
+   "collision_note": "Walkable throughout."
+  },
+  "forest": {
+   "label": "Forest",
+   "mode": "self",
+   "paints": "tree",
+   "ground": "grass",
+   "edge_is": "same",
+   "precedence": 20,
+   "protected": [
+    "bridge",
+    "door"
+   ],
+   "members": [
+    "tree",
+    "wood_00",
+    "wood_01",
+    "wood_02",
+    "wood_03",
+    "wood_04",
+    "wood_06",
+    "wood_08",
+    "wood_09",
+    "wood_12"
+   ],
+   "masks": {
+    "0": "wood_00",
+    "1": "wood_01",
+    "2": "wood_02",
+    "3": "wood_03",
+    "4": "wood_04",
+    "5": "tree",
+    "6": "wood_06",
+    "7": "tree",
+    "8": "wood_08",
+    "9": "wood_09",
+    "10": "tree",
+    "11": "tree",
+    "12": "wood_12",
+    "13": "tree",
+    "14": "tree",
+    "15": "tree"
+   },
+   "note": "A continuous canopy inside, a broken edge at the boundary. Cut a clearing and the trees around it re-form their edge. A road or a stone path keeps its way through, because both outrank the forest.",
+   "collision_note": "Solid throughout -- trees block the player. The boundary cells are solid too, even where part of the picture is grass, because any canopy in a cell blocks it."
+  },
+  "fence": {
+   "label": "Fence",
+   "mode": "self",
+   "paints": "rail_15",
+   "ground": "grass",
+   "edge_is": "same",
+   "precedence": 50,
+   "protected": [
+    "bridge",
+    "door"
+   ],
+   "members": [
+    "rail_00",
+    "rail_01",
+    "rail_02",
+    "rail_03",
+    "rail_04",
+    "rail_05",
+    "rail_06",
+    "rail_07",
+    "rail_08",
+    "rail_09",
+    "rail_10",
+    "rail_11",
+    "rail_12",
+    "rail_13",
+    "rail_14",
+    "rail_15"
+   ],
+   "masks": {
+    "0": "rail_00",
+    "1": "rail_01",
+    "2": "rail_02",
+    "3": "rail_03",
+    "4": "rail_04",
+    "5": "rail_05",
+    "6": "rail_06",
+    "7": "rail_07",
+    "8": "rail_08",
+    "9": "rail_09",
+    "10": "rail_10",
+    "11": "rail_11",
+    "12": "rail_12",
+    "13": "rail_13",
+    "14": "rail_14",
+    "15": "rail_15"
+   },
+   "note": "Joins into runs, corners, tees and crossings, with a post at every junction and an end cap at every end. Leave a cell out and the gap stays a gap -- the two ends cap themselves rather than reaching across it.",
+   "collision_note": "A boundary, which the engine treats as solid."
+  },
+  "grass_variation": {
+   "label": "Grass variation",
+   "mode": "fringe",
+   "paints": "grass_tuft",
+   "ground": "grass",
+   "edge_is": "same",
+   "precedence": 10,
+   "protected": [
+    "bridge",
+    "door"
+   ],
+   "masks": {},
+   "variants": [
+    "grass_tuft"
+   ],
+   "note": "Decorative only. Scatters tufts through grass, chosen from the map name and the cell so the same cell always gets the same one -- it survives a reload, an unrelated edit and an undo. Reroll a selection to ask for different ones.",
+   "collision_note": "Both are walkable grass, and the variation cannot change that: every alternative is declared with the same collision class and terrain as what it replaces, and a rule set whose alternatives differ is refused."
+  }
+ },
+ "provision": {
+  "note": "How to assemble each map tile this rule set needs out of 8x8 tiles the artwork already has. Studio shows the cost and asks before adding any of them; it never adds one silently, and it adds NO new 8x8 tiles at all.",
+  "metatiles": {
+   "bank_01": {
+    "tiles": [
+     "bank_dry",
+     "grass_b",
+     "grass_a",
+     "grass_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "grass",
+    "note": "riverbank: water touches quadrant(s) tl"
+   },
+   "bank_02": {
+    "tiles": [
+     "grass_a",
+     "bank_dry",
+     "grass_a",
+     "grass_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "grass",
+    "note": "riverbank: water touches quadrant(s) tr"
+   },
+   "bank_03": {
+    "tiles": [
+     "bank_dry",
+     "bank_dry",
+     "grass_a",
+     "grass_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "grass",
+    "note": "riverbank: water touches quadrant(s) tl+tr"
+   },
+   "bank_04": {
+    "tiles": [
+     "grass_a",
+     "grass_b",
+     "bank_dry",
+     "grass_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "grass",
+    "note": "riverbank: water touches quadrant(s) bl"
+   },
+   "bank_05": {
+    "tiles": [
+     "bank_dry",
+     "grass_b",
+     "bank_dry",
+     "grass_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "grass",
+    "note": "riverbank: water touches quadrant(s) tl+bl"
+   },
+   "bank_06": {
+    "tiles": [
+     "grass_a",
+     "bank_dry",
+     "bank_dry",
+     "grass_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "grass",
+    "note": "riverbank: water touches quadrant(s) tr+bl"
+   },
+   "bank_07": {
+    "tiles": [
+     "bank_dry",
+     "bank_dry",
+     "bank_dry",
+     "grass_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "grass",
+    "note": "riverbank: water touches quadrant(s) tl+tr+bl"
+   },
+   "bank_08": {
+    "tiles": [
+     "grass_a",
+     "grass_b",
+     "grass_a",
+     "bank_dry"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "grass",
+    "note": "riverbank: water touches quadrant(s) br"
+   },
+   "bank_09": {
+    "tiles": [
+     "bank_dry",
+     "grass_b",
+     "grass_a",
+     "bank_dry"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "grass",
+    "note": "riverbank: water touches quadrant(s) tl+br"
+   },
+   "bank_10": {
+    "tiles": [
+     "grass_a",
+     "bank_dry",
+     "grass_a",
+     "bank_dry"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "grass",
+    "note": "riverbank: water touches quadrant(s) tr+br"
+   },
+   "bank_11": {
+    "tiles": [
+     "bank_dry",
+     "bank_dry",
+     "grass_a",
+     "bank_dry"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "grass",
+    "note": "riverbank: water touches quadrant(s) tl+tr+br"
+   },
+   "bank_12": {
+    "tiles": [
+     "grass_a",
+     "grass_b",
+     "bank_dry",
+     "bank_dry"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "grass",
+    "note": "riverbank: water touches quadrant(s) bl+br"
+   },
+   "bank_13": {
+    "tiles": [
+     "bank_dry",
+     "grass_b",
+     "bank_dry",
+     "bank_dry"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "grass",
+    "note": "riverbank: water touches quadrant(s) tl+bl+br"
+   },
+   "bank_14": {
+    "tiles": [
+     "grass_a",
+     "bank_dry",
+     "bank_dry",
+     "bank_dry"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "grass",
+    "note": "riverbank: water touches quadrant(s) tr+bl+br"
+   },
+   "bank_15": {
+    "tiles": [
+     "bank_dry",
+     "bank_dry",
+     "bank_dry",
+     "bank_dry"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "grass",
+    "note": "riverbank: water touches quadrant(s) tl+tr+bl+br"
+   },
+   "road_00": {
+    "tiles": [
+     "grass_a",
+     "grass_b",
+     "grass_a",
+     "grass_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "path",
+    "note": "dirt road: connects nothing"
+   },
+   "road_01": {
+    "tiles": [
+     "dirt_a",
+     "dirt_b",
+     "grass_a",
+     "grass_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "path",
+    "note": "dirt road: connects N"
+   },
+   "road_02": {
+    "tiles": [
+     "grass_a",
+     "dirt_b",
+     "grass_a",
+     "dirt_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "path",
+    "note": "dirt road: connects E"
+   },
+   "road_03": {
+    "tiles": [
+     "dirt_a",
+     "dirt_b",
+     "grass_a",
+     "dirt_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "path",
+    "note": "dirt road: connects N+E"
+   },
+   "road_04": {
+    "tiles": [
+     "grass_a",
+     "grass_b",
+     "dirt_a",
+     "dirt_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "path",
+    "note": "dirt road: connects S"
+   },
+   "road_05": {
+    "tiles": [
+     "dirt_a",
+     "dirt_b",
+     "dirt_a",
+     "dirt_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "path",
+    "note": "dirt road: connects N+S"
+   },
+   "road_06": {
+    "tiles": [
+     "grass_a",
+     "dirt_b",
+     "dirt_a",
+     "dirt_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "path",
+    "note": "dirt road: connects E+S"
+   },
+   "road_07": {
+    "tiles": [
+     "dirt_a",
+     "dirt_b",
+     "dirt_a",
+     "dirt_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "path",
+    "note": "dirt road: connects N+E+S"
+   },
+   "road_08": {
+    "tiles": [
+     "dirt_a",
+     "grass_b",
+     "dirt_a",
+     "grass_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "path",
+    "note": "dirt road: connects W"
+   },
+   "road_09": {
+    "tiles": [
+     "dirt_a",
+     "dirt_b",
+     "dirt_a",
+     "grass_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "path",
+    "note": "dirt road: connects N+W"
+   },
+   "road_10": {
+    "tiles": [
+     "dirt_a",
+     "dirt_b",
+     "dirt_a",
+     "dirt_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "path",
+    "note": "dirt road: connects E+W"
+   },
+   "road_11": {
+    "tiles": [
+     "dirt_a",
+     "dirt_b",
+     "dirt_a",
+     "dirt_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "path",
+    "note": "dirt road: connects N+E+W"
+   },
+   "road_12": {
+    "tiles": [
+     "dirt_a",
+     "grass_b",
+     "dirt_a",
+     "dirt_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "path",
+    "note": "dirt road: connects S+W"
+   },
+   "road_13": {
+    "tiles": [
+     "dirt_a",
+     "dirt_b",
+     "dirt_a",
+     "dirt_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "path",
+    "note": "dirt road: connects N+S+W"
+   },
+   "road_14": {
+    "tiles": [
+     "dirt_a",
+     "dirt_b",
+     "dirt_a",
+     "dirt_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "path",
+    "note": "dirt road: connects E+S+W"
+   },
+   "road_15": {
+    "tiles": [
+     "dirt_a",
+     "dirt_b",
+     "dirt_a",
+     "dirt_b"
+    ],
+    "palette": 0,
+    "collision": "open",
+    "terrain": "path",
+    "note": "dirt road: connects N+E+S+W"
+   },
+   "flag_00": {
+    "tiles": [
+     "stonework",
+     "stonework",
+     "stonework",
+     "stonework"
+    ],
+    "palette": 3,
+    "collision": "open",
+    "terrain": "stone",
+    "note": "stone path: connects nothing"
+   },
+   "flag_01": {
+    "tiles": [
+     "stone_a",
+     "stone_b",
+     "stonework",
+     "stonework"
+    ],
+    "palette": 3,
+    "collision": "open",
+    "terrain": "stone",
+    "note": "stone path: connects N"
+   },
+   "flag_02": {
+    "tiles": [
+     "stonework",
+     "stone_b",
+     "stonework",
+     "stone_b"
+    ],
+    "palette": 3,
+    "collision": "open",
+    "terrain": "stone",
+    "note": "stone path: connects E"
+   },
+   "flag_03": {
+    "tiles": [
+     "stone_a",
+     "stone_b",
+     "stonework",
+     "stone_b"
+    ],
+    "palette": 3,
+    "collision": "open",
+    "terrain": "stone",
+    "note": "stone path: connects N+E"
+   },
+   "flag_04": {
+    "tiles": [
+     "stonework",
+     "stonework",
+     "stone_a",
+     "stone_b"
+    ],
+    "palette": 3,
+    "collision": "open",
+    "terrain": "stone",
+    "note": "stone path: connects S"
+   },
+   "flag_05": {
+    "tiles": [
+     "stone_a",
+     "stone_b",
+     "stone_a",
+     "stone_b"
+    ],
+    "palette": 3,
+    "collision": "open",
+    "terrain": "stone",
+    "note": "stone path: connects N+S"
+   },
+   "flag_06": {
+    "tiles": [
+     "stonework",
+     "stone_b",
+     "stone_a",
+     "stone_b"
+    ],
+    "palette": 3,
+    "collision": "open",
+    "terrain": "stone",
+    "note": "stone path: connects E+S"
+   },
+   "flag_07": {
+    "tiles": [
+     "stone_a",
+     "stone_b",
+     "stone_a",
+     "stone_b"
+    ],
+    "palette": 3,
+    "collision": "open",
+    "terrain": "stone",
+    "note": "stone path: connects N+E+S"
+   },
+   "flag_08": {
+    "tiles": [
+     "stone_a",
+     "stonework",
+     "stone_a",
+     "stonework"
+    ],
+    "palette": 3,
+    "collision": "open",
+    "terrain": "stone",
+    "note": "stone path: connects W"
+   },
+   "flag_09": {
+    "tiles": [
+     "stone_a",
+     "stone_b",
+     "stone_a",
+     "stonework"
+    ],
+    "palette": 3,
+    "collision": "open",
+    "terrain": "stone",
+    "note": "stone path: connects N+W"
+   },
+   "flag_10": {
+    "tiles": [
+     "stone_a",
+     "stone_b",
+     "stone_a",
+     "stone_b"
+    ],
+    "palette": 3,
+    "collision": "open",
+    "terrain": "stone",
+    "note": "stone path: connects E+W"
+   },
+   "flag_11": {
+    "tiles": [
+     "stone_a",
+     "stone_b",
+     "stone_a",
+     "stone_b"
+    ],
+    "palette": 3,
+    "collision": "open",
+    "terrain": "stone",
+    "note": "stone path: connects N+E+W"
+   },
+   "flag_12": {
+    "tiles": [
+     "stone_a",
+     "stonework",
+     "stone_a",
+     "stone_b"
+    ],
+    "palette": 3,
+    "collision": "open",
+    "terrain": "stone",
+    "note": "stone path: connects S+W"
+   },
+   "flag_13": {
+    "tiles": [
+     "stone_a",
+     "stone_b",
+     "stone_a",
+     "stone_b"
+    ],
+    "palette": 3,
+    "collision": "open",
+    "terrain": "stone",
+    "note": "stone path: connects N+S+W"
+   },
+   "flag_14": {
+    "tiles": [
+     "stone_a",
+     "stone_b",
+     "stone_a",
+     "stone_b"
+    ],
+    "palette": 3,
+    "collision": "open",
+    "terrain": "stone",
+    "note": "stone path: connects E+S+W"
+   },
+   "flag_15": {
+    "tiles": [
+     "stone_a",
+     "stone_b",
+     "stone_a",
+     "stone_b"
+    ],
+    "palette": 3,
+    "collision": "open",
+    "terrain": "stone",
+    "note": "stone path: connects N+E+S+W"
+   },
+   "wood_00": {
+    "tiles": [
+     "grass_a",
+     "grass_b",
+     "grass_a",
+     "grass_b"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "forest",
+    "note": "forest: canopy toward nothing"
+   },
+   "wood_01": {
+    "tiles": [
+     "tree_tl",
+     "tree_tr",
+     "grass_a",
+     "grass_b"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "forest",
+    "note": "forest: canopy toward N"
+   },
+   "wood_02": {
+    "tiles": [
+     "grass_a",
+     "tree_tr",
+     "grass_a",
+     "tree_br"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "forest",
+    "note": "forest: canopy toward E"
+   },
+   "wood_03": {
+    "tiles": [
+     "tree_tl",
+     "tree_tr",
+     "grass_a",
+     "tree_br"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "forest",
+    "note": "forest: canopy toward N+E"
+   },
+   "wood_04": {
+    "tiles": [
+     "grass_a",
+     "grass_b",
+     "tree_bl",
+     "tree_br"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "forest",
+    "note": "forest: canopy toward S"
+   },
+   "wood_06": {
+    "tiles": [
+     "grass_a",
+     "tree_tr",
+     "tree_bl",
+     "tree_br"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "forest",
+    "note": "forest: canopy toward E+S"
+   },
+   "wood_08": {
+    "tiles": [
+     "tree_tl",
+     "grass_b",
+     "tree_bl",
+     "grass_b"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "forest",
+    "note": "forest: canopy toward W"
+   },
+   "wood_09": {
+    "tiles": [
+     "tree_tl",
+     "tree_tr",
+     "tree_bl",
+     "grass_b"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "forest",
+    "note": "forest: canopy toward N+W"
+   },
+   "wood_12": {
+    "tiles": [
+     "tree_tl",
+     "grass_b",
+     "tree_bl",
+     "tree_br"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "forest",
+    "note": "forest: canopy toward S+W"
+   },
+   "rail_00": {
+    "tiles": [
+     "grass_a",
+     "grass_b",
+     "grass_a",
+     "grass_b"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "boundary",
+    "note": "fence: joins nothing (a lone post)"
+   },
+   "rail_01": {
+    "tiles": [
+     "fence_post",
+     "fence_post",
+     "grass_a",
+     "grass_b"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "boundary",
+    "note": "fence: joins N"
+   },
+   "rail_02": {
+    "tiles": [
+     "grass_a",
+     "fence_rail",
+     "grass_a",
+     "fence_rail"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "boundary",
+    "note": "fence: joins E"
+   },
+   "rail_03": {
+    "tiles": [
+     "fence_post",
+     "fence_post",
+     "grass_a",
+     "fence_rail"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "boundary",
+    "note": "fence: joins N+E"
+   },
+   "rail_04": {
+    "tiles": [
+     "grass_a",
+     "grass_b",
+     "fence_post",
+     "fence_post"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "boundary",
+    "note": "fence: joins S"
+   },
+   "rail_05": {
+    "tiles": [
+     "fence_post",
+     "fence_post",
+     "fence_post",
+     "fence_post"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "boundary",
+    "note": "fence: joins N+S"
+   },
+   "rail_06": {
+    "tiles": [
+     "grass_a",
+     "fence_rail",
+     "fence_post",
+     "fence_post"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "boundary",
+    "note": "fence: joins E+S"
+   },
+   "rail_07": {
+    "tiles": [
+     "fence_post",
+     "fence_post",
+     "fence_post",
+     "fence_post"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "boundary",
+    "note": "fence: joins N+E+S"
+   },
+   "rail_08": {
+    "tiles": [
+     "fence_rail",
+     "grass_b",
+     "fence_rail",
+     "grass_b"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "boundary",
+    "note": "fence: joins W"
+   },
+   "rail_09": {
+    "tiles": [
+     "fence_post",
+     "fence_post",
+     "fence_rail",
+     "grass_b"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "boundary",
+    "note": "fence: joins N+W"
+   },
+   "rail_10": {
+    "tiles": [
+     "fence_rail",
+     "fence_rail",
+     "fence_rail",
+     "fence_rail"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "boundary",
+    "note": "fence: joins E+W"
+   },
+   "rail_11": {
+    "tiles": [
+     "fence_post",
+     "fence_post",
+     "fence_rail",
+     "fence_rail"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "boundary",
+    "note": "fence: joins N+E+W"
+   },
+   "rail_12": {
+    "tiles": [
+     "fence_rail",
+     "grass_b",
+     "fence_post",
+     "fence_post"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "boundary",
+    "note": "fence: joins S+W"
+   },
+   "rail_13": {
+    "tiles": [
+     "fence_post",
+     "fence_post",
+     "fence_post",
+     "fence_post"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "boundary",
+    "note": "fence: joins N+S+W"
+   },
+   "rail_14": {
+    "tiles": [
+     "fence_rail",
+     "fence_rail",
+     "fence_post",
+     "fence_post"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "boundary",
+    "note": "fence: joins E+S+W"
+   },
+   "rail_15": {
+    "tiles": [
+     "fence_post",
+     "fence_post",
+     "fence_post",
+     "fence_post"
+    ],
+    "palette": 0,
+    "collision": "solid",
+    "terrain": "boundary",
+    "note": "fence: joins N+E+S+W"
+   }
+  }
+ }
+}

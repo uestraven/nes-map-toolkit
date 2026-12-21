@@ -148,9 +148,20 @@ def decode_grid(m: dict, ts: dict):
 
 
 def walkable_at(ts: dict, grid, x: int, y: int) -> bool:
+    """Can the player stand here? An UNREADABLE collision class is not walkable.
+
+    `check_tileset` reports a metatile whose collision the engine does not know
+    as METATILE_COLLISION, which is the right place for it. This function is
+    called from inside the route flood, where raising would abort the whole
+    validation pass and replace a precise finding with a traceback -- so it
+    answers the question conservatively and lets the checker do the reporting.
+    """
     if not (0 <= y < len(grid)) or not (0 <= x < len(grid[y])):
         return False
-    return collision_of(ts["metatiles"][grid[y][x]]) in WALKABLE
+    try:
+        return collision_of(ts["metatiles"][grid[y][x]]) in WALKABLE
+    except (KeyError, IndexError):
+        return False
 
 
 # ---------------------------------------------------------------- checks --

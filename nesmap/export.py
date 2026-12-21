@@ -132,7 +132,14 @@ def materialize(src, dst, follow_links: bool = True) -> dict:
     return {"links": links, "root": str(dst)}
 
 
-def tree_hashes(root, skip=(JOURNAL_DIR,)) -> dict:
+#: Editor-only state that lives beside a project without being part of it --
+#: the stamp library. It is not a resource, the compiler never reads it, and
+#: saving a stamp is not a change to the project, so it is outside everything
+#: the export machinery compares: staging, promotion and the drift check.
+EDITOR_DIR = ".nesmap-studio"
+
+
+def tree_hashes(root, skip=(JOURNAL_DIR, EDITOR_DIR)) -> dict:
     """`{relative path: sha256}` for every regular file, links resolved.
 
     WALKED WITH `os.walk(followlinks=True)`, NOT `rglob`, and that is a bug

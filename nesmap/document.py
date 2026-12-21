@@ -154,6 +154,11 @@ class MapDocument:
         # editor gives every window the same history.
         self.history = history if history is not None else History()
         self._saved_revision = revision(authored)
+        #: Rebuilt when the tileset's metatile list changes length. Cached
+        #: once, it went stale the moment terrain automation added map tiles
+        #: to the tileset, and `metatile_at` then returned None for every one
+        #: of them -- which reads as "this cell resolves to nothing".
+        self._mt_cache_len = len(tileset.get("metatiles") or [])
         self._mt_index = {mt["name"]: i
                           for i, mt in enumerate(tileset["metatiles"])}
 
@@ -189,8 +194,12 @@ class MapDocument:
     def metatile_at(self, x: int, y: int) -> dict:
         """The metatile the cell resolves to, or None if the legend lacks it."""
         mtname = (self.map.get("legend") or {}).get(self.char_at(x, y))
+        metatiles = self.tileset.get("metatiles") or []
+        if len(metatiles) != self._mt_cache_len:
+            self._mt_cache_len = len(metatiles)
+            self._mt_index = {mt["name"]: i for i, mt in enumerate(metatiles)}
         i = self._mt_index.get(mtname)
-        return self.tileset["metatiles"][i] if i is not None else None
+        return metatiles[i] if i is not None else None
 
     def legend_char_for(self, metatile_name: str):
         """The legend character that paints a metatile, or None.
@@ -271,6 +280,52 @@ class MapDocument:
                           undo, [(x, y) for x, y, _ in changes], source,
                           scope=self.name))
         return len(changes)
+
+    def apply_result(self, rows=None, legend=None, editor=None,
+                     label="edit", source="auto") -> bool:
+        """Swap in a computed result -- rows, legend and `$editor` -- as ONE
+        reversible edit.
+
+        WHY A WHOLESALE SWAP RATHER THAN A LIST OF CELLS. An automatic terrain
+        rule can change three things at once: the cells, the legend (a map
+        gains an entry the first time it uses a shape), and the editor's own
+        notes (a decorative choice, a pin). Those have to arrive and depart
+        together -- rows referring to a legend entry an undo has removed is a
+        map the compiler rejects. `paint_many` stays for ordinary strokes,
+        which touch cells and nothing else.
+        """
+        before = {
+            "rows": list(self.map["rows"]),
+            "legend": copy.deepcopy(self.map.get("legend") or {}),
+            "editor": copy.deepcopy(self.map.get(periods.EDITOR_KEY)),
+        }
+        after = {
+            "rows": list(rows) if rows is not None else before["rows"],
+            "legend": (copy.deepcopy(legend) if legend is not None
+                       else before["legend"]),
+            "editor": (copy.deepcopy(editor) if editor is not None
+                       else before["editor"]),
+        }
+        if after == before:
+            return False
+
+        def restore(state):
+            self.map["rows"] = list(state["rows"])
+            self.map["legend"] = copy.deepcopy(state["legend"])
+            if state["editor"] is None:
+                self.map.pop(periods.EDITOR_KEY, None)
+            else:
+                self.map[periods.EDITOR_KEY] = copy.deepcopy(state["editor"])
+
+        changed = [(x, y) for y in range(min(len(before["rows"]),
+                                             len(after["rows"])))
+                   for x in range(min(len(before["rows"][y]),
+                                      len(after["rows"][y])))
+                   if before["rows"][y][x] != after["rows"][y][x]]
+        self._commit(Edit("result", label, lambda: restore(after),
+                          lambda: restore(before), changed, source,
+                          scope=self.name))
+        return True
 
     def set_field(self, key: str, value, source="hand") -> None:
         """Replace one top-level authored field, reversibly.

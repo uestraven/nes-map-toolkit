@@ -884,9 +884,23 @@ def the_compiler_error_line_is_found_past_its_notes(ctx):
 
 @test
 def the_engine_revision_is_recorded(ctx):
+    """And it is THIS tree's revision, or none at all.
+
+    `git -C <dir>` walks upwards to find a repository, so an engine tree that
+    is not itself a checkout -- an exported tag, a copy under this repository's
+    own build/ -- would be recorded with whatever repository encloses it. That
+    is worse than an empty field: the whole provenance record would name a
+    commit from the wrong project. So the contract is one of two states, and
+    never a borrowed revision.
+    """
     d = ctx.engine.as_dict()
-    eq(len(d["revision"]), 40, "a full git revision")
-    ok(d["describe"], "a describe string")
+    ok(d["describe"], "a describe string either way")
+    if (ctx.engine.root / ".git").exists():
+        eq(len(d["revision"]), 40, "a full git revision for a real checkout")
+    else:
+        eq(d["revision"], "", "no revision for a tree that is not a checkout")
+        eq(d["describe"], "(not a git checkout)", "and it says so plainly")
+        eq(d["dirty"], False, "and claims nothing about dirtiness")
 
 
 # -------------------------------------------------------------- runner --
