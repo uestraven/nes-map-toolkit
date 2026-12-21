@@ -43,10 +43,11 @@ Pan              middle-drag, or hold Space and drag, or the scrollbars.
 Zoom             Ctrl+wheel, at the cursor.  F fits the map.  N native scale.
 Grid             G.
 Save             Ctrl+S.  A refused save writes nothing and keeps your edits.
-NES screen       SHIFT-drag the dashed outline to move the initial view.
-                 It takes Shift so the outline cannot swallow a brush stroke
-                 that merely crosses it. The origin snaps to an even cell,
-                 which the attribute grid requires.
+NES screen       6, then drag ANYWHERE inside the dashed outline -- or
+                 Shift-drag it with any tool. The proposed position is drawn
+                 solid in amber, labelled, while you drag. The screen moves in
+                 TWOS: the attribute grid is anchored to pairs of squares, so
+                 there is no odd position to land on.
 
 Overlays
 ${OVERLAY_DEFS.map(([, l, m]) => `  ${l.padEnd(12)} ${m}`).join('\n')}
@@ -335,6 +336,16 @@ function drawRoutes() {
   });
 }
 
+function sayViewDrag(d, to) {
+  const at = to ? proposedView(d.start, to) : (d.from || [0, 0]);
+  const from = d.from || [0, 0];
+  say(`NES screen → (${at[0]}, ${at[1]})` +
+      (at[0] === from[0] && at[1] === from[1]
+        ? ' — unchanged so far; it moves in TWOS, so drag further'
+        : ` — from (${from[0]}, ${from[1]}). Release to place it.`) +
+      ' Moves in TWOS: the attribute grid needs an even square.');
+}
+
 function drawPending() {
   const px = cellPx();
   const sel = S.state.selection;
@@ -354,6 +365,29 @@ function drawPending() {
     ctx.lineWidth = 2;
     S.drag.preview.forEach(([x, y]) =>
       ctx.strokeRect(x * px + 2, y * px + 2, px - 4, px - 4));
+  }
+
+  /* THE GHOST. A screen drag that draws nothing until release is a drag an
+   * author cannot tell is happening -- the outline stayed put and only the
+   * status line changed. The proposed position is drawn solid and tinted,
+   * from the same function that will commit it, and the current position is
+   * left dashed underneath so the move is legible as a move. */
+  if (S.drag && S.drag.kind === 'viewport') {
+    const [gx, gy] = S.drag.proposed || S.drag.from || [0, 0];
+    ctx.save();
+    ctx.fillStyle = 'rgba(224, 163, 60, .13)';
+    ctx.fillRect(gx * px, gy * px, VIEW_W * px, VIEW_H * px);
+    ctx.strokeStyle = '#e0a33c';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(gx * px + 1.5, gy * px + 1.5,
+                   VIEW_W * px - 3, VIEW_H * px - 3);
+    if (px >= 20) {
+      ctx.fillStyle = '#e0a33c';
+      ctx.font = `bold ${Math.min(14, px / 2)}px ` +
+                 getComputedStyle(document.body).fontFamily;
+      ctx.fillText(`NES screen (${gx}, ${gy})`, gx * px + 6, gy * px + 16);
+    }
+    ctx.restore();
   }
   if (S.pasting && S.state.clip && S.hover) {
     ctx.strokeStyle = '#e0a33c';
@@ -886,6 +920,11 @@ function renderCoords() {
 wrap.addEventListener('pointermove', (ev) => {
   S.hover = cellAt(ev);
   renderCoords();
+  /* A MOVE CURSOR WHERE A GRAB WOULD WORK. Without it the only way to find out
+   * whether Shift+drag had caught the screen was to try it, and a miss painted
+   * terrain. */
+  wrap.classList.toggle('grabView',
+    !S.drag && canGrabView(S.hover[0], S.hover[1], ev.shiftKey));
   if (S.drag) continueDrag(ev);
   else if (S.pasting) drawMap();
 });
@@ -905,15 +944,18 @@ wrap.addEventListener('pointerdown', (ev) => {
   if (S.pasting) { commitPaste([x, y]); return; }
   if (!inBounds(x, y)) { say(`(${x}, ${y}) is outside the map`); return; }
 
-  /* The NES screen outline is draggable, which is how the initial view is set
-   * -- it is a property of the map, not of the editor. IT TAKES SHIFT. The
-   * outline is 58 cells long and sits wherever the author put it, so grabbing
-   * it on a bare press silently ate every pencil stroke that crossed it; on
-   * this fixture that was all of row 16 and both of columns 0 and 15. */
-  if (ev.shiftKey && S.overlays.viewport && onViewportEdge(x, y)) {
-    S.drag = {kind: 'viewport', start: [x, y], last: [x, y]};
+  /* Moving the NES screen is a property of the map, not of the editor, and
+   * there are two ways in: the SCREEN TOOL, where a plain drag moves it and
+   * nothing else, and SHIFT+DRAG as a shortcut for anyone who knows it. Shift
+   * is needed for the shortcut because a bare press would otherwise swallow
+   * every brush stroke crossing the box -- on this fixture, a third of the
+   * map. */
+  if (canGrabView(x, y, ev.shiftKey)) {
+    S.drag = {kind: 'viewport', start: [x, y], last: [x, y],
+              from: (S.state.map.init_view || [0, 0]).slice()};
     wrap.setPointerCapture(ev.pointerId);
-    say('drag the NES screen, release to place it');
+    sayViewDrag(S.drag);
+    drawMap();
     return;
   }
   if (S.tool === 'eyedropper') {
@@ -952,6 +994,8 @@ function continueDrag(ev) {
     d.preview = rectCells(d.start[0], d.start[1], x, y);
   } else if (d.kind === 'viewport') {
     d.preview = [];
+    d.proposed = proposedView(d.start, [x, y]);
+    sayViewDrag(d, [x, y]);
   }
   d.last = [x, y];
   drawMap();
@@ -1038,13 +1082,41 @@ function rectCells(x0, y0, x1, y1) {
   return out;
 }
 
+/* ANYWHERE INSIDE THE BOX, not just its one-cell perimeter. The outline is a
+ * thin rectangle on a 32-pixel grid; asking an author to hit it exactly, while
+ * holding a modifier, is asking for a miss -- and a miss painted terrain
+ * instead. The whole 16x15 area is the handle. */
+function inViewportBox(x, y) {
+  const [vx, vy] = S.state.map.init_view || [0, 0];
+  return x >= vx && x < vx + VIEW_W && y >= vy && y < vy + VIEW_H;
+}
+
 function onViewportEdge(x, y) {
   const [vx, vy] = S.state.map.init_view || [0, 0];
   const onX = x === vx || x === vx + VIEW_W - 1;
   const onY = y === vy || y === vy + VIEW_H - 1;
-  const inX = x >= vx && x < vx + VIEW_W;
-  const inY = y >= vy && y < vy + VIEW_H;
-  return (onX && inY) || (onY && inX);
+  return inViewportBox(x, y) && (onX || onY);
+}
+
+/* Where the screen WOULD land for a drag from `from` to `to`, snapped to an
+ * even square and clamped inside the map. The ghost and the commit both call
+ * this, so what is drawn is exactly what is written -- a preview computed
+ * separately from the action it previews is a preview that can lie. */
+function proposedView(from, to) {
+  const m = S.state.map;
+  const [vx, vy] = m.init_view || [0, 0];
+  let nx = Math.round((vx + (to[0] - from[0])) / 2) * 2;
+  let ny = Math.round((vy + (to[1] - from[1])) / 2) * 2;
+  nx = Math.min(Math.max(nx, 0), Math.max(0, m.width - VIEW_W));
+  ny = Math.min(Math.max(ny, 0), Math.max(0, m.height - VIEW_H));
+  return [nx, ny];
+}
+
+/* Could a press here start a screen drag? Used for the cursor as well as the
+ * gesture, so the affordance and the behaviour cannot disagree. */
+function canGrabView(x, y, shift) {
+  return !!S.state && S.overlays.viewport && inBounds(x, y)
+      && inViewportBox(x, y) && (shift || S.tool === 'screen');
 }
 
 /* The engine anchors the attribute grid to the nametable, so an odd origin
@@ -1061,15 +1133,23 @@ async function moveViewport(from, to) {
   let nx = Math.round((vx + d[0]) / 2) * 2, ny = Math.round((vy + d[1]) / 2) * 2;
   nx = Math.min(Math.max(nx, 0), Math.max(0, m.width - VIEW_W));
   ny = Math.min(Math.max(ny, 0), Math.max(0, m.height - VIEW_H));
-  if (nx === vx && ny === vy) return;
-  say(`init_view \u2192 (${nx}, ${ny}) — snapped to an even boundary, which ` +
-      `the attribute grid requires`);
+  if (nx === vx && ny === vy) {
+    say(`the NES screen stayed at (${vx}, ${vy}) — it moves in TWOS, ` +
+        `because the attribute grid is anchored to pairs of squares, and ` +
+        `this drag either ended where it began or is already hard against ` +
+        `the edge of the map`);
+    return;
+  }
   /* The initial view is part of the map, and the session owns map edits, so
    * this goes through the same gate as everything else. */
-  await api('move_viewport', {to: [nx, ny]}).catch((e) => {
+  try {
+    await api('move_viewport', {to: [nx, ny]});
+    say(`NES screen moved from (${vx}, ${vy}) to (${nx}, ${ny}). ` +
+        `Ctrl+Z puts it back.`);
+  } catch (e) {
     if (e.status === 404) say('moving the NES screen is not available in this build');
     else fail(e);
-  });
+  }
 }
 
 async function commitPaste(at) {
@@ -1289,15 +1369,24 @@ function wire() {
     else if (ev.ctrlKey && k === 'v') { ev.preventDefault(); $('btnPaste').click(); }
     else if (k === 'escape') $('btnCancel').click();
     else if (k === ' ') { S.spaceHeld = true; }
+    else if (ev.key === 'Shift' && S.hover) {
+      wrap.classList.toggle('grabView',
+        !S.drag && canGrabView(S.hover[0], S.hover[1], true));
+    }
     else if (k === 'g') { S.grid = !S.grid; drawMap(); }
     else if (k === 'f') fitMap();
     else if (k === 'n') setZoom(1, S.hover);
-    else if ('12345'.includes(k)) {
-      setTool(['pencil', 'rectangle', 'fill', 'eyedropper', 'select'][+k - 1]);
+    else if ('123456'.includes(k)) {
+      setTool(['pencil', 'rectangle', 'fill', 'eyedropper', 'select',
+               'screen'][+k - 1]);
     }
   });
   document.addEventListener('keyup', (ev) => {
     if (ev.key === ' ') S.spaceHeld = false;
+    if (ev.key === 'Shift' && S.hover) {
+      wrap.classList.toggle('grabView',
+        !S.drag && canGrabView(S.hover[0], S.hover[1], false));
+    }
   });
 
   /* WARN BEFORE DISCARDING. A reload, a navigation or a closed tab throws
@@ -1326,11 +1415,23 @@ function setTool(t) {
   document.querySelectorAll('.tool').forEach((b) =>
     b.classList.toggle('active', b.dataset.tool === t));
   wrap.classList.toggle('picking', t === 'eyedropper' || t === 'fill');
+  wrap.classList.toggle('screenTool', t === 'screen');
   say({pencil: 'pencil: drag to paint',
        rectangle: 'rectangle: drag two corners',
        fill: 'fill: click a cell to flood from THERE',
        eyedropper: 'pick: click to take the brush under the cursor',
-       select: 'select: drag a box, then Ctrl+C'}[t]);
+       select: 'select: drag a box, then Ctrl+C',
+       screen: 'screen: drag anywhere inside the dashed outline to move the ' +
+               'first screen the player sees. No modifier needed here.'}[t]);
+  /* The tool only works with its own overlay on, so turning it on is part of
+   * choosing it rather than a second thing to remember. */
+  if (t === 'screen' && !S.overlays.viewport) {
+    S.overlays.viewport = true;
+    const box = $('overlays').querySelectorAll('input')[
+      OVERLAY_DEFS.findIndex(([k]) => k === 'viewport')];
+    if (box) box.checked = true;
+    drawMap();
+  }
 }
 
 /* ============================================================== artwork */

@@ -136,6 +136,9 @@ main { flex: 1 1 auto; display: flex; min-height: 0; }
 #mapCanvas { image-rendering: pixelated; display: block; }
 #canvasWrap.panning { cursor: grabbing; }
 #canvasWrap.picking { cursor: crosshair; }
+/* The affordance for moving the NES screen, shown BEFORE the press. */
+#canvasWrap.screenTool { cursor: default; }
+#canvasWrap.grabView { cursor: move; }
 
 #statusbar {
   flex: 0 0 auto; display: flex; gap: 12px; align-items: center;

@@ -3,14 +3,14 @@
  "engine": {
   "root": "/local/home/paulcoh/workplace/jrpg-engine",
   "config": "/local/home/paulcoh/workplace/jrpg-engine/config/engine-demo.json",
-  "revision": "431c76d373c1ba7472d91e0336f50eb448925967",
-  "describe": "m2f5-complete-27-g431c76d-dirty",
-  "branch": "m2f6-resonance",
-  "dirty": true,
-  "ahead_of_origin_main": 27
+  "revision": "c461c141160cf846b1e969806024ad2c0e28519f",
+  "describe": "m2f6-complete-2-gc461c14",
+  "branch": "main",
+  "dirty": false,
+  "ahead_of_origin_main": 0
  },
  "files": {
-  "README-REVIEW-COPY.md": "cd8a0da71cf4dbea59d5fb2f3513474d522b8b51e051deeb98de4b17ba9628af",
+  "README-REVIEW-COPY.md": "a298a75eae4cb7e24d18da705e04d9fb4e4e3beee78923c608d4e328d97b1c35",
   "battle/battle.json": "99f6813ad8bd695763c3893b8f21b90d3ec9c9a338d8cb00e63d373a657c015d",
   "battle/chars_briar.battlesprites": "aa48c4f206609f8d0ac7cc8890c22e0fbcd627f96c4710edbbace05dfdb2ccb6",
   "battle/chars_rowan.battlesprites": "32c41c6f81719565b1c3ea26758aa4d4ec23840d7d773c91cfbe1bbbe4fa25e2",

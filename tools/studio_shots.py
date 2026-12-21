@@ -145,6 +145,22 @@ def main() -> int:
         b.script("document.getElementById('helpClose').click(); return 1;")
         time.sleep(0.3)
 
+        # Moving the NES screen, mid-drag, with the ghost on screen.
+        C.set_tool(b, "screen")
+        gx, gy = C.cell_xy(b, 6, 8)
+        tx, ty = C.cell_xy(b, 12, 8)
+        b.pointer([move(gx, gy), down(), pause(60), move(tx, ty, 150),
+                   pause(250)])
+        shots.append(("07b-screen-drag",
+                      "moving the NES screen: the proposed position drawn "
+                      "solid and labelled while the drag is in progress, the "
+                      "current one still dashed underneath"))
+        b.screenshot(OUT / "07b-screen-drag.png")
+        b.pointer([up()])
+        time.sleep(0.8)
+        C.click_button(b, "btnUndo")
+        C.set_tool(b, "pencil")
+
         # ---- MAP-3-R1 -------------------------------------------------
         b.script("window.__studio.openGuide('start'); return 1;")
         time.sleep(0.8)

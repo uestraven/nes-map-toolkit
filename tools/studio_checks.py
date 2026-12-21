@@ -495,6 +495,124 @@ def check_b_editing(rep, b):
     click_button(b, "btnFit")
     rep.check("Fit brought the whole map back", visible(b, 31, 23))
 
+    # ---- the NES screen, both ways in ---------------------------------
+    # The complaint this answers: Shift+drag was hard to aim and drew nothing,
+    # so there was no way to tell a grab had caught except by releasing.
+    start_view = b.script("window.__studio.S.state.map.init_view")
+    rep.eq("the screen starts where the fixture put it", start_view, [0, 2])
+
+    set_tool(b, "screen")
+    rep.check("choosing the Screen tool turns its overlay on by itself",
+              b.script("window.__studio.S.overlays.viewport") is True)
+
+    # The affordance, BEFORE any press.
+    px, py = cell_xy(b, 6, 8)                       # inside the box
+    b.pointer([move(px, py)])
+    time.sleep(0.3)
+    rep.check("hovering inside the box shows a move cursor",
+              "grabView" in b.script(
+                  "document.getElementById('canvasWrap').className"),
+              b.script("document.getElementById('canvasWrap').className"))
+    px2, py2 = cell_xy(b, 25, 20)                   # outside it
+    b.pointer([move(px2, py2)])
+    time.sleep(0.3)
+    rep.check("and not outside it",
+              "grabView" not in b.script(
+                  "document.getElementById('canvasWrap').className"),
+              b.script("document.getElementById('canvasWrap').className"))
+
+    # A drag from the MIDDLE of the box, not its one-cell edge.
+    px, py = cell_xy(b, 6, 8)
+    tx, ty = cell_xy(b, 12, 8)
+    b.pointer([move(px, py), down(), pause(60), move(tx, ty, 150), pause(200)])
+    rep.eq("a drag from inside the box is a screen drag",
+           b.script("return window.__studio.S.drag "
+                    "&& window.__studio.S.drag.kind;"), "viewport")
+    rep.eq("and the proposed position is computed while dragging",
+           b.script("return JSON.stringify(window.__studio.S.drag.proposed);"),
+           "[6,2]")
+    live = b.script("document.getElementById('message').textContent")
+    rep.check("the status line names it live, and says it snaps",
+              "(6, 2)" in live and "even square" in live, live)
+    # The GHOST: the proposed box must actually be drawn, in amber, where the
+    # map was not amber before.
+    ghost = b.script("""
+      var c = document.getElementById('mapCanvas');
+      var g = c.getContext('2d');
+      var z = window.__studio.S.zoom * 16;
+      function at(cx, cy) {
+        var d = g.getImageData(cx * z + 2, cy * z + 2, 1, 1).data;
+        return [d[0], d[1], d[2]];
+      }
+      return {inside: at(6, 2), outside: at(25, 20)};
+    """)
+    rep.check("the proposed screen is DRAWN, not only described",
+              ghost["inside"][0] > ghost["outside"][0] + 25,
+              json.dumps(ghost))
+    b.screenshot(SHOTS / "B-screen-drag.png")
+    b.pointer([up()])
+    time.sleep(1.0)
+    rep.eq("releasing moves the screen to the square that was drawn",
+           b.script("window.__studio.S.state.map.init_view"), [6, 2])
+    done = b.script("document.getElementById('message').textContent")
+    rep.check("and says so, with how to undo it",
+              "(6, 2)" in done and "Ctrl+Z" in done, done)
+    click_button(b, "btnUndo")
+    rep.eq("undo puts the screen back",
+           b.script("window.__studio.S.state.map.init_view"), start_view)
+
+    # Shift+drag, with an ordinary tool, must do the same thing.
+    set_tool(b, "pencil")
+    pick_brush(b, "Z")
+    before_rows = row(b, 8)
+    px, py = cell_xy(b, 6, 8)
+    tx, ty = cell_xy(b, 10, 8)
+    b.keys([key_down("")])                    # Shift down
+    b.pointer([move(px, py), down(), pause(60), move(tx, ty, 150), pause(120),
+               up()])
+    b.keys([key_up("")])
+    time.sleep(1.0)
+    rep.eq("Shift+drag moves the screen with an ordinary tool selected",
+           b.script("window.__studio.S.state.map.init_view"), [4, 2])
+    rep.eq("and painted nothing while doing it", row(b, 8), before_rows,
+           f"row8 {row(b, 8)!r}")
+    click_button(b, "btnUndo")
+    rep.eq("undo puts it back again",
+           b.script("window.__studio.S.state.map.init_view"), start_view)
+
+    # THE SCREEN MOVES IN TWOS. The attribute grid is anchored to pairs of
+    # squares, so there is no odd position to land on: a one-square drag moves
+    # two, and the amber label says which square before the release.
+    set_tool(b, "screen")
+    px, py = cell_xy(b, 6, 8)
+    tx, ty = cell_xy(b, 7, 8)
+    b.pointer([move(px, py), down(), pause(60), move(tx, ty, 120), pause(200)])
+    rep.eq("a one-square drag proposes a TWO-square move",
+           b.script("return JSON.stringify(window.__studio.S.drag.proposed);"),
+           "[2,2]")
+    rep.check("and says it moves in twos before the release",
+              "TWOS" in b.script(
+                  "document.getElementById('message').textContent"),
+              b.script("document.getElementById('message').textContent"))
+    b.pointer([up()])
+    time.sleep(0.8)
+    rep.eq("which is where it lands",
+           b.script("window.__studio.S.state.map.init_view"), [2, 2])
+    click_button(b, "btnUndo")
+
+    # A drag that ends where it began must change nothing, and say so.
+    px, py = cell_xy(b, 6, 8)
+    b.pointer([move(px, py), down(), pause(60), move(px + 4, py, 100),
+               move(px, py, 100), pause(120), up()])
+    time.sleep(0.8)
+    rep.eq("a drag that returns to its start changes nothing",
+           b.script("window.__studio.S.state.map.init_view"), start_view)
+    rep.check("and explains itself rather than doing nothing silently",
+              "stayed at" in b.script(
+                  "document.getElementById('message').textContent"),
+              b.script("document.getElementById('message').textContent"))
+    set_tool(b, "pencil")
+
     # The coordinate readout, including outside the map.
     px, py = cell_xy(b, 9, 7)
     b.pointer([move(px, py)])

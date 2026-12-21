@@ -3,7 +3,7 @@
 **This folder is yours.** Edit it freely: it is an independent copy with no link to anything else, so nothing you do here can change the engine checkout, the production game, or the toolkit's own test fixtures.
 
 * made from: `fixtures/watermill-art`
-* engine used to check it: `m2f5-complete-27-g431c76d-dirty` (`431c76d373c1`)
+* engine used to check it: `m2f6-complete-2-gc461c14` (`c461c141160c`)
 * four maps: Watermill Village in three periods, plus the mill interior
 
 ## Opening it

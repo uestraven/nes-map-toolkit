@@ -78,6 +78,8 @@ are most likely to see:
   Village has three. Editing one does not touch the others.
 * The **chip** beside it is the honest state: `CLEAN`, `UNSAVED: 2 maps,
   tileset`, `VALIDATING`, `SAVED`, `FAILED` or `DRAFT`.
+* **Tools** — pencil, rectangle, fill, pick, select, and **Screen** (`6`),
+  which moves the first screen the player sees.
 * **Brush** — the terrain you are painting with. Click one; its name,
   whether it blocks the player, and its colour set are underneath.
 * **Capacity** — how much of the cartridge this is using. The numbers come
@@ -125,6 +127,14 @@ Everything is on your machine. The guide works with the network disconnected.
    click to place it, or press **Escape** to change your mind. A paste that
    hangs over the edge is trimmed and Studio says how much it trimmed.
 5. Right-click any square to pick up the terrain under it.
+
+**The NES screen.** The large dashed box is the 16×15 squares the player sees
+when the map opens. Press **6** for the **Screen** tool and drag from anywhere
+inside it — the proposed position appears as a solid amber box, labelled with
+exactly where it will land, and the status line confirms the move on release.
+**Shift+drag** does the same without changing tool, and the cursor becomes a
+move cursor wherever a grab would catch. It moves in **twos**: the NES anchors
+its colour grid to pairs of squares, so there is no odd position to land on.
 
 Zoom with **Ctrl + mouse wheel** — it zooms at the pointer, so what you are
 looking at stays where it is. **Fit** shows the whole map; **1:1** shows one

@@ -169,26 +169,43 @@ const GUIDE = [
 },
 {
   id: 'screen',
-  title: 'The NES screen outline',
+  title: 'Screen — the first screen the player sees',
+  tool: 'screen',
   keys: ['viewport', 'init_view', 'camera', 'first screen', 'shift', 'dashed',
+         'move screen', 'starting view', '6',
          'INIT_VIEW', 'INIT_VIEW_ODD', 'INIT_VIEW_OUTSIDE', 'BELOW_VIEWPORT'],
   body: [
-    {purpose: 'The dashed box is the 16×15 squares the player sees when the ' +
-              'map opens.'},
+    {purpose: 'Moves the dashed box — the 16×15 squares the player sees when ' +
+              'the map opens.'},
     {steps: [
-      'Turn on the <b>NES screen</b> overlay.',
-      'Hold <b>Shift</b> and drag the dashed outline.',
-      'Release. Studio snaps it to an even square.'
+      'Press <b>6</b>. The <b>NES screen</b> overlay turns on by itself.',
+      'Drag from <b>anywhere inside</b> the dashed box. The proposed position ' +
+      'appears as a solid amber box, labelled with where it would land.',
+      'Release. The status line confirms the move.'
     ]},
-    {h: 'Why it takes Shift'},
-    {p: 'The outline is nearly sixty squares long and sits wherever you put ' +
-        'it. Without Shift, every brush stroke that merely crossed it would ' +
-        'be swallowed by a drag of the outline instead of painting.'},
+    {example: 'The village opens looking at the west bank. Press <b>6</b> and ' +
+              'drag the box six squares right: the label reads <b>NES screen ' +
+              '(6, 2)</b> as you drag, and the player now opens looking at the ' +
+              'bridge.'},
+    {undo: '<b>Ctrl+Z</b> — it is one change like any other. A drag that ends ' +
+           'where it started, or that is already hard against the edge of the ' +
+           'map, changes nothing and says so.'},
+    {h: 'The shortcut, with any tool'},
+    {p: '<b>Shift+drag</b> inside the box does the same thing without changing ' +
+        'tool. The cursor becomes a move cursor wherever a grab would work, so ' +
+        'you can see it will catch before you press.'},
+    {h: 'Why the shortcut needs Shift'},
+    {p: 'The box covers a third of this map. Without a modifier, every brush ' +
+        'stroke that merely crossed it would move the screen instead of ' +
+        'painting. The <b>Screen</b> tool needs no modifier precisely because ' +
+        'choosing it says that is what you meant.'},
     {h: 'Why it snaps to even squares'},
     {p: 'The NES anchors its colour grid to pairs of squares. An odd starting ' +
         'square shifts every colour by half a square, so Studio rounds to the ' +
-        'nearest even one and the checker refuses an odd one anyway.'},
-    {undo: '<b>Ctrl+Z</b>. It is one change like any other.'}
+        'nearest even one and the checker refuses an odd one anyway. The ' +
+        'practical effect: <b>the screen moves in twos</b>. Drag one square ' +
+        'and it moves two; there is no one-square position to land on. The ' +
+        'amber label always shows the square it will actually land on.'}
   ]
 },
 
@@ -464,7 +481,7 @@ const GUIDE = [
   keys: ['keyboard', 'shortcut', 'shortcuts', 'hotkey', 'keys', 'ctrl'],
   body: [
     {table: [
-      ['1 2 3 4 5', 'pencil · rectangle · fill · pick · select'],
+      ['1 2 3 4 5 6', 'pencil · rectangle · fill · pick · select · screen'],
       ['drag', 'paint (one change per drag)'],
       ['right-click', 'pick up the terrain under the cursor'],
       ['Ctrl+Z / Ctrl+Y', 'undo / redo'],
@@ -475,7 +492,7 @@ const GUIDE = [
       ['F', 'fit the whole map'],
       ['N', 'native scale (one screen pixel per NES pixel)'],
       ['G', 'grid'],
-      ['Shift+drag', 'move the NES screen outline'],
+      ['Shift+drag', 'move the NES screen outline (or press 6 first)'],
       ['middle-drag, or Space+drag', 'pan'],
       ['?', 'open this guide'],
       ['Escape (in the guide)', 'back to the inspector']

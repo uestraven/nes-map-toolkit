@@ -9,7 +9,7 @@ Built on MAP-3 Rev 2 (`docs/MAP3_STUDIO_REPORT.md`), which stands.
 
 A first-time designer can now find instructions without leaving the canvas,
 read why a save failed, jump to the square at fault, repair it, and see the
-list empty. **Browser checks A–I: 243 of 243 pass**, 124 of them new.
+list empty. **Browser checks A–I: 266 of 266 pass**, 147 of them new.
 
 The message catalog covers **every one of the 90 finding codes the toolkit can
 raise** — nothing falls back to the generic entry — and the Executive's exact
@@ -25,6 +25,7 @@ introduced by this milestone's own work, and both were the same mistake —
 |---|---|---|
 | **R1-1** | The **first-use card floated over the bottom-right corner of the canvas**. A designer who left it open could not paint there. It is now inside the right-hand panel, where it covers nothing. | check B's paste-over-the-edge case failing to place a clip at (30,23) |
 | **R1-2** | The **preview warning bar took vertical space when it appeared**, shrinking the canvas and moving the map under the pointer *in the middle of the very gesture the warning was about*. It is now overlaid, with `pointer-events: none`. | the same check, still failing after R1-1 was fixed |
+| **R1-3** | **Moving the NES screen was effectively undiscoverable.** The grab target was the outline's *one-cell perimeter*, it needed a modifier held at the same time, nothing was drawn moving until release, and there was no cursor hint — so the only way to learn whether a grab had caught was to let go, and a miss painted terrain instead. §5a. | Executive feedback |
 
 A new check samples the four corners and the centre of the visible canvas and
 requires the canvas itself to be what is there, so neither can come back.
@@ -121,25 +122,25 @@ re-measurement once the in-progress battle work landed; it has (`431c76d`,
 
 ```
 nesmap/diagnostics.py                1002  the catalog, the context, the grouping
-nesmap/studio/static/guide.js         552  14 topics, the search index
+nesmap/studio/static/guide.js         569  14 topics, the search index
 tests/test_diagnostics.py             579  23 tests, no browser
-nesmap/studio/static/studio.js       2125  (+501)  issue cards, guide panel, warnings
-nesmap/studio/static/studio.css       340  (+136)  the new surfaces
-nesmap/studio/static/index.html       290   (+59)  the two panels, the warning bar
+nesmap/studio/static/studio.js       2226  (+602)  issue cards, guide panel, warnings, Screen tool
+nesmap/studio/static/studio.css       343  (+139)  the new surfaces
+nesmap/studio/static/index.html       292   (+61)  the two panels, the warning bar, Screen
 nesmap/session.py                    1290  (+118)  issues(), preview_warnings()
 nesmap/studio/server.py               462    (+7)  /api/issues, /api/preview
 nesmap/routes.py                            (+18)  route identity in the detail
-tools/studio_checks.py               1778  (+670)  checks H and I
+tools/studio_checks.py               1896  (+788)  checks H and I, the screen drag
 ```
 
 Revisions (sha256, first 16):
 
 ```
 nesmap/diagnostics.py            42e91be9b1ac7f04
-nesmap/studio/static/guide.js    26b4e60748240736
-nesmap/studio/static/studio.js   aaa0b4667d22fda3
-nesmap/studio/static/studio.css  1f62db48096c1089
-nesmap/studio/static/index.html  38731a63533d4c94
+nesmap/studio/static/guide.js    4ca50b18795a60eb
+nesmap/studio/static/studio.js   090002e3d184dfe4
+nesmap/studio/static/studio.css  56b0978d64e53da3
+nesmap/studio/static/index.html  d0fa6f2ebfe2d3b3
 nesmap/session.py                7f37932f4dbf6a59
 nesmap/studio/server.py          ff85b659a63ff5e6
 nesmap/routes.py                 e3e5484f8acb841b
@@ -248,6 +249,43 @@ was re-run after this edit and confirms it.
 
 ---
 
+## 5a. Moving the NES screen
+
+Reported by the Executive as *"shift dragging is very hard and there's no
+visual indicator that I am successfully dragging"*. Both halves were true, and
+there were four separate causes:
+
+| | was | now |
+|---|---|---|
+| **Target** | the outline's **one-cell perimeter**, on a 32-pixel grid | **anywhere inside the 16×15 box** |
+| **Modifier** | Shift, always | a **Screen tool** (`6`) that needs none; Shift remains the shortcut for any other tool |
+| **Feedback during** | nothing — `continueDrag` explicitly set the preview to empty and redrew the outline at its **old** position | the proposed position is drawn **solid, tinted and labelled** `NES screen (6, 2)`, with the current position left dashed underneath, and the status line names the square live |
+| **Feedback before** | nothing | the cursor becomes a **move** cursor wherever a grab would catch, tracked on pointer move *and* on Shift being pressed or released |
+| **Feedback after** | a snap message that fired only when the position changed | *"NES screen moved from (0, 2) to (6, 2). Ctrl+Z puts it back."* |
+
+The ghost and the commit now call **one function**, `proposedView()`, so the
+square that is drawn is the square that is written — a preview computed
+separately from the action it previews is a preview that can lie.
+
+Choosing the Screen tool also **turns its overlay on by itself**, because a
+tool that silently does nothing until a checkbox is found is not a tool.
+
+### A claim I had to correct
+
+The guide, the help text and this report's first draft all said a one-square
+drag "rounds back to where it began". It does not: `Math.round(1/2)` is 1, so
+**a one-square drag moves two**. The behaviour is the better of the two — a
+small drag gets a response rather than nothing — so the behaviour stands and
+the claim was corrected in all four places. Studio now says *"it moves in
+TWOS: the attribute grid needs an even square"*, and a check asserts a
+one-square drag proposes `(2, 2)` rather than asserting the comfortable thing.
+
+Thirteen checks cover it, including that the ghost is **actually drawn** —
+sampled from the canvas, not inferred from state — and that Shift+drag with the
+pencil selected moves the screen and **paints nothing**.
+
+---
+
 ## 6. The refused-save panel
 
 A refusal used to be a dialog, and a dismissed dialog takes its explanation
@@ -339,7 +377,7 @@ absorbed findings' own structured identity, not written into the fixture.
 | | |
 |---|---|
 | `tests/test_diagnostics.py` | **23 passed, 0 failed** — catalog, grouping, the pasted case, the live comparison, warnings, the no-change guarantee |
-| `tools/studio_checks.py` **H** (the side guide) | **60 passed, 0 failed** |
+| `tools/studio_checks.py` **H** (the side guide) | **64 passed, 0 failed** |
 | `tools/studio_checks.py` **I** (diagnostics and repair) | **64 passed, 0 failed** |
 
 ### Retained, re-run at closure
@@ -351,7 +389,7 @@ absorbed findings' own structured identity, not written into the fixture.
 | `tests/test_map2.py` | 51 passed, 0 failed |
 | `tests/test_map3.py` | 25 passed, 0 failed |
 | `tests/test_studio.py` | 32 passed, 0 failed |
-| `tools/studio_checks.py` **A–I** | **243 passed, 0 failed** |
+| `tools/studio_checks.py` **A–I** | **266 passed, 0 failed** |
 | `tools/run_all.py` | see §10 |
 
 Screenshots: `evidence/studio/`, `08-guide` through `13-learn-more` are new.
@@ -375,19 +413,22 @@ finding is reachable through an issue.
    the routes page; `routing` does not. Every topic carries an explicit
    synonym list to cover the common cases, and every diagnostic code is an
    exact key.
-3. **The first-use card is remembered in `localStorage`.** A browser with
+3. **The NES screen moves in twos and cannot be moved by one.** That is the
+   hardware, not a limitation of the control, and Studio says so rather than
+   appearing to ignore a small drag.
+4. **The first-use card is remembered in `localStorage`.** A browser with
    storage disabled shows it on every load. It is dismissible every time and
    covers nothing.
-4. **Fill and paste warn after the fact**, not during, because a flood's
+5. **Fill and paste warn after the fact**, not during, because a flood's
    extent is not knowable until the server has run it. The warning says so
    ("This is already painted — Ctrl+Z takes it back").
-5. **Route checks remain terrain-only.** Said in the guide, in the API
+6. **Route checks remain terrain-only.** Said in the guide, in the API
    response and in the repair text, but it is still a limit of the analysis
    and not of its presentation.
-6. **Generic guidance** where the answer genuinely is generic — §4 lists
+7. **Generic guidance** where the answer genuinely is generic — §4 lists
    exactly where and why.
-7. **The guide is English only** and has no print view.
-8. **Deferred and untouched:** MAP-4 terrain automation, MAP-5 object
+8. **The guide is English only** and has no print view.
+9. **Deferred and untouched:** MAP-4 terrain automation, MAP-5 object
    authoring, MAP-6 wider AI authoring, MAP-7 full period management. D1
    (production capacity) remains with Engine Headquarters. D9 (cross-tree
    writes) remains disabled.

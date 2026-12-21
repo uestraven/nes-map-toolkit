@@ -11,6 +11,7 @@ of `fixtures/watermill-art`.
 * `05-refusal.png` — the save refused: the far bank can no longer be reached, nothing was written, and a draft is offered instead
 * `06-saved.png` — the same project saved: validated, compiled, promoted, history cleared
 * `07-keys.png` — the key list, reachable from the toolbar
+* `07b-screen-drag.png` — moving the NES screen: the proposed position drawn solid and labelled while the drag is in progress, the current one still dashed underneath
 * `08-guide.png` — the side guide: searchable, open beside a live map, on the walkthrough page
 * `09-guide-search.png` — searching by an exact diagnostic code lands on the right page
 * `10-issues.png` — the Executive's five findings as two primary issues, with the preview warning on the status line
