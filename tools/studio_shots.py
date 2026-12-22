@@ -560,7 +560,7 @@ def main() -> int:
             "33-door-link",
             "LINKING A DOOR: both ends previewed before anything is made -- "
             "the way out, the way back, the terrain at each end, and a note "
-            "that the engine's own re-arm rule already handles arriving on "
+            "that the engine's arrival suppression already handles arriving on "
             "the return door. Studio makes both ends as ONE transaction, so "
             "one undo takes the pair"))
         b.screenshot(OUT / "33-door-link.png")
@@ -607,6 +607,62 @@ def main() -> int:
             "pressing A publishes the id and displays NO TEXT, because this "
             "engine has no dialogue interpreter"))
         b.screenshot(OUT / "35-character-fields.png")
+
+        # ---- MAP-5-R1: the simulator ---------------------------------
+        # A draft and a plan first, so the preview has something to show that
+        # the engine cannot run -- which is half of what it is for.
+        # A DRAFT BELONGS TO THE MAP ITS CHARACTER IS ON. The miller lives in
+        # the interior, so the draft for interaction 1 is written there.
+        C.open_map_in_browser(b, "mill_interior")
+        C.pt_api(b, "dialogue_draft",
+                 {"interact": 1, "line": "Mind the wheel, it bites.",
+                  "speaker": "miller"})
+        C.open_map_in_browser(b, "watermill_i")
+        for kind, cell in (("chest", [3, 11]), ("encounter", [2, 11]),
+                           ("searchable", [2, 12]), ("trigger", [3, 13])):
+            C.pt_api(b, "add_marker",
+                     {"kind": kind, "at": cell, "label": f"a planned {kind}"})
+        C.pt_launch(b, map="watermill_i", cell=[3, 12], startKind="picked")
+        time.sleep(0.8)
+        shots.append((
+            "36-playtest",
+            "WALKING THE LIVE PROJECT, with no engine, no ROM and no "
+            "emulator: the frame says STUDIO PREVIEW the whole time, the "
+            "panel says which budgets are NOT enforced here and that the "
+            "export remains the authority, and the traversal figures state "
+            "their own assumptions. Nothing was saved or exported to get "
+            "here"))
+        b.screenshot(OUT / "36-playtest.png")
+
+        C.pt_tap(b, "c")
+        time.sleep(0.6)
+        shots.append((
+            "37-playtest-overlay",
+            "WHY THE PLAYER CANNOT GET THROUGH: collision drawn over the "
+            "live map with a legend -- walkable, solid, water, doors, "
+            "characters, and one symbol and colour for each kind of planning "
+            "marker. The inspector names the square ahead and the reason it "
+            "is blocked; the legend cannot intercept a key or a click"))
+        b.screenshot(OUT / "37-playtest-overlay.png")
+        C.pt_tap(b, "c")
+
+        C.walk_to(b, 23, 12)
+        C.pt_hold(b, "up", cells=1, timeout=6)
+        C.walk_to(b, 2, 3)
+        C.pt_hold(b, "up", cells=1, timeout=3)
+        C.pt_tap(b, "space")
+        time.sleep(0.8)
+        shots.append((
+            "38-playtest-draft",
+            "THE DRAFT, SHOWN AS A DRAFT: the player walked through an "
+            "UNSAVED door into an interior and spoke to the resident the "
+            "interaction id resolves to. The line is exactly what was typed, "
+            "paginated, and labelled DRAFT every time -- because this engine "
+            "has no dialogue system and a preview that looked like gameplay "
+            "would be a lie"))
+        b.screenshot(OUT / "38-playtest-draft.png")
+        C.pt_tap(b, "escape")
+        C.pt_exit(b)
     finally:
         b.stop()
         srv.shutdown()

@@ -245,9 +245,16 @@ local function main()
   local again = (ARGS and ARGS.REPEAT_IN) or (ARGS and ARGS.INTO_DOOR) or "up"
   step(again)
   settle()
+  -- THIS STEP IS THE ONE THAT SETTLES THE RULE, and it disagrees with the
+  -- comment block above `trans_check`. That comment describes a `trans_armed`
+  -- flag disarmed by a crossing and re-armed by a step onto a non-trigger;
+  -- under that rule this single step, which lands directly on a trigger,
+  -- could not fire. The code reads `trans_sup_*` instead, which suppresses
+  -- THE ARRIVAL SQUARE ONLY, so leaving it is enough. The engine fires here.
   H.checkEq(mapId(), interior,
-            "roundtrip: the crossing REPEATS -- stepping off and back on "
-            .. "re-arms the trigger, which is the engine's own rule")
+            "roundtrip: the crossing REPEATS -- one step off the suppressed "
+            .. "arrival square onto the trigger is enough, which is what "
+            .. "player.s actually does")
   local a2x, a2y = at()
   H.checkEq(a2x, ix, "roundtrip: arriving at the same column each time")
   H.checkEq(a2y, iy, "roundtrip: and the same row")

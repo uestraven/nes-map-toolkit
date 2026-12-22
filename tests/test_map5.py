@@ -368,7 +368,7 @@ def the_engines_own_loop_protection_is_explained_not_warned_about(ctx):
                            back_at=[6, 13], back_enter=[10, 16],
                            back_facing="down")
         eq(p["ok"], True, json.dumps(p["blocked"]))
-        ok(any("disarm" in n for n in p["notes"]),
+        ok(any("suppressed" in n for n in p["notes"]),
            f"it is a NOTE, not a warning: {p['notes']}")
         eq([w for w in p["warnings"] if "loop" in w.lower()], [],
            "nothing calls the normal shape a loop")

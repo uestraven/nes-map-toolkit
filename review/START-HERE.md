@@ -329,8 +329,9 @@ never summarised away. Those appear immediately and in full.
    opens the interior so you can click where the player should come out.
    Leave **and a way back** ticked.
 5. Read the preview. It shows **both ends**, the terrain at each, and tells you
-   that arriving on the return door is normal: crossing a door disarms it, so
-   it cannot fire again until the player steps off. Press **Link them**.
+   that arriving on the return door is normal: the engine suppresses the
+   arrival square, so it cannot fire again until the player steps off it.
+   Press **Link them**.
 6. Press **Ctrl+Z**. **Both ends** vanish — a pair is one step, because a half
    undone pair is a room with no way out. **Ctrl+Y** puts both back.
 7. In the interior, press **0**, **Add a character…**, and place a resident.
@@ -356,6 +357,69 @@ reopen, and an export tells you what it left behind rather than dropping it.
 
 > Studio will not build a stub that looks like a chest and does nothing. An
 > honest note is worth more.
+
+---
+
+## 2g. Five minutes: walk into the house you just made
+
+**Do not save first.** That is the point.
+
+1. Press **▶ Playtest**, or **F5**. You are standing on the village's starting
+   position, as Celestina, in a frame that says **▶ STUDIO PREVIEW** and keeps
+   saying it. To start somewhere else, **Shift + right-click** a square — or
+   press the button for it, **Pick on the map…**, in the *Playtest from where?*
+   dialog. Neither one paints the square.
+2. Walk with the **arrow keys** or **WASD**. Hold **Shift** to run. One press
+   turns; holding walks; the player always stops *on* a square. Walk into the
+   river — you stop, and the panel on the right names the square and says
+   **why**.
+3. Walk to the cottage door and step onto it. You are **inside the interior
+   you have not saved**, on the arrival square you picked, facing the way the
+   door says.
+4. Stand next to the resident, face them, and press **Space**. There is the
+   line you drafted — **exactly** as you typed it, paginated, labelled
+   **DRAFT** every time, because the engine still has nothing that displays
+   it.
+5. Walk back onto the return door. You are outside again, on the authored
+   square, and **standing there does not send you back in**. Step onto it
+   again and you go in again. That is the engine's own rule, reproduced.
+6. Press **C**. Collision is drawn over the map with a legend, and
+   **Traversal** counts how much of the map is reachable from where this run
+   began — telling *unvisited* apart from *unreachable*, and naming the
+   characters whose solidity is in the way.
+7. Press **F**. Now you can walk through walls. The bar says so, and squares
+   reached that way are **excluded** from those figures: walking through a
+   wall proves nothing about whether a route works.
+8. Press **Escape**. You are back in the editor, on the same map, period,
+   zoom, scroll position, tool and brush you left — with **nothing saved and
+   nothing exported**, and your unsaved work exactly as unsaved as it was.
+9. Paint one square of the street solid and press **▶ Playtest** again. The
+   next run walks into the change. Still nothing saved.
+
+**What this is.** A browser simulation of your live project. No engine
+checkout, no compiler, no ROM, no emulator, no network — it works with the
+cable out. It enforces **no** graphics, bank, sprite or scanline budget, so a
+map that walks perfectly here can still be refused by **Export playable…**,
+and **the export is the authority**. **Mesen remains the production
+qualification path.** Where the preview is known to differ from the machine, it
+says so in the panel rather than leaving you to find out.
+
+**A map with no starting position** still walks: Studio offers a walkable
+square and **does not assign one**. If nothing on the map can be stood on, it
+says that instead of putting you inside a wall.
+
+**Preview music.** Assign a local `.wav`, `.mp3` or `.ogg` from inside the
+project and it loops while you walk that map. It is **editor metadata** — the
+compiler never reads it and **no audio ships in a ROM**. There is a
+rights-cleared test tone in the toolkit: `tools/make_test_sound.py` synthesises
+one from arithmetic, so there is no third-party audio anywhere in this repo.
+
+> **A sample, if you would rather not build one.**
+> `python3 tools/make_map5r1_sample.py --engine build/engine-m2f6` builds a
+> disposable village under `build/` — street, cottage, linked door, resident
+> with a drafted line, a chest to open once, and a preview track — and prints
+> the one command that launches Studio on it. Its own README numbers the same
+> walk, and `tools/run_map5r1_walkthrough.py` presses every key in it.
 
 ---
 
@@ -506,6 +570,11 @@ Stated so you are not surprised:
   at export what it left behind. It invents no opcode, no saved flag and no
   reward.
 * It will not invent a return door. A one-way door is a thing you may mean.
+* **A playtest will not save, export, or change anything you authored.** It
+  cannot touch a file on disk, your save or export status, the undo history,
+  or another project. It is not a second opinion on the budgets either: a map
+  that walks in the preview can still be refused by the export, and **Mesen
+  remains the production qualification path**.
 * It will not write outside your copy. Shared art reached through a shortcut
   is **copied into your project** rather than written through — writing into
   another project cannot yet be made safe to interrupt, so it is switched off.

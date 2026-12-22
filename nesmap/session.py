@@ -2172,11 +2172,14 @@ class Session:
     # from it rather than from a guess. A transition is six bytes -- trigger
     # x, trigger y, destination map id, entry x, entry y, entry facing -- and
     # `player.s::trans_check` scans this map's own list on the frame a step
-    # COMPLETES. The whole of the engine's loop protection is three rules:
-    # a trigger fires only while `trans_armed` is set; firing clears it; and
-    # completing a step onto a square that is NOT a trigger sets it again. So
-    # a player arrives DISARMED, standing on the door they came through, and
-    # must step off before anything can fire. See docs/MAP5_CAPABILITY_TRACE.md.
+    # COMPLETES. The whole of the engine's loop protection is ONE square:
+    # `player_init` records the arrival metatile in `trans_sup_*`, a trigger on
+    # that square does nothing, and the suppression lifts the moment the player
+    # stands anywhere else. Every OTHER trigger fires normally -- including one
+    # reached by the step that leaves the suppressed square. (The comment block
+    # above `trans_check` describes a `trans_armed` flag instead; it is stale,
+    # and MAP-5-R1 corrected this toolkit to the code and the Mesen
+    # measurement.) See docs/MAP5_CAPABILITY_TRACE.md.
 
     def live(self, name) -> dict:
         """The map AS EDITED, not as it sits on disk.
@@ -2321,8 +2324,8 @@ class Session:
 
         `{"index": j, "exact": bool}` or None. EXACT means the return trigger
         IS the arrival square, which is the tidiest shape and the one the
-        engine's re-arm rule was written for. A return leg a step away is
-        still a return leg -- the fixture's own mill door is exactly that:
+        engine's arrival suppression was written for. A return leg a step away
+        is still a return leg -- the fixture's own mill door is exactly that:
         you arrive at (4,13) and the way back is (4,14) -- so calling only the
         exact case "paired" would report a working round trip as one-way.
         """
@@ -2389,21 +2392,24 @@ class Session:
         if two_way and out["forward"] and out["back"]:
             f, b = out["forward"], out["back"]
             # THE ENGINE ALREADY PREVENTS THE OBVIOUS LOOP. Arriving on the
-            # return trigger is the normal shape of a paired door, and
-            # `trans_armed` is cleared by the crossing, so it does not fire
-            # again until the player steps off. Said as a note, because a
+            # return trigger is the normal shape of a paired door, and the
+            # arrival square is suppressed, so it does not fire again until
+            # the player steps off it. Said as a note, because a
             # designer who is told this is "a loop" will try to fix something
             # that is correct.
             if f["arrival"]["cell"] == b["trigger"]["cell"]:
                 out["notes"].append(
                     "The player arrives standing on the return door. That is "
                     "the normal shape of a paired door and the engine handles "
-                    "it: a crossing disarms the trigger, so it cannot fire "
+                    "it: the arrival square is suppressed, so it cannot fire "
                     "again until the player steps off it.")
             elif b["trigger"]["cell"] is not None:
                 out["warnings"].append(
                     "The return door is not where the player arrives, so they "
-                    "have to walk to it. That is fine, as long as they can.")
+                    "have to walk to it. That is fine, as long as they can -- "
+                    "but only the arrival square is suppressed, so a return "
+                    "door NEXT TO it sends the player straight back on their "
+                    "first step.")
         if not two_way:
             out["warnings"].append(
                 "ONE-WAY. Nothing comes back from "
@@ -2696,6 +2702,245 @@ class Session:
                                 "time."),
                         })
         return out
+
+    # ======================================== MAP-5-R1: the live simulator ==
+    #
+    # A STUDIO PREVIEW, AND NOT AN ENGINE. Everything below is read from the
+    # LIVE documents -- unsaved art, new interiors, doors made a moment ago,
+    # draft dialogue, planning markers -- so a designer can walk what they have
+    # just drawn without saving, exporting, compiling or owning an engine
+    # checkout. Mesen remains the production qualification path and the export
+    # gates are untouched; this answers a different question ("does it play?")
+    # from the one the export answers ("will the engine accept it?").
+    #
+    # NOTHING HERE MUTATES ANYTHING. These are readers.
+
+    #: Where a per-map music assignment lives, as editor metadata.
+    MUSIC_KEY = "music"
+
+    def playtest_snapshot(self) -> dict:
+        """Every live map, in one consistent object, for the simulator.
+
+        ONE SNAPSHOT, TAKEN AT ONCE. A simulator that fetched each map as the
+        player reached it would walk from a map as it is now into a map as it
+        was ten edits ago. The revision of every document is included so the
+        page can tell that its snapshot has gone stale.
+        """
+        maps = {}
+        for listed in self.maps:
+            name = listed["name"]
+            m = self.live(name) or listed
+            meta = periods.editor_meta(m)
+            doc = self.docs.get(name)
+            maps[name] = {
+                "name": name,
+                "display_name": meta.get("display_name") or name,
+                "id": m.get("id"),
+                "period": periods.period_of(m),
+                "kind": meta.get("kind"),
+                "width": m["width"], "height": m["height"],
+                "palette": m.get("palette", 0),
+                "rows": list(m["rows"]),
+                "legend": dict(m.get("legend") or {}),
+                "spawn": list(m["spawn"]) if m.get("spawn") else None,
+                "init_view": list(m.get("init_view") or [0, 0]),
+                "transitions": [dict(tr) for tr in m.get("transitions") or []],
+                # EVERY AUTHORED FIELD, because the simulator reproduces
+                # behaviour and solidity from them.
+                "npcs": [dict(n) for n in m.get("npcs") or []],
+                "landmarks": {k: list(v)
+                              for k, v in periods.landmarks(m).items()},
+                "markers": plans_mod.plans_of(m),
+                "dialogue": plans_mod.dialogue_of(m),
+                "music": meta.get(self.MUSIC_KEY),
+                "revision": doc.revision if doc else document.revision(m),
+                "unsaved": bool(doc.dirty) if doc else False,
+            }
+        mts = {}
+        for i, mt in enumerate(self.tileset.get("metatiles") or []):
+            mts[mt["name"]] = {
+                "index": i,
+                "collision": mt.get("collision"),
+                "terrain": mt.get("terrain"),
+                "palette": mt.get("palette", 0),
+                "tiles": list(mt.get("tiles") or []),
+                "walkable": validate.collision_of(mt) in validate.WALKABLE,
+            }
+        return {
+            "project": pathlib.Path(self.root).name,
+            "open_map": self.doc.name,
+            "maps": maps,
+            "metatiles": mts,
+            "tileset": self.tileset.get("name"),
+            "sprite_sets": [s["name"] for s in self.sprite_sets()],
+            "pins": {n: [list(c) for c in periods.editor_meta(
+                         self.live(n) or {}).get("pins", [])]
+                     for n in self.by_name},
+            # WHAT THE SIMULATOR IS, said in the payload so the page cannot
+            # forget to say it.
+            "preview": True,
+            "preview_note": (
+                "STUDIO PREVIEW. This is a browser simulation of the live "
+                "project, not the NES engine: it needs no engine checkout, "
+                "compiler, ROM or emulator, and it enforces no graphics, "
+                "bank, sprite or scanline budget. The export gates are "
+                "unchanged and Mesen remains the production qualification "
+                "path."),
+            "differences": self.SIMULATION_DIFFERENCES,
+        }
+
+    #: WHERE THE SIMULATION IS KNOWN TO DIFFER FROM THE ENGINE. Written down
+    #: rather than discovered, because a preview that quietly behaves better
+    #: than the machine is worse than no preview.
+    SIMULATION_DIFFERENCES = [
+        "Movement is free pixel motion on a 16-pixel grid driven by elapsed "
+        "time. The engine moves one pixel per NTSC frame; the simulator "
+        "matches that rate but not the engine's exact frame boundaries.",
+        "No sprite, scanline, bank or CHR budget is enforced here. A map that "
+        "walks perfectly in this preview can still be refused by the export, "
+        "and the export is the authority.",
+        "NPC pacing is simulated from the authored behaviour. The engine's "
+        "own timing, activation window and tier-2 deactivation are not "
+        "reproduced, so a pacing character may be somewhere slightly "
+        "different at any instant.",
+        "Dialogue is a Studio preview of a DRAFT. The engine has no dialogue "
+        "interpreter at all, so nothing shown in a dialogue box here will "
+        "appear in a ROM built today.",
+        "Chests, searchable objects, triggers and encounter areas are "
+        "previews of planning markers. The engine has no runtime for any of "
+        "them; their effects here are temporary and exist only in this run.",
+        "Music is a local preview only. No audio is compiled into a ROM by "
+        "anything in this toolkit.",
+        "The camera clamps and centres like the engine's, but the engine "
+        "renders in aligned regions and streams columns; the simulator draws "
+        "the whole visible area each frame.",
+        "THE FIRST D-PAD PRESS AFTER A SCENE LOAD IS ABSORBED BY THE ENGINE "
+        "-- measured in Mesen, and the reason the ROM harness presses twice. "
+        "The simulator does not absorb it, so the first step after entering a "
+        "map happens here and would not happen there.",
+        "Every character on a map is drawn and paced here. The engine keeps "
+        "only NPC_MAX_ACTIVE of them active at once and will not place more "
+        "than NPC_SCANLINE_NPCS on a scanline, so a crowded map looks busier "
+        "in this preview than on the machine.",
+    ]
+
+    def playtest_starts(self, at=None) -> dict:
+        """Where a run may begin, and why each option is or is not available.
+
+        THE AUTHORED START IS NEVER CHANGED BY ANY OF THIS. A map with no
+        start, or one standing in a wall, is a perfectly ordinary thing to
+        want to walk around -- so the simulator offers a walkable cell
+        instead, and says that is what it is doing.
+        """
+        name = self.doc.name
+        m = self.live(name)
+        result = self.validate()
+        grid = result["grids"].get(name) or []
+        ts = self.tileset
+
+        def walkable(x, y):
+            if not grid or not (0 <= y < len(grid) and 0 <= x < len(grid[y])):
+                return False
+            return validate.collision_of(ts["metatiles"][grid[y][x]]) \
+                in validate.WALKABLE
+
+        blockers = {tuple(n["at"]) for n in (m.get("npcs") or [])
+                    if "solid" in (n.get("flags") or []) and n.get("at")}
+        options = []
+        spawn = m.get("spawn")
+        if spawn:
+            ok = walkable(*spawn) and tuple(spawn) not in blockers
+            options.append({
+                "kind": "spawn", "cell": list(spawn), "available": ok,
+                "label": f"the authored start ({spawn[0]},{spawn[1]})",
+                "why": ("" if ok else
+                        "that square is not somewhere the player can stand, "
+                        "so a run from it would begin stuck. The authored "
+                        "start is NOT changed by picking another square."),
+            })
+        else:
+            options.append({
+                "kind": "spawn", "cell": None, "available": False,
+                "label": "the authored start",
+                "why": ("this map has none yet. Pick a square to walk from "
+                        "instead -- that does not assign one."),
+            })
+        if at:
+            cell = [int(at[0]), int(at[1])]
+            ok = walkable(*cell) and tuple(cell) not in blockers
+            options.append({
+                "kind": "picked", "cell": cell, "available": ok,
+                "label": f"the square you picked ({cell[0]},{cell[1]})",
+                "why": "" if ok else "the player cannot stand there",
+            })
+        # ANY walkable square, so "no start" never means "no playtest".
+        first = next(((x, y) for y in range(m["height"])
+                      for x in range(m["width"])
+                      if walkable(x, y) and (x, y) not in blockers), None)
+        options.append({
+            "kind": "any", "cell": list(first) if first else None,
+            "available": first is not None,
+            "label": (f"the first walkable square "
+                      f"({first[0]},{first[1]})" if first else
+                      "a walkable square"),
+            "why": ("" if first else
+                    "there is no square on this map the player could stand "
+                    "on at all -- every one of them is solid or water. Paint "
+                    "somewhere walkable first."),
+        })
+        return {
+            "map": name,
+            "label": self._label_for(name),
+            "options": options,
+            "connected": [{"name": o["to"], "label": o["to_label"],
+                           "enter": o["enter"], "exists": o["to_exists"]}
+                          for o in self.connections(name)["outbound"]],
+            "any_available": any(o["available"] for o in options),
+            "note": ("Starting somewhere else never assigns a starting "
+                     "position. The authored start is only changed by the "
+                     "Set Starting Position tool."),
+        }
+
+    def set_music(self, path, map_name=None, revision=None) -> dict:
+        """Assign a local music file to a map, AS EDITOR METADATA.
+
+        THE FILE IS NOT TOUCHED, not copied, not converted and not compiled.
+        Nothing in this toolkit puts audio in a ROM; this is a preview
+        assignment and the project file says so.
+        """
+        self.require_revision(revision)
+        target = map_name or self.doc.name
+        if target != self.doc.name:
+            raise SessionError(
+                f"music is assigned to the open map; {target!r} is not open")
+        value = str(path or "").strip() or None
+        if value and not value.lower().endswith((".wav", ".mp3", ".ogg")):
+            raise SessionError(
+                "a preview track must be a .wav, .mp3 or .ogg file. This is "
+                "Studio preview audio only -- no audio is compiled into a ROM "
+                "by anything in this toolkit.")
+
+        def mutate(meta):
+            if value:
+                meta[self.MUSIC_KEY] = value
+                meta["$music_note"] = (
+                    "EDITOR-ONLY. A local file Studio plays while you "
+                    "playtest. It is never read by the compiler and no audio "
+                    "ships in a ROM.")
+            else:
+                meta.pop(self.MUSIC_KEY, None)
+                meta.pop("$music_note", None)
+        self._write_editor(mutate,
+                           f"set the preview music for {target}"
+                           if value else
+                           f"clear the preview music for {target}")
+        self.last_message = (
+            f"preview music for {target}: {value}" if value else
+            f"preview music cleared for {target}")
+        self.last_message += (" -- Studio plays it while you playtest; it is "
+                              "not compiled into anything.")
+        return {"ok": True, "map": target, "music": value,
+                "playable_in_rom": False, "message": self.last_message}
 
     # ====================================== MAP-5: intent the engine cannot run ==
     #

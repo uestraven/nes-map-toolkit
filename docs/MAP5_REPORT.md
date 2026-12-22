@@ -141,11 +141,22 @@ character standing on either, **two doors on one square** (the engine would take
 whichever it scanned first), and more than **16 doors** on a map.
 
 **Immediate re-entry is explained, not warned about.** The engine's own rule —
-a trigger fires only while armed, crossing disarms it, stepping onto a
-non-trigger re-arms it — already prevents the obvious loop, so arriving on the
-return door is reported as **normal**. Telling a designer that correct data is a
-loop would send them to fix something that is right. A return door a *step away*
-gets a warning instead, because the player has to walk to it.
+the **arrival square, and only that square**, is suppressed until the player
+stands somewhere else — already prevents the obvious loop, so arriving on the
+return door is reported as **normal**.
+
+> **Corrected by MAP-5-R1.** This paragraph first described the rule as a
+> `trans_armed` flag that a crossing clears and a step onto a non-trigger
+> re-arms, which is what the comment block above `trans_check` says. The code
+> suppresses one square instead, and §10 below measured the difference without
+> anyone noticing: one step off the arrival square straight onto a door fires
+> it. **No refusal, warning or exported byte changed** — the two rules predict
+> the same thing for a paired door. See `docs/MAP5_CAPABILITY_TRACE.md` §2.
+
+Telling a designer that correct data is a loop would send them to fix something
+that is right. A return door a *step away* gets a warning instead, because the
+player has to walk to it — and, under the corrected rule, walks straight
+through it.
 
 **One-way links are explicit.** Studio warns that nothing comes back and **will
 not invent a return**: a stranded player may be the intent. **Decorative doors
@@ -218,12 +229,12 @@ created**, a door **Studio linked**, a resident **Studio placed and configured**
 |---|---|
 | the village | boots, and the player stands on **the square the designer chose** |
 | crossing in | walks the analysed route, steps onto the door, and the **interior map id** and **arrival coordinates** are both as authored |
-| no bounce | standing on the return door, **nothing fires** — the crossing disarmed it |
+| no bounce | standing on the return door, **nothing fires** — the arrival square is suppressed |
 | the resident | is **solid** (stepping into them is refused), the player **faces** them |
 | **the interaction** | one press of A publishes **once**, `ACT_RESOLVED`, with **that resident's** authored identity and **their** interaction id, on the interior map |
 | **no text asserted** | deliberately — there is no dialogue interpreter, so a harness checking for a line would check a promise the engine never made |
 | crossing out | the **village map id** and the **arrival coordinates** are as authored |
-| repeat | stepping off and back on **crosses again**, arriving at the same square — the engine's re-arm rule, demonstrated |
+| repeat | **one step** off the suppressed arrival square onto the door **crosses again**, arriving at the same square — the engine's real rule, measured |
 
 ROM hash and every coordinate in `evidence/map5/runtime-summary.json`;
 emulator report and log in `evidence/map5/rom/`.
@@ -243,7 +254,7 @@ failing runs.
 | | |
 |---|---|
 | `32-connections.png` | inbound and outbound, with the start kept distinct |
-| `33-door-link.png` | both ends previewed, with the re-arm note |
+| `33-door-link.png` | both ends previewed, with the suppression note |
 | `34-planning.png` | a chest, and the engine dependency in the way |
 | `35-character-fields.png` | the five fields, each explained |
 

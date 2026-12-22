@@ -43,8 +43,10 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(HERE))
 
 import browser                                              # noqa: E402
+import make_test_sound                                       # noqa: E402
 from browser import down, key_down, key_up, move, pause, up  # noqa: E402
 from nesmap import compiler, engineio, export                # noqa: E402
+from nesmap import project as project_mod                    # noqa: E402
 from nesmap.studio import server as server_mod               # noqa: E402
 
 WORK = ROOT / "build" / "studio-check"
@@ -209,10 +211,37 @@ def state(b, path="state"):
     return b.script(f"window.__studio.S.{path}")
 
 
+def eventually(b, expr, timeout=15, poll=0.2):
+    """Poll until `expr` is truthy; return the last value either way.
+
+    Unlike `wait_for` this does NOT raise on a timeout, so a check waiting for
+    one condition fails as one check instead of aborting its whole group.
+    """
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        last = b.script(expr)
+        if last:
+            return last
+        time.sleep(poll)
+    return last
+
+
 def settle(b, timeout=20):
-    """Wait until no request is in flight and the page has redrawn."""
+    """Wait until no request is in flight and the page has redrawn.
+
+    THE SECOND CONDITION USED TO BE A SLEEP, and under load a commit's answer
+    could arrive after it -- which is how group C intermittently read a square
+    it had just painted as still blank. `S.inflight` is the page's own count of
+    outstanding answers; waiting for it to reach zero is the real condition.
+    """
     b.wait_for("!window.__studio.S.drag", timeout=timeout, what="idle drag")
-    time.sleep(0.25)
+    # A BEAT FIRST, so a commit issued as the drag ended is counted before the
+    # count is read -- otherwise "nothing in flight" can mean "not sent yet".
+    time.sleep(0.12)
+    b.wait_for("return (window.__studio.S.inflight || 0) === 0;",
+               timeout=timeout, what="the page to go quiet")
+    time.sleep(0.12)
 
 
 def pick_brush(b, char):
@@ -341,6 +370,22 @@ def export_now(b, expect_prefix_dialog=True):
     title = b.script("document.getElementById('askTitle').textContent")
     if "fix first" in title:
         click_button(b, "askYes")
+
+
+def message_saying(b, needle, timeout=30):
+    """The status line once it says `needle`, or whatever it last said.
+
+    Returns rather than raises on a timeout, so a check that is waiting for
+    one sentence fails as one check instead of aborting its whole group.
+    """
+    deadline = time.time() + timeout
+    text = ""
+    while time.time() < deadline:
+        text = b.script("document.getElementById('message').textContent")
+        if needle in text:
+            return text
+        time.sleep(0.2)
+    return text
 
 
 def set_value(b, element_id, value):
@@ -776,6 +821,8 @@ def check_c_periods(rep, b):
     set_tool(b, "pencil")
     pick_brush(b, "Z")
     drag_cells(b, [(4, 4), (5, 4)])
+    eventually(b,
+               "window.__studio.S.state.map.rows[4].slice(4, 6) === 'ZZ'")
     rep.eq("Period I took the mark", row(b, 4)[4:6], "ZZ")
     i_rows = state(b, "state.map.rows")
 
@@ -1975,7 +2022,15 @@ def showPanelWork(b):
 
 def terrain_drag(b, cells, family=None, action="paint"):
     """A real drag with the terrain tool, left mid-gesture so the preview can
-    be read, then released. Returns the preview as it was before release."""
+    be read, then released. Returns the preview as it was before release.
+
+    THE INPUT STATE IS RESET FIRST. This function deliberately leaves the
+    button DOWN, and a caller that reads the preview and then presses a button
+    instead of releasing leaves it down for the next gesture -- whose own
+    press is then a no-op, so the drag never starts and the preview is never
+    computed. That is how group J aborted intermittently with `None`.
+    """
+    b.release()
     set_tool(b, "terrain")
     if family:
         b.script(f"""
@@ -1993,16 +2048,38 @@ def terrain_drag(b, cells, family=None, action="paint"):
           s.dispatchEvent(new Event('change'));
           return 1;
         """)
+    # THE PRESS IS CHECKED BEFORE THE DRAG IS DRIVEN. If the gesture never
+    # started there is no preview to wait for, and twenty seconds of polling
+    # for one is twenty seconds spent learning nothing -- so this says what
+    # was under the pointer instead.
+    first = cells[0]
+    px, py = cell_xy(b, *first)
+    b.pointer([move(px, py), down(), pause(90)])
+    started = eventually(
+        b, "return !!(window.__studio.S.drag "
+           "&& window.__studio.S.drag.kind === 'terrain');", timeout=5)
+    if not started:
+        under = b.script(f"""
+          var e = document.elementFromPoint({px}, {py});
+          return {{tag: e ? e.tagName : null, id: e ? e.id : null,
+                   drag: JSON.stringify(window.__studio.S.drag),
+                   tool: window.__studio.S.tool,
+                   scroll: [document.getElementById('canvasWrap').scrollLeft,
+                            document.getElementById('canvasWrap').scrollTop],
+                   zoom: window.__studio.S.zoom}};
+        """)
+        raise AssertionError(
+            f"the terrain drag never started at {first}: {json.dumps(under)}")
     acts = []
-    for i, (x, y) in enumerate(cells):
-        px, py = cell_xy(b, x, y)
-        acts.append(move(px, py, 0 if i == 0 else 90))
-        if i == 0:
-            acts.append(down())
-            acts.append(pause(90))
+    for (x, y) in cells[1:]:
+        qx, qy = cell_xy(b, x, y)
+        acts.append(move(qx, qy, 90))
     acts.append(pause(500))
-    b.pointer(acts)
-    time.sleep(0.9)
+    if acts:
+        b.pointer(acts)
+    # THE PREVIEW IS ASKED FOR, NOT TIMED. It is computed by a round trip made
+    # mid-gesture, and a fixed sleep read `null` under load.
+    eventually(b, "return !!window.__studio.preview;", timeout=20)
     pre = b.script("""
       var p = window.__studio.preview;
       return p ? {painted: p.painted, shaped: p.shaped,
@@ -2027,9 +2104,29 @@ def provision_if_needed(b):
                what="the provisioning dialog")
     cost = b.script("document.getElementById('provCost').textContent")
     why = b.script("document.getElementById('provWhy').textContent")
-    click_button(b, "provYes")
-    time.sleep(3.0)
-    return {"cost": cost, "why": why}
+    # THE DIALOG IS WAITED OUT, NOT SLEPT THROUGH. Provisioning adds map tiles
+    # and can take a few seconds; a fixed sleep left the dialog still open over
+    # the canvas often enough that the next gesture pressed the DIALOG instead
+    # of the map, and a drag that never started has no preview to read.
+    #
+    # AND THE PRESS IS CONFIRMED. A click into a dialog that is still being
+    # laid out can land on nothing at all, and the first version of this wait
+    # then sat for sixty seconds watching a dialog nobody had pressed.
+    gone = "return !document.getElementById('provisionDialog').open;"
+    for attempt in range(3):
+        click_button(b, "provYes")
+        if eventually(b, gone, timeout=30):
+            settle(b)
+            return {"cost": cost, "why": why}
+        if not b.script("return document.getElementById('provisionDialog')"
+                        ".open;"):
+            break
+    raise AssertionError(
+        "provisioning would not finish: "
+        + b.script("document.getElementById('provisionDialog').textContent")
+          [:300]
+        + " | " + b.script("document.getElementById('message').textContent")
+        + " | errors: " + str(b.console_errors()))
 
 
 def check_j_terrain(rep, b, project):
@@ -2049,6 +2146,7 @@ def check_j_terrain(rep, b, project):
               ("no preview; the page said: "
                + b.script("document.getElementById('message').textContent")
                + " | errors: " + str(b.console_errors())))
+    b.release()          # that drag is finished with; do not leave it held
     b.pointer([up()])
     time.sleep(0.8)
 
@@ -2817,10 +2915,13 @@ def check_o_repair(rep, b, project):
     rep.check("and identifies exactly what went out",
               len((st["last_export"] or {}).get("maps") or []) == 4,
               json.dumps(st["last_export"])[:200])
+    # THE STATUS LINE IS ASKED FOR, NOT SNATCHED. The wait above is on the
+    # project STATE, and the state lands a moment before the page has finished
+    # replacing "validating and compiling..." with the verdict -- so reading
+    # the line immediately caught the progress text about one run in two.
+    msg = message_saying(b, "NOT build a ROM")
     rep.check("saying plainly that it is not a ROM",
-              "NOT build a ROM" in b.script(
-                  "document.getElementById('message').textContent"),
-              b.script("document.getElementById('message').textContent")[:160])
+              "NOT build a ROM" in msg, msg[:160])
     on_disk = json.loads((project / "maps" / "watermill_i.json").read_text())
     rep.eq("Carter is at his new home on disk",
            [n["at"] for n in on_disk["npcs"] if n["name"] == "carter"],
@@ -3704,6 +3805,1091 @@ def check_u_gameplay(rep, b, project):
               b.console_errors() == [], str(b.console_errors()))
 
 
+# ============================== MAP-5-R1: the playtest simulator ==========
+#
+# EVERY KEYSTROKE BELOW IS A REAL BROWSER KEYSTROKE. The simulator exposes
+# `press`/`release` for convenience, and these checks deliberately do not use
+# them for movement: the acceptance table asks for "actual browser keyboard
+# input", and a synthetic call would not exercise preventDefault, auto-repeat,
+# the text-field guard or focus loss.
+
+PT_KEY = {"up": "\ue013", "down": "\ue015", "left": "\ue012",
+          "right": "\ue014", "shift": "\ue008", "escape": "\ue00c",
+          "enter": "\ue007", "space": " ", "f5": "\ue035"}
+
+
+def pt(b, expr):
+    """Read the simulator. `R` is the run, `P` the module."""
+    return b.script("var P = window.__playtest, R = P.run;\n"
+                    f"return ({expr});")
+
+
+def pt_at(b):
+    return pt(b, "R && {map: R.map, x: Math.round(R.px / 16), "
+                 "y: Math.round(R.py / 16), facing: R.facing, "
+                 "moving: R.moving, frame: R.animFrame, "
+                 "suppress: R.suppress ? R.suppress.join(',') : null}")
+
+
+def pt_cell(b):
+    a = pt_at(b)
+    return (a["x"], a["y"]) if a else None
+
+
+def pt_launch(b, timeout=30, **opts):
+    b.script(f"window.__playtest.launch({json.dumps(opts)}); return 1;")
+    b.wait_for("return !!window.__playtest.run;", timeout=timeout,
+               what="the playtest run")
+    time.sleep(0.3)
+    return pt_at(b)
+
+
+def pt_exit(b):
+    b.script("window.__playtest.exit('check'); return 1;")
+    b.wait_for("return !window.__playtest.run;", timeout=20,
+               what="leaving the playtest")
+    time.sleep(0.4)
+
+
+#: One step at the simulator's walking rate, in milliseconds. One pixel per
+#: nominal NTSC frame over a 16-pixel metatile.
+STEP_MS = 16 / 60.0988 * 1000
+
+
+def pt_hold(b, direction, cells=1, running=False, timeout=12):
+    """Hold a real arrow key for `cells` squares, and let the step finish.
+
+    THE KEY COMES UP BEFORE THE LAST STEP COMPLETES, deliberately. The
+    simulator finishes a step in progress and stops ON a square -- which is
+    the behaviour being relied on -- and releasing early is the only way to
+    ask for an exact number of squares with a real keyboard, because reading
+    the position back over the wire takes longer than a step does.
+    """
+    start = pt_at(b)
+    key = PT_KEY[direction]
+    span = STEP_MS / (2 if running else 1)
+    ms = int((cells - 1) * span + span * 0.45)
+    # A TURN COSTS A FRAME, and the simulator turns before it walks, so a hold
+    # that starts facing another way needs one frame more than the distance.
+    if start and start["facing"] != direction:
+        ms += 34
+    if running:
+        b.keys([key_down(PT_KEY["shift"])])
+    b.keys([key_down(key), pause(max(ms, 40)), key_up(key)])
+    if running:
+        b.keys([key_up(PT_KEY["shift"])])
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        now = pt_at(b)
+        if not now or not now["moving"]:
+            break
+        time.sleep(0.03)
+    time.sleep(0.2)
+    return pt_at(b)
+
+
+def pt_tap(b, key):
+    k = PT_KEY.get(key, key)
+    b.keys([key_down(k), pause(40), key_up(k)])
+    time.sleep(0.35)
+
+
+def pt_api(b, route, body):
+    """One mutation through Studio's own client, with its revision."""
+    return b.async_script(f"""
+      var done = arguments[arguments.length - 1];
+      window.__studio.api({json.dumps(route)}, {json.dumps(body)})
+        .then(function (d) {{ done({{ok: true, data: d}}); }},
+              function (e) {{ done({{ok: false, error: String(e.message)}}); }});
+    """)
+
+
+def walkable_cell(b, avoid=()):
+    """A square on the OPEN map the player could stand on, read from the page.
+
+    Hard-coding one is a trap: the groups before this one paint the fixture,
+    so a square that was grass in isolation can be a wall by the time the
+    whole suite reaches here.
+    """
+    return b.script(f"""
+      var m = window.__studio.S.state.map, ts = window.__studio.S.ts;
+      var walk = {{}};
+      ts.metatiles.forEach(function (mt) {{
+        if (!mt.collision || mt.collision === 'open') walk[mt.name] = 1;
+      }});
+      var avoid = {json.dumps([list(c) for c in avoid])};
+      var npc = {{}};
+      (m.npcs || []).forEach(function (n) {{
+        if ((n.flags || []).indexOf('solid') >= 0) npc[n.at.join(',')] = 1;
+      }});
+      for (var y = 0; y < m.height; y++)
+        for (var x = 0; x < m.width; x++) {{
+          if (!walk[m.legend[m.rows[y][x]]]) continue;
+          if (npc[x + ',' + y]) continue;
+          var skip = false;
+          for (var i = 0; i < avoid.length; i++)
+            if (avoid[i][0] === x && avoid[i][1] === y) skip = true;
+          if (!skip) return [x, y];
+        }}
+      return null;
+    """)
+
+
+def solid_metatile(b):
+    """The name of a metatile on this map that the player cannot walk on."""
+    return b.script("""
+      var ts = window.__studio.S.ts;
+      for (var i = 0; i < ts.metatiles.length; i++) {
+        var mt = ts.metatiles[i];
+        if (mt.collision && mt.collision !== 'open') return mt.name;
+      }
+      return null;
+    """)
+
+
+def check_v_playtest(rep, b, project):
+    """MAP-5-R1 package A: launching, walking and the round trip.
+
+    Acceptance A (live launch), B (movement) and C (the round trip).
+    """
+    rep.section("V", "Playtest: launch, movement, round trip")
+    back_to_launch_project(b, project)
+    open_map_in_browser(b, "watermill_i")
+    click_button(b, "btnFit")
+    before = export.tree_hashes(project)
+    export_before = b.script(
+        "JSON.stringify((window.__studio.S.state.project || {}).last_export "
+        "|| null)")
+
+    # ---- A: an unsaved edit, then launch --------------------------------
+    # The edit is the point: the simulator must read the LIVE project, so a
+    # square painted a second ago has to be solid under the player's feet.
+    wall = solid_metatile(b)
+    rep.check("the fixture has a metatile the player cannot cross",
+              bool(wall), str(wall))
+    pick_brush_named(b, wall)
+    click_cell(b, 4, 12)                     # one square right of the spawn
+    settle(b)
+    rep.check("the project is now dirty, and stays that way",
+              b.script("!!window.__studio.S.state.dirty.map"))
+
+    click_button(b, "btnPlaytest")
+    b.wait_for("return !!window.__playtest.run;", timeout=30,
+               what="the playtest run")
+    time.sleep(0.5)
+    at = pt_at(b)
+    rep.eq("Playtest starts on the open map", at["map"], "watermill_i")
+    rep.eq("at the authored starting position", [at["x"], at["y"]], [3, 12])
+    rep.check("with the approved character atlas, 48x64",
+              pt(b, "P.atlasOk") is True)
+    rep.check("the frame says what this is",
+              "STUDIO PREVIEW" in b.script(
+                  "document.getElementById('ptBrand').textContent"),
+              b.script("document.getElementById('ptBrand').textContent"))
+    panel = b.script("document.getElementById('playtest').textContent")
+    rep.check("and the panel repeats it in full",
+              "not the nes engine" in panel.lower(), panel[:200])
+    rep.check("ENTRY SAVED NOTHING", export.tree_hashes(project) == before)
+    rep.eq("and exported nothing", b.script(
+        "JSON.stringify((window.__studio.S.state.project || {}).last_export "
+        "|| null)"), export_before)
+    rep.check("the map is still dirty",
+              b.script("!!window.__studio.S.state.dirty.map"))
+    diffs = pt(b, "P.snapshot.differences")
+    rep.check("the simulation's differences from the engine are written down",
+              len(diffs) >= 5, json.dumps(diffs)[:200])
+    rep.check("the unsaved square is SOLID in the simulation",
+              pt(b, "P.blockedReason(4, 12).blocked") is True,
+              json.dumps(pt(b, "P.blockedReason(4, 12)")))
+    b.screenshot(SHOTS / "V-launch.png")
+
+    # ---- B: movement, with the real keyboard ---------------------------
+    rep.eq("standing still shows the resting frame", pt(b, "R.animFrame"), 1)
+    # The square to the right is the wall just painted, so prove collision
+    # first: facing it, then walking into it.
+    pt_tap(b, "right")
+    rep.eq("one press turns without moving",
+           [pt_at(b)["facing"], pt_cell(b)], ["right", (3, 12)])
+    held = pt_hold(b, "right", cells=1, timeout=3)
+    rep.eq("and walking into the unsaved wall gets nowhere",
+           [held["x"], held["y"]], [3, 12])
+    reason = pt(b, "R.lastBlock && R.lastBlock.why")
+    rep.check("the simulator can say why", bool(reason), str(reason))
+    rep.check("and the inspector shows it", "blocked" in b.script(
+        "document.getElementById('ptInspect').textContent").lower(),
+        b.script("document.getElementById('ptInspect').textContent")[:200])
+
+    for direction, (dx, dy) in (("down", (0, 1)), ("left", (-1, 0)),
+                                ("up", (0, -1))):
+        was = pt_cell(b)
+        now = pt_hold(b, direction, cells=1)
+        rep.eq(f"{direction} walks one square",
+               [now["x"], now["y"]], [was[0] + dx, was[1] + dy])
+        rep.eq(f"and faces {direction}", now["facing"], direction)
+    rep.check("every step lands ON a square, never between two",
+              pt(b, "R.px % 16 === 0 && R.py % 16 === 0"),
+              json.dumps(pt(b, "[R.px, R.py]")))
+
+    # Walking shows the walk frames, standing shows the rest frame.
+    b.keys([key_down(PT_KEY["down"])])
+    time.sleep(0.25)
+    frames = set()
+    for _ in range(10):
+        frames.add(pt(b, "R.animFrame"))
+        time.sleep(0.05)
+    b.keys([key_up(PT_KEY["down"])])
+    time.sleep(0.4)
+    rep.check("walking animates through more than the resting frame",
+              len(frames) > 1, str(sorted(frames)))
+    rep.eq("and it rests again on release", pt(b, "R.animFrame"), 1)
+
+    # Running: the same hold covers more ground. Measured on a stretch the
+    # simulator itself says is clear, so a wall cannot be mistaken for a
+    # speed.
+    stretch = clear_stretch(b, 8)
+    rep.check("the map has a clear stretch to measure a run on",
+              bool(stretch), json.dumps(stretch))
+    pt_exit(b)
+    pt_launch(b, map="watermill_i", cell=stretch["cell"], startKind="picked")
+    walked = timed_walk(b, stretch["dir"], 700, running=False)
+    pt_exit(b)
+    pt_launch(b, map="watermill_i", cell=stretch["cell"], startKind="picked")
+    ran = timed_walk(b, stretch["dir"], 700, running=True)
+    rep.check("Shift runs, and covers about twice the ground",
+              1.6 <= (ran / max(walked, 1)) <= 2.4,
+              f"walked {walked}px, ran {ran}px over {json.dumps(stretch)}")
+
+    # A clean turn: a second direction pressed while the first is held.
+    b.keys([key_down(PT_KEY["left"])])
+    time.sleep(0.3)
+    b.keys([key_down(PT_KEY["up"])])
+    time.sleep(0.5)
+    turned = pt_at(b)
+    b.keys([key_up(PT_KEY["up"]), key_up(PT_KEY["left"])])
+    time.sleep(0.3)
+    rep.eq("the newest direction wins while both are held",
+           turned["facing"], "up")
+
+    # Focus loss releases everything.
+    b.keys([key_down(PT_KEY["down"])])
+    time.sleep(0.2)
+    b.script("window.dispatchEvent(new Event('blur')); return 1;")
+    time.sleep(0.5)
+    still = pt_cell(b)
+    time.sleep(0.6)
+    rep.eq("a key held when focus goes away is released", pt_cell(b), still)
+    b.keys([key_up(PT_KEY["down"])])
+
+    # The clock, at two different frame rates. One simulated frame of 16ms and
+    # four of 4ms must cover the same ground, because movement is driven by
+    # elapsed time rather than by frames.
+    pt(b, "P.advance(0)")                    # take the clock
+    b.keys([key_down(PT_KEY["down"])])
+    time.sleep(0.1)
+    fast = pt(b, """(function () {
+      var a = R.py; for (var i = 0; i < 16; i++) P.advance(1); return R.py - a;
+    })()""")
+    slow = pt(b, """(function () {
+      var a = R.py; P.advance(16); return R.py - a;
+    })()""")
+    b.keys([key_up(PT_KEY["down"])])
+    rep.check("16 one-millisecond frames move as far as one of sixteen",
+              abs(fast - slow) <= 1.0, f"{fast}px vs {slow}px")
+    leap = pt(b, """(function () {
+      var a = R.py; P.advance(100000); return R.py - a;
+    })()""")
+    rep.check("and one enormous frame cannot leap across the map",
+              leap <= 16.0, f"{leap}px in one frame")
+    pt(b, "P.advance(null)")                 # hand it back
+    time.sleep(0.3)
+
+    # Boundaries.
+    b.script("""
+      window.__playtest.exit('check');
+      return 1;
+    """)
+    b.wait_for("return !window.__playtest.run;", timeout=20, what="the exit")
+    pt_launch(b, map="watermill_i", cell=[0, 0], startKind="picked")
+    pt_hold(b, "left", cells=1, timeout=3)
+    pt_hold(b, "up", cells=1, timeout=3)
+    rep.eq("the map edge stops the player", list(pt_cell(b)), [0, 0])
+
+    # Both framings, and fullscreen, keep the run going.
+    for framing in ("browser", "nes"):
+        b.script(f"""
+          var s = document.getElementById('ptFraming');
+          s.value = {json.dumps(framing)};
+          s.dispatchEvent(new Event('change'));
+          return 1;
+        """)
+        time.sleep(0.5)
+        size = b.script("""
+          var c = document.getElementById('ptCanvas');
+          return [c.width, c.height, c.clientWidth, c.clientHeight];
+        """)
+        rep.check(f"the {framing} view draws at a whole-number enlargement",
+                  size[2] % size[0] == 0 and size[2] / size[0] >= 1,
+                  json.dumps(size))
+        rep.check(f"and the run survives the {framing} view",
+                  pt(b, "!!R") is True)
+    rep.eq("the NES view is one NES screen", pt(b, """(function () {
+      var c = document.getElementById('ptCanvas'); return [c.width, c.height];
+    })()"""), [256, 240])
+    rep.check("Exit Playtest is on screen in every view",
+              b.script("""
+                var e = document.getElementById('ptExit');
+                var r = e.getBoundingClientRect();
+                return r.width > 0 && r.top >= 0 && r.bottom <= innerHeight;
+              """))
+    b.screenshot(SHOTS / "V-views.png")
+    pt_exit(b)
+
+    # ---- C: the round trip, into an unsaved interior -------------------
+    # Give the miller something to say first. The draft is editor metadata and
+    # nothing compiles it; the simulator is the only thing that shows it.
+    open_map_in_browser(b, "mill_interior")
+    said = pt_api(b, "dialogue_draft",
+                  {"interact": 1, "line": "Mind the wheel, it bites.",
+                   "speaker": "miller"})
+    rep.check("a dialogue draft can be written for the resident",
+              said.get("ok"), json.dumps(said)[:200])
+    open_map_in_browser(b, "watermill_i")
+    pt_launch(b, map="watermill_i", cell=[23, 12], startKind="picked")
+    rep.check("and the interior is UNSAVED in the snapshot being played",
+              pt(b, "P.snapshot.maps.mill_interior.unsaved") is True,
+              json.dumps(pt(b, "P.snapshot.maps.mill_interior.unsaved")))
+    rep.eq("whose draft the simulator reads live",
+           pt(b, "P.snapshot.maps.mill_interior.dialogue['1'].line"),
+           "Mind the wheel, it bites.")
+    rep.eq("a run can start from a square the designer picked",
+           list(pt_cell(b)), [23, 12])
+    rep.eq("and the authored starting position is untouched",
+           b.script("JSON.stringify(window.__studio.S.state.map.spawn)"),
+           "[3,12]")
+    inside = pt_hold(b, "up", cells=1, timeout=6)
+    rep.eq("walking onto the door arrives in the interior",
+           inside["map"], "mill_interior")
+    rep.eq("on the authored arrival square", [inside["x"], inside["y"]],
+           [4, 13])
+    rep.eq("facing the way the door says", inside["facing"], "up")
+    rep.eq("and the arrival square is suppressed, so it cannot bounce",
+           inside["suppress"], "4,13")
+    time.sleep(1.0)
+    rep.eq("standing there does nothing at all", pt(b, "R.map"),
+           "mill_interior")
+
+    # The resident, and the exact draft.
+    walk_to(b, 2, 3)
+    pt_tap(b, "up")
+    rep.eq("the player faces the resident", pt_at(b)["facing"], "up")
+    rep.check("the inspector names who is in front of them",
+              "miller" in b.script(
+                  "document.getElementById('ptInspect').textContent"),
+              b.script("document.getElementById('ptInspect').textContent"))
+    pt_tap(b, "space")
+    b.wait_for("return !!window.__playtest.run.dialogue;", timeout=10,
+               what="the resident's line")
+    text = b.script("document.getElementById('ptDialogue').textContent")
+    rep.check("speaking to them shows the EXACT draft",
+              "Mind the wheel, it bites." in text, text[:200])
+    rep.check("named as a draft, not as gameplay",
+              "DRAFT" in text.upper(), text[:200])
+    rep.check("and walking is suspended while it is up", (
+        lambda: (b.keys([key_down(PT_KEY["down"])]), time.sleep(0.4),
+                 b.keys([key_up(PT_KEY["down"])]))
+        and pt_cell(b) == (2, 3))())
+    b.screenshot(SHOTS / "V-dialogue.png")
+    pt_tap(b, "escape")
+    rep.check("Escape dismisses the line and stays in the playtest",
+              pt(b, "!!R && !R.dialogue") is True)
+
+    # Out again, and in again -- no bouncing either way.
+    walk_to(b, 4, 13)
+    out = pt_hold(b, "down", cells=1, timeout=6)
+    rep.eq("the return door comes out in the village", out["map"],
+           "watermill_i")
+    rep.eq("at the authored square", [out["x"], out["y"]], [23, 12])
+    time.sleep(1.0)
+    rep.eq("and standing on it does not bounce back in", pt(b, "R.map"),
+           "watermill_i")
+    again = pt_hold(b, "up", cells=1, timeout=6)
+    rep.eq("one step back onto the door crosses again -- the engine's own "
+           "arrival-square rule", again["map"], "mill_interior")
+    rep.eq("arriving at the same square every time",
+           [again["x"], again["y"]], [4, 13])
+    used = pt(b, "R.exitsUsed")
+    rep.eq("every crossing is listed -- in, out, and in again", len(used), 3)
+    rep.check("by name, and in the order they were walked",
+              "mill_interior" in used[0] and "watermill_i" in used[1]
+              and "mill_interior" in used[2], json.dumps(used))
+
+    # A door whose destination cannot be entered, and one with no destination.
+    pt_exit(b)
+    broken_door_checks(rep, b, project)
+
+    # ---- the last position, and a relaunch that sees newer edits --------
+    pt_launch(b, map="watermill_i", cell=[23, 12], startKind="picked")
+    pt_hold(b, "left", cells=2)
+    left_at = list(pt_cell(b))
+    pt_exit(b)
+    open_start_picker(b)
+    offered = b.script(
+        "document.getElementById('ptStartOptions').textContent")
+    rep.check("the next launch offers where the last one left off",
+              f"({left_at[0]},{left_at[1]}" in offered, offered[:300])
+    rep.check("alongside the authored start",
+              "authored start" in offered, offered[:200])
+    rep.check("and every option says what it is",
+              offered.count("Start here") >= 2, offered[:300])
+    rep.check("the shortcut for picking a square has a BUTTON too",
+              "Shift+right-click" in offered and "Pick on the map" in offered,
+              offered[:400])
+    b.screenshot(SHOTS / "V-start-picker.png")
+    click_button(b, "ptStartPick")
+    time.sleep(0.5)
+    rep.check("pressing it arms a one-shot pick",
+              b.script("return window.__studio.S.playtestPicking === true;"))
+    rep.check("and says so, with a crosshair",
+              b.script("return document.getElementById('canvasWrap')"
+                       ".classList.contains('picking');"))
+    target = walkable_cell(b)
+    rep.check("the map still has a square to pick", bool(target), str(target))
+    click_cell(b, *target)
+    b.wait_for("return !!window.__playtest.run;", timeout=25,
+               what="the picked playtest")
+    rep.eq("clicking a square starts the run there", list(pt_cell(b)),
+           list(target))
+    rep.check("and the click did NOT paint the square",
+              export.tree_hashes(project) == before)
+    pt_exit(b)
+    rep.check("the pick is spent, not left armed",
+              b.script("return window.__studio.S.playtestPicking === false;"))
+
+    open_start_picker(b)
+    click_button(b, "ptStartCancel")
+    time.sleep(0.4)
+    rep.check("cancelling the picker starts nothing",
+              pt(b, "!R") is True)
+    rep.check("no console error through the playtest group",
+              b.console_errors() == [], str(b.console_errors()))
+    rep.check("AND THE PROJECT ON DISK IS UNTOUCHED BY ALL OF IT",
+              export.tree_hashes(project) == before)
+
+
+def open_start_picker(b):
+    b.script("window.__studio.startPlaytest(); return 1;")
+    b.wait_for("document.getElementById('ptStartDialog').open", timeout=20,
+               what="the start picker")
+    time.sleep(0.5)
+
+
+def clear_stretch(b, want):
+    """A square on the open map with `want` clear squares in a line from it.
+
+    Asked of the simulator itself, so the answer is the same collision the
+    player's feet use. Needs a run in progress.
+    """
+    return pt(b, f"""(function () {{
+      var m = P.snapshot.maps[R.map];
+      var dirs = {{right: [1, 0], left: [-1, 0], down: [0, 1], up: [0, -1]}};
+      for (var y = 0; y < m.height; y++) {{
+        for (var x = 0; x < m.width; x++) {{
+          for (var d in dirs) {{
+            var ok = true;
+            for (var i = 0; i <= {want}; i++) {{
+              var cx = x + dirs[d][0] * i, cy = y + dirs[d][1] * i;
+              if (cx < 0 || cy < 0 || cx >= m.width || cy >= m.height
+                  || P.blockedReason(cx, cy).blocked) {{ ok = false; break; }}
+            }}
+            if (ok) return {{cell: [x, y], dir: d}};
+          }}
+        }}
+      }}
+      return null;
+    }})()""")
+
+
+def timed_walk(b, direction, ms, running=False):
+    """Pixels covered while a direction is held for `ms` milliseconds."""
+    key = PT_KEY[direction]
+    if running:
+        b.keys([key_down(PT_KEY["shift"])])
+    before = pt(b, "[R.px, R.py]")
+    b.keys([key_down(key), pause(ms), key_up(key)])
+    after = pt(b, "[R.px, R.py]")
+    if running:
+        b.keys([key_up(PT_KEY["shift"])])
+    time.sleep(0.3)
+    return abs(after[0] - before[0]) + abs(after[1] - before[1])
+
+
+def pt_route(b, x, y):
+    """The simulator's own answer to "how do I get there from here".
+
+    A breadth-first walk over the SAME collision the player's feet use --
+    terrain and solid characters both -- so a route that goes round the
+    resident is found rather than walked into. Returns a list of directions,
+    [] when the player is already there, or None when there is no way.
+    """
+    return pt(b, f"""(function () {{
+      var m = P.snapshot.maps[R.map];
+      var sx = Math.round(R.px / 16), sy = Math.round(R.py / 16);
+      var goal = {x} + ',' + {y};
+      var from = {{}}, q = [[sx, sy]];
+      from[sx + ',' + sy] = null;
+      var dirs = [[1, 0, 'right'], [-1, 0, 'left'], [0, 1, 'down'],
+                  [0, -1, 'up']];
+      while (q.length) {{
+        var c = q.shift();
+        if (c[0] + ',' + c[1] === goal) {{
+          var out = [], k = goal;
+          while (from[k]) {{ out.unshift(from[k][2]); k = from[k][3]; }}
+          return out;
+        }}
+        for (var i = 0; i < dirs.length; i++) {{
+          var nx = c[0] + dirs[i][0], ny = c[1] + dirs[i][1];
+          var k = nx + ',' + ny;
+          if (k in from) continue;
+          if (nx < 0 || ny < 0 || nx >= m.width || ny >= m.height) continue;
+          if (P.blockedReason(nx, ny).blocked) continue;
+          from[k] = [nx, ny, dirs[i][2], c[0] + ',' + c[1]];
+          q.push([nx, ny]);
+        }}
+      }}
+      return null;
+    }})()""")
+
+
+def walk_to(b, x, y, limit=80):
+    """Walk the player to a square, following a route the simulator agrees is
+    walkable, one held step at a time.
+
+    NO SEPARATE TURN. `pt_hold` turns before it walks, exactly as the
+    simulator does, and a turn pressed on its own is held long enough to
+    become a step -- which is correct behaviour and useless for getting
+    somewhere.
+    """
+    where = pt(b, "R && R.map")
+    for _ in range(limit):
+        if pt_cell(b) == (x, y):
+            return True
+        # A DOOR CROSSED ON THE WAY ENDS THE WALK. The square asked for is on
+        # the map the walk started on, and carrying on would be walking to the
+        # same coordinates somewhere else entirely.
+        if pt(b, "R && R.map") != where:
+            return False
+        # A MARKER ANNOUNCED ON THE WAY SUSPENDS WALKING, which is the
+        # behaviour being relied on elsewhere. Dismiss it and carry on; the
+        # dialogue on ARRIVAL is left alone, because that is what a caller
+        # walking onto a trigger wants to read.
+        if pt(b, "!!(R && R.dialogue)"):
+            pt_tap(b, "escape")
+        route = pt_route(b, x, y)
+        if not route:
+            return pt_cell(b) == (x, y)
+        was = pt_cell(b)
+        pt_hold(b, route[0], cells=1, timeout=4)
+        if pt_cell(b) == was:
+            return False
+    return pt_cell(b) == (x, y)
+
+
+def broken_door_checks(rep, b, project):
+    """A door that arrives somewhere the player cannot stand, and one whose
+    destination is not in the project at all. Neither may move the player and
+    neither may change anything authored."""
+    before = export.tree_hashes(project)
+    open_map_in_browser(b, "watermill_i")
+    # Put a door on a square next to the start whose arrival is a wall.
+    wall = b.script("""
+      var m = window.__studio.S.state.map;
+      var ts = window.__studio.S.ts;
+      var solid = {};
+      ts.metatiles.forEach(function (mt) {
+        if (mt.collision && mt.collision !== 'open') solid[mt.name] = 1;
+      });
+      for (var y = 0; y < m.height; y++)
+        for (var x = 0; x < m.width; x++) {
+          var ch = m.rows[y][x];
+          if (solid[m.legend[ch]]) return [x, y];
+        }
+      return null;
+    """)
+    rep.check("the village has a wall to arrive inside", bool(wall), str(wall))
+    made = pt_api(b, "link_doors", {
+        "at": [3, 13], "to": "watermill_i", "enter": wall, "facing": "down",
+        "two_way": False})
+    if made.get("ok"):
+        pt_launch(b, map="watermill_i", cell=[3, 12], startKind="picked")
+        pt_hold(b, "down", cells=1, timeout=5)
+        rep.eq("a door that arrives in a wall does not move the player",
+               list(pt_cell(b)), [3, 13])
+        msg = b.script("document.getElementById('ptDialogue').textContent")
+        rep.check("and the simulator explains exactly why",
+                  "cannot stand" in msg, msg[:220])
+        b.screenshot(SHOTS / "V-blocked-door.png")
+        pt_tap(b, "escape")
+        pt_exit(b)
+        undone = pt_api(b, "undo", {})
+        rep.check("the test door is undone", undone.get("ok"),
+                  json.dumps(undone)[:160])
+    else:
+        rep.check("a door arriving in a wall is REFUSED before it is made",
+                  "walk" in json.dumps(made).lower()
+                  or "stand" in json.dumps(made).lower(),
+                  json.dumps(made)[:240])
+    rep.check("none of it changed the project on disk",
+              export.tree_hashes(project) == before)
+
+
+def check_w_preview(rep, b, project, engine):
+    """MAP-5-R1 package B: temporary objects, preview audio, the debugging
+    overlay, isolation, and independence from the export's budgets.
+
+    Acceptance D, E, F and G.
+    """
+    rep.section("W", "Playtest: objects, audio, debugging, isolation")
+    back_to_launch_project(b, project)
+    open_map_in_browser(b, "watermill_i")
+
+    # ---- D: temporary objects -------------------------------------------
+    # Four markers, on squares the player can reach, around the start.
+    plan_cells = {}
+    for kind, cell in (("chest", [3, 11]), ("searchable", [2, 12]),
+                       ("trigger", [3, 13]), ("encounter", [2, 11])):
+        made = pt_api(b, "add_marker", {
+            "kind": kind, "at": cell, "label": f"a {kind} to try",
+            "properties": {"contents": "a brass key"} if kind == "chest"
+                          else {"note": "free text, treated as data"}})
+        rep.check(f"a {kind} can be planned where the player will walk",
+                  made.get("ok"), json.dumps(made)[:200])
+        plan_cells[kind] = cell
+
+    # Preview audio: a sound the toolkit synthesises, in the project itself.
+    sound = pathlib.Path(project) / "audio" / "preview-loop.wav"
+    make_test_sound.write_wav(sound)
+    rep.check("the toolkit can make its own rights-cleared test sound",
+              sound.is_file() and sound.stat().st_size > 1000,
+              str(sound.stat().st_size if sound.is_file() else "missing"))
+    assigned = pt_api(b, "set_music", {"path": "audio/preview-loop.wav"})
+    rep.check("and it can be assigned to this map",
+              assigned.get("ok"), json.dumps(assigned)[:240])
+    rep.check("as editor metadata that says it is not compiled",
+              "not compiled into anything" in json.dumps(assigned),
+              json.dumps(assigned)[:300])
+    rep.eq("and is explicit that no audio reaches a ROM",
+           assigned["data"]["playable_in_rom"], False)
+
+    # THE BASELINE IS TAKEN HERE, with the plans and the sound already in
+    # place: those are a designer's edits, and what the playtest must not
+    # change is everything from this point on.
+    set_tool(b, "rectangle")
+    click_button(b, "zoomIn")
+    time.sleep(0.3)
+    b.script("document.getElementById('canvasWrap').scrollLeft = 64;"
+             "document.getElementById('canvasWrap').scrollTop = 48; return 1;")
+    time.sleep(0.3)
+    kept = editor_state(b)
+    undo_before = b.script(
+        "JSON.stringify(window.__studio.S.state.history || null)")
+    before = export.tree_hashes(project)
+
+    pt_launch(b, map="watermill_i", cell=[3, 12], startKind="picked")
+    pt_tap(b, "c")                       # the overlay, and with it the legend
+    time.sleep(0.4)
+    legend = b.script("document.getElementById('ptLegend').textContent")
+    for kind in ("chest", "searchable", "trigger", "encounter"):
+        rep.check(f"the legend names the {kind} symbol", kind in legend,
+                  legend[:300])
+    rep.check("and says plainly that none of it is playable",
+              "not playable" in legend.lower(), legend[:200])
+    b.screenshot(SHOTS / "W-legend.png")
+    pt_tap(b, "c")
+    time.sleep(0.3)
+    rep.check("the preview track is named in the panel",
+              "preview-loop.wav" in b.script(
+                  "document.getElementById('ptAudioNote').textContent"),
+              b.script("document.getElementById('ptAudioNote').textContent"))
+    rep.check("and the panel says audio is a preview, not part of a ROM",
+              "rom" in b.script(
+                  "document.getElementById('playtest').textContent").lower())
+
+    # The chest: opens once per run.
+    rep.check("the player can reach the chest", go(b, 3, 11),
+              json.dumps(pt_at(b)))
+    first = open_marker(b)
+    rep.check("a chest can be opened", bool(first), str(first)[:200])
+    rep.check("and says what the designer planned to put in it",
+              "brass key" in (first or ""), (first or "")[:200])
+    rep.check("named as a plan rather than a reward",
+              "PLANNING" in (first or "").upper()
+              or "DRAFT" in (first or "").upper(), (first or "")[:200])
+    second = open_marker(b)
+    rep.check("opening it twice in one run does nothing the second time",
+              not second or "already" in second.lower(),
+              str(second)[:200])
+    b.screenshot(SHOTS / "W-chest.png")
+
+    # The encounter area comes next, because it announces itself on arrival
+    # and the walk to anything beyond it would spend that announcement.
+    rep.check("the player can reach the encounter area", go(b, 2, 11),
+              json.dumps(pt_at(b)))
+    time.sleep(0.6)
+    note = b.script("document.getElementById('ptDialogue').textContent")
+    rep.check("an encounter area ANNOUNCES itself on arrival",
+              "encounter" in note.lower(), note[:200])
+    rep.check("and says plainly that no battle is started",
+              "no battle is started" in note.lower(), note[:300])
+    rep.check("the run is still a walk, not a fight",
+              pt(b, "!!R && !!R.map") is True)
+    if pt(b, "!!(R && R.dialogue)"):
+        pt_tap(b, "escape")
+    rep.eq("the announcement is remembered for this run only",
+           pt(b, "Object.keys(R.announced).length"), 1)
+
+    # The searchable square.
+    rep.check("the player can reach the searchable square", go(b, 2, 12),
+              json.dumps(pt_at(b)))
+    found = open_marker(b)
+    rep.check("a searchable square answers when searched", bool(found),
+              str(found)[:200])
+    rep.check("and quotes the designer's own words back as DATA",
+              "free text, treated as data" in (found or ""),
+              (found or "")[:300])
+
+    # The trigger, which fires on arrival like the encounter does.
+    rep.check("the player can reach the trigger", go(b, 3, 13),
+              json.dumps(pt_at(b)))
+    time.sleep(0.5)
+    fired = b.script("document.getElementById('ptDialogue').textContent")
+    rep.check("a trigger announces itself too", "trigger" in fired.lower(),
+              fired[:200])
+    if pt(b, "!!(R && R.dialogue)"):
+        pt_tap(b, "escape")
+
+    # Restart clears every temporary effect, and the authored data with it.
+    go(b, 3, 11)
+    open_marker(b)
+    rep.eq("the chest is recorded as opened, for this run",
+           pt(b, "Object.keys(R.opened).length"), 1)
+    pt_tap(b, "r")
+    time.sleep(0.6)
+    rep.eq("R restarts the run", pt(b, "Object.keys(R.opened).length"), 0)
+    rep.eq("and puts the player back where the run began",
+           list(pt_cell(b)), [3, 12])
+    rep.eq("with nothing searched", pt(b, "Object.keys(R.searched).length"), 0)
+    rep.eq("and no exits used", len(pt(b, "R.exitsUsed")), 0)
+
+    # Mute, and switching maps switches the track.
+    click_button(b, "ptMute")
+    time.sleep(0.3)
+    rep.check("audio can be muted from the bar",
+              b.script("document.getElementById('ptMute')"
+                       ".getAttribute('aria-pressed')") == "true")
+    click_button(b, "ptMute")
+    time.sleep(0.3)
+    pt_exit(b)
+    rep.check("and leaving the playtest releases the audio",
+              b.script("return !document.querySelector('#playtest audio');")
+              is not False)
+
+    # ---- E: the debugging tools -----------------------------------------
+    pt_launch(b, map="watermill_i", cell=[3, 12], startKind="picked")
+    pt_tap(b, "c")
+    time.sleep(0.4)
+    rep.check("C turns the collision overlay on", pt(b, "R.overlay") is True)
+    rep.check("and the legend explains the symbols",
+              not b.script("document.getElementById('ptLegend').hidden"))
+    rep.check("the legend cannot be clicked through to the game",
+              b.script("""
+                return getComputedStyle(document.getElementById('ptLegend'))
+                  .pointerEvents === 'none';
+              """))
+    b.screenshot(SHOTS / "W-overlay.png")
+
+    cov = pt(b, "P.coverage()")
+    rep.check("the traversal panel counts reachable squares",
+              cov["reachable"] > 100, json.dumps(cov)[:200])
+    rep.check("and tells unreachable apart from unvisited",
+              cov["unreachable"] > 0 and cov["visited"] < cov["reachable"],
+              json.dumps(cov)[:200])
+    rep.check("naming the characters that block a way through",
+              len(cov["blockers"]["statics"]) >= 1, json.dumps(cov))
+    rep.check("the panel states its assumptions",
+              "assumes" in b.script(
+                  "document.getElementById('ptCoverage').textContent").lower(),
+              b.script("document.getElementById('ptCoverage').textContent")[-200:])
+
+    # Free movement, and the promise that it cannot validate a route.
+    reachable_before = pt(b, "P.coverage().reachable")
+    pt_tap(b, "f")
+    time.sleep(0.3)
+    rep.check("F turns free movement on", pt(b, "R.free") is True)
+    rep.check("and the frame says so, in the bar",
+              not b.script("document.getElementById('ptFreeFlag').hidden"))
+    spot = wall_to_push_into(b)
+    rep.check("the map has a wall to push into", bool(spot), json.dumps(spot))
+    rep.check("the player can get to it", go(b, *spot["from"]),
+              json.dumps(pt_at(b)))
+    pt_hold(b, spot["dir"], cells=1, timeout=4)
+    rep.check("the player can walk through a wall for diagnosis",
+              pt(b, "R.debugMoves") >= 1, str(pt(b, "R.debugMoves")))
+    after = pt(b, "P.coverage()")
+    rep.eq("A DEBUG CROSSING DOES NOT ENLARGE THE REACHABLE SET",
+           after["reachable"], reachable_before)
+    rep.check("and the panel says the debug moves are excluded",
+              "excluded" in b.script(
+                  "document.getElementById('ptCoverage').textContent").lower(),
+              b.script("document.getElementById('ptCoverage').textContent")[:400])
+    b.screenshot(SHOTS / "W-free.png")
+    pt_tap(b, "f")
+    rep.check("and it can be turned off again", pt(b, "R.free") is False)
+
+    # ---- F: isolation ----------------------------------------------------
+    pt_exit(b)
+    back = editor_state(b)
+    for field in ("map", "tool", "brush", "zoom", "panel", "mode",
+                  "scrollLeft", "scrollTop"):
+        rep.eq(f"the editor's {field} came back exactly", back[field],
+               kept[field])
+    rep.eq("and the undo history is untouched", b.script(
+        "JSON.stringify(window.__studio.S.state.history || null)"),
+        undo_before)
+    rep.check("the project on disk never changed through any of it",
+              export.tree_hashes(project) == before)
+
+    # In and out repeatedly: no listener, loop or audio left behind.
+    for _ in range(3):
+        pt_launch(b, map="watermill_i", cell=[3, 12], startKind="picked")
+        pt_exit(b)
+    rep.check("entering and leaving repeatedly leaves nothing running",
+              b.script("return !window.__playtest.run;"))
+    rep.check("and no console error", b.console_errors() == [],
+              str(b.console_errors()))
+    rep.eq("the editor is still where it was", editor_state(b)["map"],
+           kept["map"])
+
+    # A launch that cannot work: a square that is not walkable.
+    b.script("window.__alerts = []; window.__oldAlert = window.alert;"
+             "window.alert = function (m) { window.__alerts.push(m); };"
+             "return 1;")
+    bad = pt(b, "null") if False else None
+    wallcell = b.script("""
+      var m = window.__studio.S.state.map, ts = window.__studio.S.ts;
+      var solid = {};
+      ts.metatiles.forEach(function (mt) {
+        if (mt.collision && mt.collision !== 'open') solid[mt.name] = 1;
+      });
+      for (var y = 0; y < m.height; y++)
+        for (var x = 0; x < m.width; x++)
+          if (solid[m.legend[m.rows[y][x]]]) return [x, y];
+      return null;
+    """)
+    b.script(f"window.__playtest.launch({{map: 'watermill_i', "
+             f"cell: {json.dumps(wallcell)}, startKind: 'picked'}}); return 1;")
+    time.sleep(1.2)
+    alerts = b.script("return window.__alerts;")
+    rep.check("a launch onto a square that cannot be stood on is REFUSED",
+              b.script("return !window.__playtest.run;"))
+    rep.check("and says why, naming the square",
+              any("cannot be stood on" in a for a in alerts),
+              json.dumps(alerts)[:300])
+    rep.check("while promising the authored start was not touched",
+              any("has not been touched" in a for a in alerts),
+              json.dumps(alerts)[:300])
+    rep.eq("and the authored start really is where it was",
+           b.script("JSON.stringify(window.__studio.S.state.map.spawn)"),
+           "[3,12]")
+    b.script("window.alert = window.__oldAlert; return 1;")
+    rep.check("a failed launch left the editor usable",
+              b.script("!!window.__studio.S.state.map.name"))
+    rep.check("and changed nothing on disk",
+              export.tree_hashes(project) == before)
+
+    # Missing audio: exploration stays usable.
+    pt_api(b, "set_music", {"path": "audio/not-here.wav"})
+    pt_launch(b, map="watermill_i", cell=[3, 12], startKind="picked")
+    time.sleep(1.0)
+    pt_hold(b, "down", cells=1)
+    rep.check("a missing preview track leaves the map walkable",
+              pt(b, "!!R") is True)
+    rep.check("and says the file could not be played",
+              "not" in b.script(
+                  "document.getElementById('ptAudioNote').textContent").lower(),
+              b.script("document.getElementById('ptAudioNote').textContent"))
+    pt_exit(b)
+    pt_api(b, "set_music", {"path": "audio/preview-loop.wav"})
+
+    # A project another tab has moved on: the stale signal, and a fresh
+    # snapshot rather than a restored old one.
+    pt_launch(b, map="watermill_i", cell=[3, 12], startKind="picked")
+    pt_hold(b, "down", cells=1)
+    pt_exit(b)
+    pick_brush_named(b, "grass")
+    click_cell(b, 1, 1)
+    settle(b)
+    open_start_picker(b)
+    picker = b.script(
+        "document.getElementById('ptStartOptions').textContent")
+    rep.check("a run remembered from before an edit is marked as older",
+              "changed since that run" in picker, picker[:400])
+    rep.check("and Studio promises a FRESH snapshot, not a restored one",
+              "will not restore the old one" in picker, picker[:400])
+    b.screenshot(SHOTS / "W-stale.png")
+    click_button(b, "ptStartCancel")
+    time.sleep(0.4)
+
+    # ---- G: independent of the export's budgets -------------------------
+    check_over_budget(rep, b, project, engine)
+    rep.check("no console error through the preview group",
+              b.console_errors() == [], str(b.console_errors()))
+
+
+def go(b, x, y):
+    """Walk to a square and SAY whether the player got there."""
+    walk_to(b, x, y)
+    return pt_cell(b) == (x, y)
+
+
+def wall_to_push_into(b):
+    """A reachable square with a wall beside it, and the way to face.
+
+    Found with the simulator's own collision, and restricted to squares the
+    run can actually reach, so the free-movement check pushes through a real
+    wall rather than failing to get to one.
+    """
+    return pt(b, """(function () {
+      var m = P.snapshot.maps[R.map];
+      var start = [Math.round(R.px / 16), Math.round(R.py / 16)];
+      var seen = {}, q = [start], order = [];
+      seen[start.join(',')] = 1;
+      var dirs = [[1, 0, 'right'], [-1, 0, 'left'], [0, 1, 'down'],
+                  [0, -1, 'up']];
+      while (q.length) {
+        var c = q.shift();
+        order.push(c);
+        for (var i = 0; i < dirs.length; i++) {
+          var nx = c[0] + dirs[i][0], ny = c[1] + dirs[i][1];
+          var k = nx + ',' + ny;
+          if (seen[k]) continue;
+          if (nx < 0 || ny < 0 || nx >= m.width || ny >= m.height) continue;
+          if (P.blockedReason(nx, ny).blocked) continue;
+          seen[k] = 1; q.push([nx, ny]);
+        }
+      }
+      for (var j = 0; j < order.length; j++) {
+        var c = order[j];
+        for (var i = 0; i < dirs.length; i++) {
+          var nx = c[0] + dirs[i][0], ny = c[1] + dirs[i][1];
+          if (nx < 0 || ny < 0 || nx >= m.width || ny >= m.height) continue;
+          if (P.blockedReason(nx, ny).blocked
+              && !P.blockedReason(nx, ny, true).blocked) {
+            return {from: c, dir: dirs[i][2], wall: [nx, ny]};
+          }
+        }
+      }
+      return null;
+    })()""")
+
+
+def editor_state(b):
+    return b.script("""
+      var S = window.__studio.S, w = document.getElementById('canvasWrap');
+      return {map: S.state.map.name, tool: S.tool, brush: S.state.brush,
+              zoom: S.zoom, mode: S.state.mode,
+              panel: (document.querySelector('.panel-tab[aria-selected=true]')
+                      || {}).dataset ?
+                     document.querySelector('.panel-tab[aria-selected=true]')
+                       .dataset.panel : null,
+              scrollLeft: w.scrollLeft, scrollTop: w.scrollTop};
+    """)
+
+
+def open_marker(b, pages=6):
+    """Press Space on the square the player is standing on, read EVERY page.
+
+    A marker's properties are on the pages after the first, so a check that
+    read only what Space opened would miss the thing the designer typed.
+    """
+    pt_tap(b, "space")
+    time.sleep(0.4)
+    if not pt(b, "!!(R && R.dialogue)"):
+        return None
+    seen = []
+    for _ in range(pages):
+        seen.append(b.script(
+            "document.getElementById('ptDialogue').textContent"))
+        if not pt(b, "!!(R && R.dialogue)"):
+            break
+        pt_tap(b, "space")
+        time.sleep(0.3)
+    if pt(b, "!!(R && R.dialogue)"):
+        pt_tap(b, "escape")
+    return "\n".join(seen)
+
+
+def check_over_budget(rep, b, project, engine):
+    """A project too big for the engine's bank still WALKS, and the export
+    still refuses it. The simulator is not a second opinion on the budgets."""
+    root = pathlib.Path(project).parent / "newprojects"
+    made = project_mod.create_project(
+        root, "Over Budget", ROOT / "fixtures" / "watermill-art",
+        engine_limits=engine.limits(),
+        first_map={"name": "Too Big", "width": 32, "height": 24,
+                   "terrain": "grass", "kind": "village",
+                   "bank_bytes": engine.bank_bytes()})
+    out = pathlib.Path(made["root"])
+    path = next(iter(sorted((out / "maps").glob("*.json"))))
+    rec = json.loads(path.read_text())
+    fill = next(ch for ch, name in rec["legend"].items() if name == "grass")
+    # DELIBERATELY PAST THE PER-MAP BUDGET. Studio's own New Map refuses this
+    # size, as it should; a project can still arrive in this shape, and the
+    # question this check answers is what the simulator does with one.
+    rec["width"], rec["height"] = 200, 120
+    rec["rows"] = [fill * 200 for _ in range(120)]
+    rec["spawn"] = [4, 4]
+    path.write_text(json.dumps(rec, indent=2) + "\n")
+    encoded = 23 + 2 * 120 + 200 * 120
+    rep.check("the isolated test project is over the engine's map budget",
+              encoded > engine.limits()["max_map_encoded_bytes"],
+              f"{encoded} bytes vs "
+              f"{engine.limits()['max_map_encoded_bytes']}")
+
+    b.script(f"""
+      window.__studio.openProject({json.dumps(out.name)}, true)
+        .then(function () {{}}, function () {{}});
+      return 1;
+    """)
+    b.wait_for(f"window.__studio.S.state.project_name === "
+               f"{json.dumps(out.name)}", timeout=60,
+               what="the over-budget project")
+    time.sleep(0.8)
+    pt_launch(b, cell=[4, 4], startKind="picked")
+    rep.check("AND IT STILL WALKS: an over-budget map explores fine",
+              pt(b, "!!R") is True)
+    moved = pt_hold(b, "down", cells=1)
+    rep.check("the player moves on it", moved["y"] == 5, json.dumps(moved))
+    rep.check("and the preview still says it is only a preview",
+              "not the nes engine" in b.script(
+                  "document.getElementById('playtest').textContent").lower())
+    b.screenshot(SHOTS / "W-over-budget.png")
+    pt_exit(b)
+
+    export_now(b)
+    verdict = b.wait_for("""
+      var d = document.getElementById('message').textContent;
+      return d && d.length ? d : null;
+    """, timeout=300, what="the export's answer")
+    st = project_state(b)
+    rep.check("WHILE THE REAL EXPORT STILL REFUSES IT",
+              st["export_blockers"] > 0,
+              json.dumps(st["export_blocker_codes"]))
+    rep.check("naming the budget it broke",
+              any(c in ("OVERSIZED_MAP", "BANK_OVERFLOW")
+                  for c in st["export_blocker_codes"]),
+              json.dumps(st["export_blocker_codes"]))
+
+
 # ---------------------------------------------------------------- main ---
 
 def main(argv=None) -> int:
@@ -3723,7 +4909,7 @@ def main(argv=None) -> int:
 
     project = build_project(engine_path, "project")
     rep = Report(a.verbose)
-    want = a.only.upper() or "ABCDEFGHIJKLMNOPQRSTU"
+    want = a.only.upper() or "ABCDEFGHIJKLMNOPQRSTUVW"
 
     print(f"NES Map Toolkit Studio -- MAP-3 Rev 2 browser checks")
     print(f"  project {project}")
@@ -3787,6 +4973,10 @@ def main(argv=None) -> int:
                 check_t_connections(rep, b, project)
             if "U" in want:
                 check_u_gameplay(rep, b, project)
+            if "V" in want:
+                check_v_playtest(rep, b, project)
+            if "W" in want:
+                check_w_preview(rep, b, project, engine)
         finally:
             try:
                 b.screenshot(SHOTS / "Z-final.png")

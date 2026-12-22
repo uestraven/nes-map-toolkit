@@ -96,6 +96,24 @@ def _display_name(value, what="name") -> str:
     return value.strip()
 
 
+#: A LOCAL MEDIA PATH, relative, inside the project. Narrow on purpose: the
+#: value is stored in a project file and fetched by the browser, so anything
+#: that could escape the project or name a remote host is refused here.
+SAFE_MEDIA = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./ -]{0,119}$")
+
+
+def _music_path(value):
+    if value in (None, ""):
+        return None
+    if not isinstance(value, str) or not SAFE_MEDIA.match(value) \
+            or ".." in value or value.startswith("/"):
+        raise ApiError(
+            f"{value!r} is not a usable local path. Use a relative path "
+            f"inside the project, such as audio/village.wav -- Studio will "
+            f"not reach outside the project or fetch anything remote.")
+    return value
+
+
 def check_cell(value, what="cell") -> list:
     if (not isinstance(value, (list, tuple)) or len(value) != 2
             or not all(isinstance(v, int) for v in value)):
@@ -281,6 +299,12 @@ class Studio:
             if route == "project_status":
                 return s.project_status()
             # ---- MAP-5: connections, doors, characters, planning ---------
+            # ---- MAP-5-R1: the live simulator. READERS ONLY. ------------
+            if route == "playtest":
+                return s.playtest_snapshot()
+            if route == "playtest_starts":
+                return s.playtest_starts(
+                    check_cell(body["at"]) if body.get("at") else None)
             if route == "connections":
                 return s.connections(
                     check_id(body["map"], "map") if body.get("map") else None)
@@ -381,6 +405,12 @@ class Studio:
                 return s.unlink_door(
                     self._span(body.get("index"), allow_zero=True),
                     both=body.get("both", True) is not False, revision=rev)
+            if route == "set_music":
+                # A LOCAL PATH THE DESIGNER TYPED, kept as metadata and never
+                # opened by the service. The browser fetches it itself, from
+                # the project directory, which is the only place it can reach.
+                return s.set_music(
+                    _music_path(body.get("path")), revision=rev)
             if route == "add_marker":
                 return s.add_marker(
                     self._enum(body.get("kind"), "marker kind",
@@ -896,6 +926,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._api_get("project_status")
         if path == "/api/info":
             return self._api_get("info")
+        if path.startswith("/media/"):
+            return self._media(path[len("/media/"):])
         return self._static(path)
 
     def do_HEAD(self):
@@ -920,6 +952,40 @@ class Handler(http.server.BaseHTTPRequestHandler):
         html = html.replace("__STUDIO_PROJECT__",
                             pathlib.Path(self.studio.project).name)
         self._send(200, html.encode(), "text/html; charset=utf-8")
+
+    #: The only file types `/media/` will ever serve. Preview audio, and
+    #: nothing else -- not JSON, not a map, not a key.
+    MEDIA_TYPES = {".wav": "audio/wav", ".mp3": "audio/mpeg",
+                   ".ogg": "audio/ogg"}
+
+    def _media(self, rel):
+        """Serve PREVIEW AUDIO from inside the open project, and nothing else.
+
+        THE NARROWEST READER IN THE SERVICE. The project directory holds the
+        Executive's work, so this refuses anything that is not an audio file
+        by extension, refuses any path that does not resolve inside the
+        project, and refuses a symlink that points out of it -- a project is
+        materialized precisely so nothing in it reaches elsewhere, and this
+        does not undo that.
+        """
+        rel = urllib.parse.unquote(rel)
+        if not re.match(r"^[A-Za-z0-9_][A-Za-z0-9_./ -]{0,119}$", rel) \
+                or ".." in rel:
+            return self._error(404, "not found")
+        root = pathlib.Path(self.studio.project).resolve()
+        target = (root / rel).resolve()
+        try:
+            target.relative_to(root)
+        except ValueError:
+            return self._error(404, "not found")
+        if target.suffix.lower() not in self.MEDIA_TYPES:
+            return self._error(
+                404, "this serves preview audio only (.wav, .mp3, .ogg)")
+        if not target.is_file():
+            return self._error(
+                404, f"no such preview track in this project: {rel}")
+        self._send(200, target.read_bytes(),
+                   self.MEDIA_TYPES[target.suffix.lower()])
 
     def _static(self, path):
         rel = path.lstrip("/")

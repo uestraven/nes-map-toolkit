@@ -80,7 +80,7 @@
     "PASS roundtrip: arrived outside on the authored column (got 14, want 14)",
     "PASS roundtrip: and the authored row (got 13, want 13)",
     "PASS roundtrip: and standing on the outside door does not bounce back in either (got 0, want 0)",
-    "PASS roundtrip: the crossing REPEATS -- stepping off and back on re-arms the trigger, which is the engine's own rule (got 1, want 1)",
+    "PASS roundtrip: the crossing REPEATS -- one step off the suppressed arrival square onto the trigger is enough, which is what player.s actually does (got 1, want 1)",
     "PASS roundtrip: arriving at the same column each time (got 8, want 8)",
     "PASS roundtrip: and the same row (got 12, want 12)"
   ],

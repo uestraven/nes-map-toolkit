@@ -64,6 +64,10 @@ const S = {
   reviewIssues: false,  // Design Mode keeps the issue list collapsed until
                         // the designer opens it ON PURPOSE
   doorPicking: null,    // the map whose canvas an arrival is being picked on
+  /* MAP-5-R1: the next left-click starts a playtest on the square it lands on.
+   * This is the VISIBLE equivalent of Shift+right-click, because every
+   * shortcut in this build has to have one. */
+  playtestPicking: false,
   ts: null,             // the tileset snapshot
   routes: [],
   zoom: 2,
@@ -89,6 +93,7 @@ const S = {
   deferred: [],                      // conflicts put off until later
   tileName: null,
   mtName: null,
+  inflight: 0,          // see api(): outstanding answers, for the checks
 };
 
 const $ = (id) => document.getElementById(id);
@@ -108,11 +113,24 @@ async function api(route, body, opts = {}) {
   if (post && payload.revision === undefined && S.state && !opts.noRevision) {
     payload.revision = S.state.map.revision;
   }
-  const res = await fetch('/api/' + route, post ? {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json', 'X-Studio-Token': TOKEN},
-    body: JSON.stringify(payload),
-  } : {});
+  /* HOW MANY ANSWERS ARE STILL OUTSTANDING. Nothing in the interface reads
+   * this -- it is here so that an automated check can wait for the page to be
+   * QUIET instead of sleeping for a guessed interval and reading a state that
+   * had not arrived yet. Two groups of checks failed intermittently for
+   * exactly that reason before it existed. */
+  S.inflight = (S.inflight || 0) + 1;
+  let res;
+  try {
+    res = await fetch('/api/' + route, post ? {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-Studio-Token': TOKEN},
+      body: JSON.stringify(payload),
+    } : {});
+  } catch (e) {
+    S.inflight--;
+    throw e;
+  }
+  S.inflight--;
   let json;
   try { json = await res.json(); } catch (e) {
     throw new Error(`the service returned ${res.status} with no JSON`);
@@ -1195,6 +1213,14 @@ wrap.addEventListener('pointerdown', (ev) => {
     drawMap();
     return;
   }
+  if (S.playtestPicking) {
+    /* BEFORE EVERY TOOL. The designer asked for this square and nothing else
+     * should happen to it -- a playtest pick must not also paint. */
+    S.playtestPicking = false;
+    $('canvasWrap').classList.remove('picking');
+    playtestFrom([x, y]);
+    return;
+  }
   if (S.tool === 'spawn') {
     setSpawnAt([x, y]);
     return;
@@ -1353,10 +1379,16 @@ wrap.addEventListener('pointermove', (ev) => {
 wrap.addEventListener('contextmenu', (ev) => {
   ev.preventDefault();
   const [x, y] = cellAt(ev);
-  if (inBounds(x, y)) {
-    api('eyedropper', {at: [x, y], rows: false}).then(renderPalette)
-      .catch(fail);
+  if (!inBounds(x, y)) return;
+  /* SHIFT+RIGHT-CLICK IS PLAYTEST FROM HERE. Plain right-click keeps picking
+   * up terrain, which designers have been using since MAP-2; the shortcut is
+   * additive and the Playtest button offers the same thing visibly. */
+  if (ev.shiftKey) {
+    playtestFrom([x, y]);
+    return;
   }
+  api('eyedropper', {at: [x, y], rows: false}).then(renderPalette)
+    .catch(fail);
 });
 
 wrap.addEventListener('click', (ev) => {
@@ -1677,6 +1709,13 @@ function wire() {
      * that eats typing. */
     if (ev.target.matches('input, select, textarea')) return;
     const k = ev.key.toLowerCase();
+    /* F5 IS PLAYTEST, and the browser must not reload -- a reload would
+     * throw away the unsaved editing session this exists to let you walk. */
+    if (k === 'f5') {
+      ev.preventDefault();
+      startPlaytest();
+      return;
+    }
     if (ev.key === '?' || (k === '/' && ev.shiftKey)) {
       ev.preventDefault();
       openGuide(toolHelpTopic());
@@ -1696,7 +1735,12 @@ function wire() {
     else if (k === 'escape') {
       /* Escape cancels an automatic preview first: it is the thing most
        * likely to be on screen and most alarming to leave there. */
-      if (S.doorPicking) {
+      if (S.playtestPicking) {
+        S.playtestPicking = false;
+        $('canvasWrap').classList.remove('picking');
+        say('playtest pick cancelled -- nothing was changed');
+      }
+      else if (S.doorPicking) {
         /* BACK TO THE DOOR, not out of the gesture: the designer went to
          * another map to look at it, and cancelling should return them. */
         S.doorPicking = null;
@@ -3667,6 +3711,127 @@ async function draftDialogueFor(index) {
   } catch (e) { fail(e); }
 }
 
+/* ----------------------------------- MAP-5-R1: entering the simulator ---- */
+
+/* NEITHER SAVE NOR EXPORT IS CALLED HERE, and that is a requirement rather
+ * than an omission: pressing Playtest must never be a way to accidentally
+ * promote something. The simulator reads a snapshot of the live documents. */
+async function startPlaytest(opts) {
+  if (!window.__playtest) {
+    say('the playtest simulator did not load');
+    return;
+  }
+  const starts = await api('playtest_starts',
+                           Object.assign({rows: false}, opts || {}),
+                           {noRevision: true});
+  const direct = (opts && opts.at) ? starts.options.find(
+    (o) => o.kind === 'picked') : null;
+  if (direct && direct.available) {
+    return window.__playtest.launch({cell: direct.cell,
+                                     startKind: 'picked'});
+  }
+  const spawn = starts.options.find((o) => o.kind === 'spawn');
+  if (!opts && spawn && spawn.available
+      && !(window.__playtestPrefs || {}).last) {
+    return window.__playtest.launch({cell: spawn.cell, startKind: 'spawn'});
+  }
+  openStartPicker(starts);
+}
+
+function playtestFrom(cell) {
+  return startPlaytest({at: cell});
+}
+
+/* EVERY OPTION, WITH ITS REASON. A designer whose map has no start should be
+ * told how to walk it anyway, not told no. */
+function openStartPicker(starts) {
+  const box = $('ptStartOptions');
+  box.innerHTML = '';
+  const prefs = window.__playtestPrefs || {};
+  const rows = starts.options.slice();
+  if (prefs.last && prefs.last.map) {
+    rows.push({
+      kind: 'last', cell: prefs.last.cell,
+      available: true,
+      label: `where the last run left off (${prefs.last.cell[0]},`
+             + `${prefs.last.cell[1]} in ${prefs.last.map})`,
+      why: '',
+      map: prefs.last.map,
+      stale: JSON.stringify(prefs.last.revisions || {})
+             !== JSON.stringify(playtestRevisionsNow()),
+    });
+  }
+  rows.forEach((o) => {
+    const card = el('div', 'conn' + (o.available ? '' : ' broken'));
+    card.append(el('div', 'nm', o.label));
+    if (o.why) card.append(el('div', 'sub muted', o.why));
+    if (o.stale) {
+      card.append(el('div', 'warn small',
+        'the project has changed since that run -- Studio will take a fresh '
+        + 'snapshot, it will not restore the old one'));
+    }
+    if (o.available) {
+      const go = el('button', 'primary', 'Start here');
+      go.type = 'button';
+      go.onclick = () => {
+        $('ptStartDialog').close();
+        window.__playtest.launch({cell: o.cell, map: o.map,
+                                  startKind: o.kind, startWhy: o.why});
+      };
+      card.append(go);
+    }
+    box.append(card);
+  });
+  const pick = el('div', 'conn');
+  pick.append(el('div', 'nm', 'a square you click on the map'));
+  pick.append(el('div', 'sub muted',
+                 'the same as Shift+right-click, for anyone who would rather '
+                 + 'press a button. Escape cancels it.'));
+  const pickGo = el('button', 'primary', 'Pick on the map\u2026');
+  pickGo.type = 'button';
+  pickGo.id = 'ptStartPick';
+  pickGo.onclick = () => {
+    $('ptStartDialog').close();
+    S.playtestPicking = true;
+    $('canvasWrap').classList.add('picking');
+    $('canvasWrap').focus({preventScroll: true});
+    say('click the square the playtest should start on. '
+        + 'Escape cancels -- nothing will be changed either way.');
+  };
+  pick.append(pickGo);
+  box.append(pick);
+  $('ptStartNote').textContent = starts.note;
+  const maps = $('ptStartMaps');
+  maps.innerHTML = '';
+  (starts.connected || []).forEach((c) => {
+    const row = el('div', 'row tight');
+    const b = el('button', '', `${c.label} at (${c.enter})`);
+    b.type = 'button';
+    b.disabled = !c.exists;
+    b.title = c.exists ? 'start there instead'
+                       : 'that map is not in this project';
+    b.onclick = () => {
+      $('ptStartDialog').close();
+      window.__playtest.launch({map: c.name, cell: c.enter,
+                                startKind: 'connected'});
+    };
+    row.append(b);
+    maps.append(row);
+  });
+  if (!(starts.connected || []).length) {
+    maps.append(el('p', 'muted small', 'nothing is linked to this map yet'));
+  }
+  $('ptStartDialog').showModal();
+}
+
+function playtestRevisionsNow() {
+  const out = {};
+  ((S.state && S.state.maps) || []).forEach((m) => {
+    if (m.name === S.state.map.name) out[m.name] = S.state.map.revision;
+  });
+  return out;
+}
+
 function wireMap4R2() {
   $('modeDesign').onclick = () => setMode('design');
   $('modePlayable').onclick = () => setMode('playable');
@@ -3705,6 +3870,9 @@ function wireMap4R2() {
   $('projClose').onclick = () => $('projDialog').close();
   $('projCancel').onclick = () => $('projDialog').close();
   $('btnClearSpawn').onclick = clearSpawn;
+  $('btnPlaytest').onclick = () => startPlaytest();
+  $('ptStartClose').onclick = () => $('ptStartDialog').close();
+  $('ptStartCancel').onclick = () => $('ptStartDialog').close();
   // ---- MAP-5 ----
   $('doorClose').onclick = () => { $('doorDialog').close(); DOOR = null; };
   $('doorCancel').onclick = () => { $('doorDialog').close(); DOOR = null; };
@@ -4503,9 +4671,13 @@ function wireGuide() {
  * events still needs to read what the page believes. Nothing here mutates. */
 window.__studio = {
   S, cellAt, cellPx, api, refresh, drawMap, metatileCanvas,
+  // The simulator in playtest.js needs these; it is a separate file precisely
+  // so the editor's own pointer handlers cannot paint while somebody walks.
+  say, fail, setTool, ask,
   openGuide, renderGuide, guideSearch, showPanel, collapseSide, warnAbout,
   setMode, saveProject, exportPlayable, selectNpc, moveNpcTo, removeNpcFlow,
   showNotice, hideNotice, renderDeferred, openStart, findNpcIndexAt,
+  startPlaytest, playtestFrom, openStartPicker,
   refreshConnections, renderConnections, startDoorAt, previewDoor,
   createDoor, removeDoor, followLink, revealCell, pickArrivalOnMap,
   refreshPlanning, renderPlanning, openPlanAt, createPlan, draftDialogueFor,

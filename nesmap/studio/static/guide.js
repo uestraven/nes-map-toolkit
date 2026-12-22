@@ -758,12 +758,15 @@ const GUIDE = [
               + '<i>out: (10,16) grass → (6,13) floor, facing down</i> and '
               + '<i>back:</i> the other way, before anything is made.'},
     {h: 'What the engine does, and why it matters'},
-    {p: 'A door fires on the frame a step <b>completes</b> onto it — and only '
-        + 'while it is <b>armed</b>. Crossing disarms it; stepping onto a '
-        + 'square that is <b>not</b> a door arms it again. So the player '
-        + 'arrives standing on the way back and nothing fires until they step '
-        + 'off. Holding a direction through a door is safe, and Studio tells '
-        + 'you this is normal rather than warning about it.'},
+    {p: 'A door fires on the frame a step <b>completes</b> onto it. The engine '
+        + 'suppresses <b>the arrival square, and only that square</b>, so the '
+        + 'player arrives standing on the way back and nothing fires until '
+        + 'they step off it. Holding a direction through a door is safe, and '
+        + 'Studio tells you this is normal rather than warning about it. '
+        + 'Any <i>other</i> door works at once — including one the player '
+        + 'reaches with the very step that leaves the arrival square, which '
+        + 'is why a return door placed <b>next to</b> the arrival square gets '
+        + 'a warning.'},
     {h: 'One-way doors'},
     {p: 'Untick <b>and a way back</b>. Studio warns that nothing returns and '
         + '<b>will not invent a return link</b> — if the player is meant to be '
@@ -893,6 +896,125 @@ const GUIDE = [
         'own reasons stays broken and stays visible.'},
     {undo: '<b>Ctrl+Z</b> — setting, moving and clearing the start are each ' +
            'one step.'}
+  ]
+},
+{
+  id: 'playtest',
+  title: 'Playtest — walking your map, without the engine',
+  keys: ['playtest', 'play', 'walk', 'test', 'try', 'preview', 'simulate',
+         'simulator', 'f5', 'run', 'celestina', 'move', 'walk it',
+         'play it', 'does it play', 'free movement', 'noclip', 'overlay',
+         'coverage', 'music', 'audio', 'restart', 'can i play it'],
+  body: [
+    {purpose: 'Walk the project as it is right now — including work you have '
+              + 'not saved — and find out whether it plays. It needs no '
+              + 'engine checkout, no compiler, no ROM and no emulator, and it '
+              + 'works with the network unplugged.'},
+    {h: 'What it is, and what it is not'},
+    {p: 'It is a <b>Studio preview</b>, and the frame says so the whole time. '
+        + 'It enforces <b>no</b> graphics, bank, sprite or scanline budget: a '
+        + 'map that walks perfectly here can still be refused by <b>Export '
+        + 'playable…</b>, and the export is the authority. <b>Mesen remains '
+        + 'the production qualification path.</b> Dialogue and planning '
+        + 'markers shown here are <b>drafts and plans</b> — this engine has '
+        + 'no dialogue system and no runtime for chests, triggers or '
+        + 'encounters at all.'},
+    {h: 'Starting'},
+    {steps: [
+      'Press <b>▶ Playtest</b>, or <b>F5</b> with the map in focus. Every '
+      + 'shortcut on this page has a button too.',
+      'Right-click a square with <b>Shift</b> held for <b>Playtest from '
+      + 'here</b>. A plain right-click still picks up the colour under it. '
+      + 'The button for the same thing is <b>Pick on the map…</b> in the '
+      + '<i>Playtest from where?</i> dialog; <b>Escape</b> cancels it, and '
+      + 'the click that starts a playtest never paints.',
+      'With no starting position, Studio offers a <b>walkable square</b> '
+      + 'instead — and <b>does not assign one</b>. Your authored start is '
+      + 'left exactly as it was. If nothing on the map can be stood on, it '
+      + 'says so rather than starting you inside a wall.',
+      'After one run it also offers <b>where you left off</b>, and a map '
+      + 'something is linked to. A remembered square is re-checked against '
+      + 'the project as it is now; if you have painted over it, the launch is '
+      + 'refused and says which square.'
+    ]},
+    {h: 'Walking'},
+    {p: 'Arrows or <b>WASD</b> to walk; hold <b>Shift</b> to run. One press '
+        + 'turns, holding walks, and the player always stops <i>on</i> a '
+        + 'square. <b>Space</b> or <b>Enter</b> interacts, turns the page of '
+        + 'a line, and closes it. <b>Escape</b> closes an open line first and '
+        + 'only then leaves the playtest. <b>R</b> restarts the run, '
+        + '<b>C</b> turns the collision overlay on and <b>F</b> turns on free '
+        + 'movement.'},
+    {p: 'Keys held when the window loses focus are released, and time does '
+        + 'not accumulate while the tab is hidden — coming back does not '
+        + 'produce one enormous step through every wall in between.'},
+    {h: 'Doors'},
+    {p: 'A door takes the player to its authored arrival square, facing the '
+        + 'way the record says. The engine suppresses <b>that square and only '
+        + 'that square</b>, so standing on the way back does nothing until '
+        + 'you step off it — and the preview does the same. If a door leads '
+        + 'to a map that is not in the project, or arrives somewhere the '
+        + 'player cannot stand, the preview <b>stops and explains it</b>, '
+        + 'leaves the player where they were, and <b>will not invent a return '
+        + 'door</b> or change the period for you.'},
+    {h: 'Drafts, and things that are only plans'},
+    {p: 'Stand next to a character and press <b>Space</b>: if they have an '
+        + 'interaction id and you have drafted a line for it, the preview '
+        + 'shows <b>exactly that draft</b>, paginated, labelled <b>DRAFT</b> '
+        + 'every time. Chests, searchable squares, triggers and encounter '
+        + 'areas behave for <b>this run only</b> — a chest opens once, an '
+        + 'encounter area <b>announces itself and starts no battle</b>, and '
+        + 'nothing is remembered after you leave. Whatever you typed into a '
+        + 'marker is shown back as <b>data</b>; the preview never runs it.'},
+    {h: 'Views'},
+    {p: '<b>NES 256×240</b> is one screen, enlarged by a whole number so the '
+        + 'pixels stay square. <b>Fit the window</b> shows more of a big map '
+        + 'at once, which the machine could not. <b>Fullscreen</b> works in '
+        + 'either, keeps your framing when you leave it, and honours the '
+        + 'browser\'s own way out. <b>Exit Playtest</b> is always on screen.'},
+    {h: 'Finding out why something does not work'},
+    {p: '<b>C</b> draws collision over the map with a legend: walkable, '
+        + 'solid, water, doors, characters, and one symbol and colour per '
+        + 'kind of planning marker. The panel on the right names the square '
+        + 'you are on, its terrain, your facing and speed, what is in front '
+        + 'of you, and — when you are blocked — <b>which square and why</b>.'},
+    {p: 'Underneath it, <b>Traversal</b> counts the squares reachable from '
+        + 'where this run began, how many you have visited, which exits you '
+        + 'have used, and names the characters whose solidity blocks a way '
+        + 'through — telling apart the ones that stand still from the ones '
+        + 'that pace, because a pacing character may or may not be in the way '
+        + 'when the player arrives. It states its assumptions.'},
+    {h: 'Free movement is for diagnosis, not for proof'},
+    {p: '<b>F</b> walks through walls. The bar says so while it is on, and '
+        + '<b>squares reached that way are excluded from the traversal '
+        + 'figures</b> — walking through a wall proves nothing about whether '
+        + 'a route works, and a number that counted it would be evidence for '
+        + 'a claim it cannot support.'},
+    {h: 'Preview music'},
+    {p: 'Assign a local <b>.wav</b>, <b>.mp3</b> or <b>.ogg</b> from inside '
+        + 'the project to a map and it loops while you walk it, stops when '
+        + 'you cross to another map, and is released when you leave. It is '
+        + '<b>editor metadata</b>: the compiler never reads it and '
+        + '<b>no audio ships in a ROM</b>. A file that is missing or will not '
+        + 'play leaves the map perfectly walkable and says what happened. '
+        + 'Browsers do not play sound until you have clicked something, so '
+        + 'the first run after a reload may be silent until you press a key.'},
+    {h: 'What a playtest cannot do to your work'},
+    {p: 'It <b>never saves and never exports</b>. It cannot change authored '
+        + 'data, a file on disk, your save or export status, the undo '
+        + 'history, or another project. Leaving puts you back on the same '
+        + 'map, period, zoom, scroll position, tool, brush, selection, panel '
+        + 'and mode you left — with your unsaved work exactly as unsaved as '
+        + 'it was.'},
+    {h: 'Where the preview differs from the engine'},
+    {p: 'Written down rather than guessed at, and shown in the panel: '
+        + 'movement matches the engine\'s one-pixel-per-frame rate but not '
+        + 'its exact frame boundaries; no budget is enforced; character '
+        + 'pacing timing and the engine\'s eight-active-character limit are '
+        + 'not reproduced; dialogue and markers are drafts and plans with no '
+        + 'runtime behind them; and the camera clamps like the engine but can '
+        + 'be asked to draw more than one screen.'},
+    {undo: 'Nothing. A playtest makes no edit, so there is nothing to undo.'}
   ]
 },
 {
@@ -1073,6 +1195,23 @@ const GUIDE = [
       ['middle-drag, or Space+drag', 'pan'],
       ['?', 'open this guide'],
       ['Escape (in the guide)', 'back to the inspector']
+    ]},
+    {h: 'While a playtest is running'},
+    {p: 'A playtest takes the keyboard for itself, so none of the editing '
+        + 'keys above do anything until you leave it. <b>Every one of these '
+        + 'has a button in the bar as well.</b>'},
+    {table: [
+      ['F5, or ▶ Playtest', 'start a playtest (F5 while a run is going '
+                            + 'restarts it)'],
+      ['Shift+right-click', 'Playtest from that square'],
+      ['arrows, or W A S D', 'walk'],
+      ['Shift (held)', 'run'],
+      ['Space, or Enter', 'interact · next page · close'],
+      ['Escape', 'close an open line; press it again to leave the playtest'],
+      ['R', 'restart this run from where it began'],
+      ['C', 'collision overlay, with its legend'],
+      ['F', 'free movement -- walls ignored, excluded from the figures'],
+      ['Exit Playtest', 'back to the editor, exactly where you left it']
     ]}
   ]
 },

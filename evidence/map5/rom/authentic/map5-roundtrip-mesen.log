@@ -50,7 +50,7 @@ PRG+CHR CRC32: 0x45B87D6F
 @@L PASS roundtrip: and the authored row (got 13, want 13)
 @@M arrive_out=14,13
 @@L PASS roundtrip: and standing on the outside door does not bounce back in either (got 0, want 0)
-@@L PASS roundtrip: the crossing REPEATS -- stepping off and back on re-arms the trigger, which is the engine's own rule (got 1, want 1)
+@@L PASS roundtrip: the crossing REPEATS -- one step off the suppressed arrival square onto the trigger is enough, which is what player.s actually does (got 1, want 1)
 @@L PASS roundtrip: arriving at the same column each time (got 8, want 8)
 @@L PASS roundtrip: and the same row (got 12, want 12)
 @@M failures=0

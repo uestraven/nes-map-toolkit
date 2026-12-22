@@ -57,6 +57,10 @@ window.addEventListener('unhandledrejection', (e) =>
               title="What still has to be true before this can be exported.">Playable</button>
     </span>
 
+    <!-- MAP-5-R1. Prominent on purpose: it is the fastest honest answer to
+         "does this play?", and it needs no engine, compiler or export. -->
+    <button id="btnPlaytest" type="button" class="primary playtest"
+            title="F5 — walk the live project in a Studio preview. Nothing is saved or exported.">&#9654; Playtest</button>
     <button id="btnNewMap" type="button"
             title="Add a blank map to this project">+ New Map</button>
     <button id="btnNewProject" type="button"
@@ -497,6 +501,85 @@ window.addEventListener('unhandledrejection', (e) =>
 </dialog>
 
 <!-- LINKING A DOOR. Both ends, both maps, one transaction. -->
+<!-- THE SIMULATOR. A Studio preview, and it says so in the frame -- not the
+     engine, no ROM, no emulator, and no budgets enforced. -->
+<div id="playtest" hidden aria-label="Playtest preview">
+  <div class="pt-bar">
+    <span id="ptBrand" class="pt-brand">&#9654; STUDIO PREVIEW</span>
+    <span id="ptWhere" class="pt-where">—</span>
+    <span id="ptFreeFlag" class="pt-flag" hidden>FREE MOVEMENT — walls ignored</span>
+    <span class="spacer"></span>
+    <label for="ptFraming">View</label>
+    <select id="ptFraming" aria-label="Framing">
+      <option value="nes">NES 256&times;240</option>
+      <option value="wide">Expanded</option>
+    </select>
+    <button id="ptFull" type="button" title="Fullscreen, in the current framing">Fullscreen</button>
+    <button id="ptOverlay" type="button" aria-pressed="false"
+            title="C — collision and interaction overlay">Overlay <kbd>C</kbd></button>
+    <button id="ptFree" type="button"
+            title="F — ignore walls. Excluded from traversal figures.">Free <kbd>F</kbd></button>
+    <button id="ptRestart" type="button" title="R — restart this run">Restart <kbd>R</kbd></button>
+    <button id="ptMute" type="button" aria-pressed="false">Mute</button>
+    <label for="ptVolume" class="visually-hidden">Volume</label>
+    <input id="ptVolume" type="range" min="0" max="100" value="70">
+    <button id="ptExit" type="button" class="primary"
+            title="Escape — back to the editor, exactly where you were">Exit Playtest</button>
+  </div>
+
+  <div class="pt-stage">
+    <canvas id="ptCanvas" width="256" height="240"></canvas>
+
+    <div id="ptDialogue" class="pt-dialogue" hidden>
+      <div class="pt-speaker"><span id="ptSpeaker"></span>
+        <span id="ptPage" class="pt-page"></span></div>
+      <p id="ptText"></p>
+      <p id="ptDraftFlag" class="pt-draft" hidden></p>
+      <button id="ptAdvance" type="button" class="primary">Close (Space)</button>
+    </div>
+
+    <div id="ptLegend" class="pt-legend" hidden>
+      <h4>Overlay</h4>
+      <div><span class="sw open"></span> walkable ground</div>
+      <div><span class="sw solid"></span> solid</div>
+      <div><span class="sw water"></span> water</div>
+      <div><span class="sw door"></span> <b>D</b> transition</div>
+      <div><span class="sw npc"></span> character (filled = solid)</div>
+      <div><span class="sw plan"></span> planned marker (dashed, not playable)</div>
+      <div id="ptLegendPlans" class="pt-legend-plans"></div>
+    </div>
+  </div>
+
+  <div class="pt-side">
+    <div class="pt-panel">
+      <h4>Where you are</h4>
+      <div id="ptInspect"></div>
+    </div>
+    <div class="pt-panel">
+      <h4>Traversal</h4>
+      <div id="ptCoverage"></div>
+    </div>
+    <div class="pt-panel">
+      <h4>Music</h4>
+      <p id="ptAudioNote" class="muted small">no preview track on this map</p>
+    </div>
+    <div class="pt-panel pt-note">
+      <h4>This is a preview</h4>
+      <p class="small">Not the NES engine. No ROM, no emulator, and no
+         graphics, bank, sprite or scanline budget is enforced here — a map
+         that walks in this preview can still be refused by
+         <b>Export playable…</b>, and the export is the authority. Mesen
+         remains the production qualification path.</p>
+      <p class="small">Dialogue and markers shown here are <b>drafts and
+         plans</b>. This engine has no dialogue system and no runtime for
+         chests, triggers or encounters.</p>
+      <p class="small">Keys: arrows or WASD to walk, Shift to run, Space to
+         interact, Escape to leave, R restart, C overlay, F free movement.
+         Every one of them has a button above.</p>
+    </div>
+  </div>
+</div>
+
 <dialog id="doorDialog" aria-labelledby="doorTitle">
   <div class="dlg-head"><h2 id="doorTitle">Link a door</h2>
     <span class="spacer"></span>
@@ -570,6 +653,25 @@ window.addEventListener('unhandledrejection', (e) =>
   </div>
 </dialog>
 
+<!-- WHERE TO START. Offered rather than assumed, and picking a square never
+     assigns an authored starting position. -->
+<dialog id="ptStartDialog" aria-labelledby="ptStartTitle">
+  <div class="dlg-head"><h2 id="ptStartTitle">Playtest from where?</h2>
+    <span class="spacer"></span>
+    <button id="ptStartClose" type="button">Cancel</button></div>
+  <div class="dlg-body">
+    <div class="art-col grow">
+      <div id="ptStartOptions" class="panel small"></div>
+      <p id="ptStartNote" class="muted small"></p>
+      <h3>Or start on a connected map</h3>
+      <div id="ptStartMaps" class="panel small"></div>
+    </div>
+  </div>
+  <div class="dlg-foot">
+    <button id="ptStartCancel" type="button">Cancel</button>
+  </div>
+</dialog>
+
 <dialog id="provisionDialog" aria-labelledby="provTitle">
   <div class="dlg-head"><h2 id="provTitle">Terrain brushes need map tiles</h2></div>
   <div class="dlg-body">
@@ -600,5 +702,6 @@ window.addEventListener('unhandledrejection', (e) =>
 
 <script src="/guide.js"></script>
 <script src="/studio.js"></script>
+<script src="/playtest.js"></script>
 </body>
 </html>

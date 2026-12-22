@@ -584,7 +584,13 @@ def the_responses_carry_the_headers_a_local_tool_should(ctx):
 def the_front_end_fetches_nothing_from_a_network(ctx):
     """Bundled locally: no CDN, no font service, no analytics."""
     static = pathlib.Path(server_mod.STATIC)
-    for f in sorted(static.iterdir()):
+    # EVERY TEXT FILE, at any depth. `static/art/` arrived with MAP-5-R1 and
+    # holds a PNG and a provenance note; iterating one level and calling
+    # read_text on whatever turned up broke the moment a subdirectory existed.
+    for f in sorted(static.rglob("*")):
+        if not f.is_file() or f.suffix.lower() in (".png", ".jpg", ".gif",
+                                                   ".wav", ".mp3", ".ogg"):
+            continue
         text = f.read_text()
         for bad in ("http://", "https://", "//cdn", "googleapis",
                     "unpkg", "jsdelivr", "cdnjs"):

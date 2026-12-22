@@ -43,16 +43,32 @@ support* say it because nothing reads them, not because nothing writes them.
 2 destination map id      5 destination facing (DIR_*)
 ```
 
-**The firing rule, from `trans_check`'s own contract, because the whole of
-loop protection is in it:**
+**The firing rule, read from `trans_check`'s *code*, because the whole of loop
+protection is in it — and because the comment block above that code describes a
+different rule:**
 
-* a trigger fires **only while `trans_armed` is set**;
-* **firing clears it**;
-* completing a step onto a metatile that is **not** a trigger **sets it**.
+* `player_init` records the **arrival metatile** in `trans_sup_x/y` and sets
+  `trans_sup_valid`, at **every** scene load, the first one included;
+* `trans_check` clears the suppression **first and unconditionally** as soon as
+  the player's metatile differs from it;
+* a trigger found on the suppressed square does nothing; **every other trigger
+  fires normally**.
 
-So the player arrives **disarmed** — typically standing on the door they came
-through — and must step off before any trigger can fire. Holding a direction
-button through a transition is therefore safe.
+So the player arrives with **one square** suppressed — typically the door they
+came through — and must step off *that square*. Holding a direction button
+through a transition is therefore safe. A trigger reached by the step that
+*leaves* the suppressed square **does** fire, on that step.
+
+> **The engine's own comment is stale, and this matters.** The block above
+> `trans_check` still describes a `trans_armed` flag that a crossing clears and
+> a step onto a non-trigger sets. Under that rule, a player arriving next to a
+> door and stepping straight onto it would find it dead. Under the code, it
+> works. MAP-5's Mesen round trip measures this directly: after arriving
+> outside the cottage at (14,13), **one** step up onto the door at (14,12)
+> re-enters the interior. The code, and the measurement, are authoritative;
+> MAP-5-R1 corrected this document, Studio's guide and the simulator to match.
+> No Studio refusal or warning changed — both rules make the same prediction
+> for a paired door, which is why the error survived MAP-5.
 
 **What this means for Studio.** An immediate re-entry loop is *already*
 prevented by the engine when the arrival square is itself the return trigger,

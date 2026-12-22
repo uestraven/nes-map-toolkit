@@ -201,6 +201,8 @@ def main() -> int:
                          [py, "tests/test_map4r3.py", "--engine", engine]))
         steps.append(run("MAP-5: connections, doors, characters and plans",
                          [py, "tests/test_map5.py", "--engine", engine]))
+        steps.append(run("MAP-5-R1: the playtest snapshot, starts and audio",
+                         [py, "tests/test_map5r1.py", "--engine", engine]))
         steps.append(run("MAP-4: regenerate the starter terrain rules",
                          [py, "tools/make_rules.py",
                           "--tileset",
@@ -383,8 +385,19 @@ def main() -> int:
                   "The session and HTTP tests above still cover the logic; what "
                   "is skipped is the front end being wired to it.")
         else:
-            steps.append(run("MAP-3/R1/MAP-4/R2/R3/MAP-5: checks A-U in a real browser",
+            steps.append(run("MAP-3/R1/MAP-4/R2/R3/MAP-5/R1: checks A-W in a "
+                             "real browser",
                              [py, "tools/studio_checks.py", "--engine", engine]))
+            # THE SAMPLE'S OWN WALKTHROUGH, pressed key by key. A numbered
+            # walkthrough is a promise about what a designer will see, and the
+            # only way to keep it is to press the keys it names.
+            steps.append(run("MAP-5-R1: the sample village's five-minute walk",
+                             [py, "tools/run_map5r1_walkthrough.py",
+                              "--engine", engine]))
+            steps.append(run("MAP-5-R1: launch, transition and movement, "
+                             "measured",
+                             [py, "tools/run_map5r1_timing.py",
+                              "--engine", engine, "--repeats", "12"]))
             # MEASURED, NOT FELT. Separate from the checks above because a check
             # wants a fixed scenario and a timing wants repetition, and one run
             # cannot serve both well.

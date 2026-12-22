@@ -1,0 +1,78 @@
+{
+  "engine": {
+    "root": "/local/home/paulcoh/workplace/nes-map-toolkit/build/engine-m2f6",
+    "config": "/local/home/paulcoh/workplace/nes-map-toolkit/build/engine-m2f6/config/engine-demo.json",
+    "revision": "",
+    "describe": "(not a git checkout)",
+    "branch": "",
+    "dirty": false,
+    "ahead_of_origin_main": 0
+  },
+  "project": "/local/home/paulcoh/workplace/nes-map-toolkit/build/studio-check/timing",
+  "maps_in_snapshot": 4,
+  "budgets_ms": {
+    "instant": 100.0,
+    "acceptable": 250.0,
+    "defect": 1000.0
+  },
+  "expected_px_per_second": {
+    "walk": 60.0988,
+    "run": 120.1976
+  },
+  "figures": {
+    "launch (snapshot + first frame)": {
+      "n": 12,
+      "min": 115.0,
+      "p50": 120.5,
+      "p95": 161.0,
+      "max": 171.0
+    },
+    "exit (editor restored)": {
+      "n": 12,
+      "min": 8.0,
+      "p50": 21.0,
+      "p95": 35.0,
+      "max": 45.0
+    },
+    "transition (one step onto a door)": {
+      "n": 12,
+      "min": 29.0,
+      "p50": 40.5,
+      "p95": 58.0,
+      "max": 143.0
+    },
+    "movement rate (simulated clock)": {
+      "walk": {
+        "pixels": 60.099,
+        "simulated_ms": 1000,
+        "px_per_second": 60.099,
+        "expected_px_per_second": 60.099,
+        "error_percent": 0.0
+      },
+      "run": {
+        "pixels": 120.198,
+        "simulated_ms": 1000,
+        "px_per_second": 120.198,
+        "expected_px_per_second": 120.198,
+        "error_percent": 0.0
+      }
+    },
+    "same walk at three frame rates": {
+      "4ms frames": {
+        "pixels": 24.04,
+        "simulated_ms": 400,
+        "px_per_second": 60.099
+      },
+      "16ms frames": {
+        "pixels": 24.04,
+        "simulated_ms": 400,
+        "px_per_second": 60.099
+      },
+      "33ms frames": {
+        "pixels": 23.799,
+        "simulated_ms": 396,
+        "px_per_second": 60.099
+      }
+    }
+  }
+}
