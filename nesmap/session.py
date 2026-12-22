@@ -30,11 +30,23 @@ import pathlib
 import time
 
 from . import (art, buildings, capacity, compiler, diagnostics, document,
-               engineio, export, gestures, periods, proposal, routes, shared,
-               terrain, validate)
+               engineio, export, gestures, periods, project as project_mod,
+               proposal, routes, shared, terrain, validate)
 
 #: The session states, in the order they are reached.
 STATES = ("clean", "dirty", "validating", "saved", "failed", "draft")
+
+#: THE TWO MODES, and the whole point of MAP-4-R2.
+#:
+#:   design    The default for creative work. Everything is permitted across
+#:             occupied cells: a cottage may go over a character, a road may
+#:             run through an unfinished junction, and the project SAVES with
+#:             its unresolved conflicts intact. Problems are collected quietly
+#:             rather than blocking the gesture.
+#:   playable  The readiness review. Nothing is edited by switching, and
+#:             nothing is exported: it is a different way of LOOKING at the
+#:             same project.
+MODES = ("design", "playable")
 
 
 class SessionError(Exception):
@@ -76,24 +88,44 @@ class Session:
         self.rules_path = None
         self.presets = None
         self.presets_path = None
+        #: Design is the default, because creative work is the default.
+        self.mode = "design"
+        #: The Characters layer. `hidden` is presentation only -- a hidden
+        #: character is still in the project and still in export validation.
+        #: `locked` is enforced here, not in the page: it stops NPC edits while
+        #: leaving the scenery beneath them editable.
+        self.characters_hidden = False
+        self.characters_locked = False
+        #: Conflicts the designer chose to deal with later.
+        self.deferred = []
         self._load_tree()
         self.open_map(self.maps[0]["name"])
 
     # ------------------------------------------------------------ load --
     def _load_tree(self):
+        """Read the project. THE EDITABLE SAVE WINS OVER THE EXPORT.
+
+        `project.load_root` returns `.nesmap-studio/project/` when a project
+        save exists and the resource tree otherwise, so reopening a project
+        brings back the unfinished work rather than the last thing that
+        happened to validate.
+        """
         #: The documents this session has opened, by map name. Reading the tree
         #: discards them, which is right in the two places it happens: at
         #: startup there are none, and after a successful save the files on disk
         #: ARE the edits.
         self.docs = {}
         self.doc = None
-        self.tileset_path = engineio.resource_root_tileset(self.root)
+        read_from = project_mod.load_root(self.root)
+        self.read_from = read_from
+        self.from_project_save = read_from != pathlib.Path(self.root)
+        self.tileset_path = engineio.resource_root_tileset(read_from)
         self.tileset = engineio.load_tileset(self.tileset_path)
         self.tileset_rel = str(pathlib.Path(self.tileset_path)
-                               .relative_to(self.root))
+                               .relative_to(read_from))
         self.sheet_rel = self.tileset["tile_sheet"]
-        self.sheet = art.TileSheet.load(self.root / self.sheet_rel)
-        self.maps = engineio.resource_root_maps(self.root)
+        self.sheet = art.TileSheet.load(read_from / self.sheet_rel)
+        self.maps = engineio.resource_root_maps(read_from)
         self.by_name = {m["name"]: m for m in self.maps}
         #: What was on disk when the tree was last read. An EXTERNAL change --
         #: another process, another checkout, a text editor -- is detected
@@ -1467,9 +1499,20 @@ class Session:
         pending.setdefault(
             open_name, copy.deepcopy(engineio.strip_private(self.doc.map)))
 
-        tileset = copy.deepcopy(engineio.strip_private(self.tileset)) \
-            if self.ts_dirty else None
-        sheet_text = self.sheet.dumps() if self.art_dirty else None
+        # THE WRITER EMITS THE COMPLETE CURRENT STATE, not only what this
+        # session has dirtied. It used to write the tileset and the sheet only
+        # when they were dirty, which was fine while the staging copy always
+        # came from the same tree the session had read -- and wrong the moment
+        # it did not. After a reopen the session reads the PROJECT STORE (which
+        # holds the artwork a terrain brush provisioned) while an export stages
+        # from the RESOURCE TREE (which does not), so the staged maps referred
+        # to map tiles the staged tileset had never heard of: INVALID_METATILE,
+        # from an export of a project that was perfectly valid.
+        #
+        # Writing them unconditionally costs nothing: promotion compares bytes
+        # and an identical file is not promoted.
+        tileset = copy.deepcopy(engineio.strip_private(self.tileset))
+        sheet_text = self.sheet.dumps()
         ts_rel, sheet_rel = self.tileset_rel, self.sheet_rel
 
         def write_fn(tree):
@@ -1614,6 +1657,456 @@ class Session:
         self.last_refusal = None
         self.last_message = f"reopened {name} from disk"
         return self.snapshot()
+
+    # ================================================ the editable project ==
+
+    def set_mode(self, mode) -> dict:
+        """Switch between design and playable. CHANGES NO DATA AND EXPORTS
+        NOTHING -- it is a different way of looking at the same project."""
+        if mode not in MODES:
+            raise SessionError(f"mode must be one of {', '.join(MODES)}")
+        before = self.mode
+        self.mode = mode
+        self.last_message = (
+            "Design Mode: build freely. Unfinished work saves as a project."
+            if mode == "design" else
+            "Playable Mode: what still has to be true before this can be "
+            "exported. Nothing was changed by switching.")
+        return {"mode": mode, "was": before,
+                "changed_data": False, "exported": False}
+
+    def save_project(self, revision=None) -> dict:
+        """Persist the whole editable project, conflicts and all.
+
+        NO VALIDATION, NO COMPILER, NO GATES. This is the save a designer
+        reaches for at the end of an afternoon, and it has to work on a map
+        that is not finished, offline, on a host with no engine. The last
+        validated export is not touched.
+        """
+        self.require_revision(revision)
+        res = project_mod.save(self.root, self._write_fn(),
+                               label=f"project save: {self.doc.name}")
+        for d in self.docs.values():
+            d._saved_revision = d.revision
+        self.ts_dirty = False
+        self.art_dirty = False
+        self.legend_dirty.clear()
+        self.project_saved_at = project_mod.write_record(
+            self.root,
+            saved_at=project_mod._now(),
+            open_map=self.doc.name,
+            mode=self.mode,
+            maps=[m["name"] for m in self.maps],
+            unresolved=len(self.validate()["errors"]),
+        )["saved_at"]
+        self.state = "saved"
+        self.last_refusal = None
+        blockers = len(self.validate()["errors"])
+        self.last_message = (
+            f"project saved to {res['store']}"
+            + (f"; {blockers} thing(s) still to fix before it can be exported"
+               if blockers else "; it is also ready to export"))
+        return {"ok": True, "store": res["store"], "seeded": res["seeded"],
+                "export_blockers": blockers, "message": self.last_message,
+                "state": self.state}
+
+    def project_status(self) -> dict:
+        """The four states the assignment asks to be told apart.
+
+        Unsaved edits, a saved project, outstanding export blockers, and the
+        last successful export -- which are four different things and were
+        previously one word.
+        """
+        rec = project_mod.read_record(self.root)
+        last = rec.get("last_export") or {}
+        attempt = rec.get("last_export_attempt") or {}
+        errors = self.validate()["errors"]
+        return {
+            "mode": self.mode,
+            "unsaved": bool(self.dirty),
+            "unsaved_maps": sorted(d.name for d in self.edited_documents()),
+            "project_saved": bool(project_mod.has_save(self.root)),
+            "project_saved_at": rec.get("saved_at"),
+            "export_blockers": len(errors),
+            "export_blocker_codes": sorted({f.code for f in errors}),
+            "last_export": last,
+            "last_export_attempt": attempt if attempt is not last else None,
+            "exportable": not errors and self.engine.has_compiler(),
+            "compiler_available": self.engine.has_compiler(),
+            # SAID PLAINLY, because it is what everyone assumes otherwise.
+            "rom_note": ("exporting writes validated engine resources. It does "
+                         "NOT build a ROM -- that is a separate step in the "
+                         "engine's own Makefile."),
+        }
+
+    def export_playable(self, allow_destructive=False, localize=False,
+                        revision=None) -> dict:
+        """Validate an immutable snapshot and promote it. The former `save`.
+
+        Named for what it does. A refused export leaves BOTH the editable work
+        and the last good export exactly as they were, and never falls back to
+        promoting an older snapshot.
+        """
+        before = project_mod.last_export(self.root)
+        self.require_revision(revision)
+        # THE PROJECT STORE IS BROUGHT UP TO DATE FIRST. `save` reloads the
+        # tree on success, and `_load_tree` reads the project store when one
+        # exists -- so exporting with a stale store reloaded the stale store
+        # and silently reverted the very edit that had just been exported.
+        # Saving first makes the two agree before anything is promoted, and
+        # costs nothing: an export the designer asked for implies a project
+        # they want kept.
+        try:
+            project_mod.save(self.root, self._write_fn(),
+                             label="project save (before export)")
+        except project_mod.ProjectError as exc:
+            raise SessionError(
+                f"the project could not be saved before exporting, so the "
+                f"export was not attempted: {exc}") from exc
+        out = self.save(allow_destructive=allow_destructive,
+                        localize=localize, revision=None)
+        project_mod.note_export(
+            self.root,
+            maps=[m["name"] for m in self.maps],
+            revision=self.revision,
+            ledger=self.ledger(),
+            engine=self.engine.as_dict(),
+            ok=bool(out.get("ok")),
+            refused_by=out.get("by"),
+            errors=out.get("errors") or ())
+        out["last_export_before"] = before
+        out["rom_note"] = self.project_status()["rom_note"]
+        if out.get("ok"):
+            project_mod.write_record(self.root, saved_at=project_mod._now(),
+                                     mode=self.mode)
+        return out
+
+    # ===================================================== the characters ==
+
+    def npcs(self) -> list:
+        """Every character on the open map, with its index and its own fields.
+
+        The INDEX is the identity the engine uses -- `interact` ids and any
+        index-based reference depend on the order -- so it is reported and
+        never inferred from the display name.
+        """
+        out = []
+        for i, n in enumerate(self.doc.map.get("npcs") or []):
+            at = n.get("at") or [None, None]
+            mt = (self.doc.metatile_at(*at)
+                  if at[0] is not None and gestures.in_bounds(
+                      self.doc.width, self.doc.height, *at) else None)
+            walkable = None
+            if mt is not None:
+                try:
+                    walkable = validate.collision_of(mt) in validate.WALKABLE
+                except KeyError:
+                    walkable = None
+            out.append({
+                "index": i,
+                "name": n.get("name"),
+                "at": list(at) if at[0] is not None else None,
+                "facing": n.get("facing"),
+                "behaviour": n.get("behaviour"),
+                "interact": n.get("interact"),
+                "flags": list(n.get("flags") or []),
+                "terrain": mt.get("name") if mt else None,
+                "walkable": walkable,
+                "inside_map": at[0] is not None and gestures.in_bounds(
+                    self.doc.width, self.doc.height, *at),
+                # Every field the record carries, including ones this build
+                # does not understand. Shown so nothing looks lost, and
+                # PRESERVED on every edit.
+                "other": {k: v for k, v in n.items()
+                          if k not in ("name", "at", "facing", "behaviour",
+                                       "interact", "flags")},
+            })
+        return out
+
+    def _npc_limits(self) -> dict:
+        """The engine's own character budget, read from its config."""
+        lim = self.limits
+        return {
+            "per_map_active": int(lim.get("max_npcs_active", 8)),
+            "per_map_format": int(lim.get("max_npcs_per_map", 32)),
+            "per_scanline": int(lim.get("max_npcs_per_scanline", 3)),
+        }
+
+    def _require_unlocked(self):
+        if self.characters_locked:
+            raise SessionError(
+                "the Characters layer is locked, so characters cannot be "
+                "edited. Unlock it to move or remove one -- the scenery "
+                "beneath them stays editable either way.")
+
+    def npc_preview(self, index=None, at=None, name=None) -> dict:
+        """What placing or moving a character to `at` would mean. PURE."""
+        cell = [int(at[0]), int(at[1])] if at else None
+        m = self.doc.map
+        records = list(m.get("npcs") or [])
+        limits = self._npc_limits()
+        out = {"cell": cell, "limits": limits, "blocked": [], "warnings": []}
+        if cell is None:
+            return out
+        inside = gestures.in_bounds(self.doc.width, self.doc.height, *cell)
+        out["inside_map"] = inside
+        if not inside:
+            out["blocked"].append(
+                f"({cell[0]},{cell[1]}) is outside this "
+                f"{self.doc.width}x{self.doc.height} map")
+            return out
+        mt = self.doc.metatile_at(*cell)
+        out["terrain"] = mt.get("name") if mt else None
+        try:
+            out["walkable"] = (validate.collision_of(mt) in validate.WALKABLE
+                               if mt else None)
+        except KeyError:
+            out["walkable"] = None
+        if out["walkable"] is False:
+            out["warnings"].append({
+                "kind": "terrain",
+                "what": f"{out['terrain']} is not walkable, so this character "
+                        f"would be stuck. The export will refuse it until the "
+                        f"square is walkable or the character moves"})
+
+        # OCCUPIED CELLS -- never silently evict another character.
+        for i, other in enumerate(records):
+            if i == index:
+                continue
+            if list(other.get("at") or []) == cell:
+                out["blocked"].append(
+                    f"{other.get('name')} is already standing here. Two "
+                    f"characters on one square means only one is visible, so "
+                    f"this is refused rather than evicting them")
+
+        # PROTECTED ARRIVAL POINTS.
+        for e in routes.entrances(self.doc.name, self._authored_maps()):
+            if list(e["cell"]) == cell:
+                out["warnings"].append({
+                    "kind": "entrance",
+                    "what": f"players arrive here from {e['from_map']}; a "
+                            f"solid character on an arrival square can trap "
+                            f"them"})
+        if m.get("spawn") and list(m["spawn"]) == cell:
+            out["warnings"].append({
+                "kind": "spawn",
+                "what": "this is the player's starting position"})
+
+        # THE HARDWARE BUDGETS, against this engine's own profile.
+        rows = {}
+        for i, other in enumerate(records):
+            if i == index:
+                continue
+            got = other.get("at")
+            if got:
+                rows.setdefault(got[1], []).append(other.get("name"))
+        same_row = rows.get(cell[1], [])
+        if len(same_row) + 1 > limits["per_scanline"]:
+            out["blocked"].append(
+                f"{len(same_row) + 1} characters would share row {cell[1]} and "
+                f"this engine draws at most {limits['per_scanline']} per "
+                f"scanline: {', '.join(same_row)} are already there")
+        count = len(records) + (1 if index is None else 0)
+        if count > limits["per_map_active"]:
+            out["blocked"].append(
+                f"{count} characters is more than the {limits['per_map_active']}"
+                f" this engine keeps active on one map")
+        out["ok"] = not out["blocked"]
+        return out
+
+    def add_npc(self, name, at, facing="down", behaviour="still",
+                interact=None, flags=("solid",), revision=None) -> dict:
+        """Add a character. ONE undo step, and nothing else is disturbed."""
+        self.require_revision(revision)
+        self._require_unlocked()
+        if not name or not str(name).strip():
+            raise SessionError("a character needs a name")
+        name = str(name).strip()
+        records = list(self.doc.map.get("npcs") or [])
+        if any(n.get("name") == name for n in records):
+            raise SessionError(
+                f"this map already has a character called {name!r}. Names are "
+                f"how a designer refers to them, so two the same would be "
+                f"ambiguous -- rename one first")
+        pre = self.npc_preview(None, at)
+        if pre["blocked"]:
+            raise SessionError("; ".join(pre["blocked"]))
+        if facing not in validate.FACINGS:
+            raise SessionError(f"facing must be one of "
+                               f"{', '.join(validate.FACINGS)}")
+        if behaviour not in validate.BEHAVIOURS:
+            raise SessionError(f"behaviour must be one of "
+                               f"{', '.join(validate.BEHAVIOURS)}")
+        used = {n.get("interact") for n in records}
+        if interact is None:
+            interact = next(i for i in range(1, 256) if i not in used)
+        rec = {"name": name, "at": [int(at[0]), int(at[1])], "facing": facing,
+               "behaviour": behaviour, "flags": list(flags),
+               "interact": int(interact)}
+        after = records + [rec]
+        self.doc.set_field("npcs", after, source="hand")
+        self._result = None
+        self._touch()
+        self.last_message = (
+            f"added {name} at ({rec['at'][0]},{rec['at'][1]})"
+            + ("" if pre.get("walkable") is not False else
+               f" -- standing on {pre.get('terrain')}, which is not walkable"))
+        return {"npc": rec, "index": len(after) - 1, "preview": pre,
+                "message": self.last_message}
+
+    def move_npc(self, index, at, revision=None) -> dict:
+        """Move one character. EVERY OTHER FIELD IS PRESERVED EXACTLY."""
+        self.require_revision(revision)
+        self._require_unlocked()
+        records = list(self.doc.map.get("npcs") or [])
+        if not (0 <= int(index) < len(records)):
+            raise SessionError(
+                f"this map has {len(records)} character(s); there is no "
+                f"index {index}")
+        index = int(index)
+        pre = self.npc_preview(index, at)
+        if pre["blocked"]:
+            raise SessionError("; ".join(pre["blocked"]))
+        was = list(records[index].get("at") or [])
+        if was == [int(at[0]), int(at[1])]:
+            return {"changed": False, "npc": records[index], "preview": pre}
+        # A COPY WITH ONE FIELD CHANGED. Identity, order, interaction, flags
+        # and any field this build does not understand all survive.
+        after = copy.deepcopy(records)
+        after[index]["at"] = [int(at[0]), int(at[1])]
+        self.doc.set_field("npcs", after, source="hand")
+        self._result = None
+        self._touch()
+        name = after[index].get("name")
+        self.last_message = (
+            f"moved {name} from ({was[0]},{was[1]}) to "
+            f"({at[0]},{at[1]}) on {pre.get('terrain')}"
+            + ("" if pre.get("walkable") is not False
+               else ", which is NOT walkable"))
+        return {"changed": True, "npc": after[index], "index": index,
+                "was": was, "preview": pre, "message": self.last_message}
+
+    def set_npc_field(self, index, field, value, revision=None) -> dict:
+        """Change one declared field of one character."""
+        self.require_revision(revision)
+        self._require_unlocked()
+        allowed = {"facing": validate.FACINGS,
+                   "behaviour": validate.BEHAVIOURS}
+        if field not in allowed and field != "interact":
+            raise SessionError(
+                f"this build edits facing, behaviour and interact; {field!r} "
+                f"is not one of them. Dialogue, scripting and events are not "
+                f"in this revision")
+        records = list(self.doc.map.get("npcs") or [])
+        if not (0 <= int(index) < len(records)):
+            raise SessionError(f"there is no character at index {index}")
+        if field in allowed and value not in allowed[field]:
+            raise SessionError(f"{field} must be one of "
+                               f"{', '.join(allowed[field])}")
+        if field == "interact":
+            value = int(value)
+            clash = [n.get("name") for i, n in enumerate(records)
+                     if i != int(index) and n.get("interact") == value]
+            if clash:
+                raise SessionError(
+                    f"interaction id {value} is already used by "
+                    f"{', '.join(clash)}; two characters sharing one would "
+                    f"make the reference ambiguous")
+        after = copy.deepcopy(records)
+        after[int(index)][field] = value
+        self.doc.set_field("npcs", after, source="hand")
+        self._result = None
+        self._touch()
+        self.last_message = (f"{after[int(index)].get('name')}: "
+                             f"{field} = {value}")
+        return {"npc": after[int(index)], "index": int(index),
+                "message": self.last_message}
+
+    def npc_references(self, index) -> dict:
+        """What depends on this character, including by INDEX.
+
+        Removing one shifts every later index, so anything that refers to a
+        character by position is affected by the removal of an earlier one.
+        That is the class of damage a name-based check would miss entirely.
+        """
+        records = list(self.doc.map.get("npcs") or [])
+        index = int(index)
+        if not (0 <= index < len(records)):
+            raise SessionError(f"there is no character at index {index}")
+        rec = records[index]
+        shifted = [{"index": i, "name": n.get("name"),
+                    "becomes": i - 1, "interact": n.get("interact")}
+                   for i, n in enumerate(records) if i > index]
+        unknown = sorted(k for k in rec
+                         if k not in ("name", "at", "facing", "behaviour",
+                                      "interact", "flags"))
+        return {
+            "index": index,
+            "name": rec.get("name"),
+            "interact": rec.get("interact"),
+            "shifts": shifted,
+            "unknown_fields": unknown,
+            # INTEGRITY CANNOT BE ESTABLISHED for a field this build does not
+            # understand: it may be a reference, and guessing is worse than
+            # refusing.
+            "safe": not unknown,
+            "why": ("every later character's index shifts down by one, and "
+                    "anything that refers to a character by position -- an "
+                    "event, a script, another map -- would then refer to the "
+                    "wrong one. Studio cannot see outside this project, so it "
+                    "reports the shift rather than claiming there is none."
+                    if shifted else
+                    "nothing after it, so no index shifts."),
+        }
+
+    def remove_npc(self, index, confirm=False, revision=None) -> dict:
+        """Remove a character, refusing when integrity cannot be established."""
+        self.require_revision(revision)
+        self._require_unlocked()
+        refs = self.npc_references(index)
+        if not refs["safe"]:
+            raise SessionError(
+                f"{refs['name']} carries field(s) this build does not "
+                f"understand ({', '.join(refs['unknown_fields'])}), which may "
+                f"be references. Integrity cannot be established, so the "
+                f"removal is refused rather than risked")
+        if refs["shifts"] and not confirm:
+            raise SessionError(
+                f"removing {refs['name']} shifts {len(refs['shifts'])} later "
+                f"character(s) down one index. {refs['why']} Confirm the "
+                f"removal if that is intended")
+        records = copy.deepcopy(list(self.doc.map.get("npcs") or []))
+        gone = records.pop(int(index))
+        self.doc.set_field("npcs", records, source="hand")
+        self._result = None
+        self._touch()
+        self.last_message = (
+            f"removed {gone.get('name')}"
+            + (f"; {len(refs['shifts'])} later character(s) moved down one "
+               f"index" if refs["shifts"] else ""))
+        return {"removed": gone, "index": int(index),
+                "shifts": refs["shifts"], "message": self.last_message}
+
+    def set_characters(self, hidden=None, locked=None) -> dict:
+        """The Characters layer's visibility and its editing lock.
+
+        HIDDEN IS NOT ABSENT. A hidden character is still in the project, still
+        in the saved file and still in export validation -- hiding is about the
+        picture, not the data, and conflating the two is how a designer ends up
+        exporting something they thought they had removed.
+        """
+        if hidden is not None:
+            self.characters_hidden = bool(hidden)
+        if locked is not None:
+            self.characters_locked = bool(locked)
+        self.last_message = (
+            f"characters: {'hidden' if self.characters_hidden else 'shown'}"
+            f", {'locked' if self.characters_locked else 'editable'}"
+            + (" -- hidden characters are still in the project and still "
+               "checked when you export" if self.characters_hidden else ""))
+        return {"hidden": self.characters_hidden,
+                "locked": self.characters_locked,
+                "message": self.last_message}
 
     # ---------------------------------------------------------- snapshot -
     def snapshot(self, include_rows=True) -> dict:

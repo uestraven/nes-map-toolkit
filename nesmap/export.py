@@ -89,7 +89,7 @@ def _is_within(path: pathlib.Path, root: pathlib.Path) -> bool:
         return False
 
 
-def materialize(src, dst, follow_links: bool = True) -> dict:
+def materialize(src, dst, follow_links: bool = True, skip=()) -> dict:
     """Copy a resource tree into an INDEPENDENT working copy.
 
     Every symlink is resolved and its CONTENT copied, so nothing in the result
@@ -108,6 +108,11 @@ def materialize(src, dst, follow_links: bool = True) -> dict:
 
     for item in sorted(src.rglob("*")):
         rel = item.relative_to(src)
+        # `skip` keeps editor-only directories out of a copy. Notably it stops
+        # a project save being seeded with a copy of itself, which would grow
+        # one nesting deeper on every save.
+        if any(part in skip for part in rel.parts):
+            continue
         out = dst / rel
         if item.is_symlink():
             target = pathlib.Path(os.readlink(item))
