@@ -113,6 +113,63 @@ class EngineRef:
     def bank_bytes(self) -> int:
         return json.loads(self.config.read_text())["prg_bank_size"]
 
+    #: Record widths and population caps the engine's own compiler declares as
+    #: module constants rather than in its configuration file. The name on the
+    #: left is the engine's; the name on the right is what the toolkit calls it.
+    RECORD_CONSTANTS = {
+        "map_header_bytes": "MAP_HEADER_BYTES",
+        "transition_bytes": "TRANSITION_BYTES",
+        "max_transitions_per_map": "MAX_TRANSITIONS_PER_MAP",
+        "npc_bytes": "NPC_BYTES",
+        "max_npcs_active": "NPC_MAX_ACTIVE",
+        "max_npcs_per_map": "MAX_NPCS_PER_MAP",
+        "max_npcs_per_scanline": "NPC_SCANLINE_NPCS",
+    }
+
+    def record_limits(self) -> dict:
+        """The record widths and caps, READ FROM THE ENGINE'S OWN COMPILER.
+
+        THESE ARE NOT IN THE CONFIGURATION FILE. `max_map_encoded_bytes` and
+        the viewport are; a transition's six bytes, its sixteen-per-map cap
+        and the NPC record's seven are module constants in
+        `tools/gen_world_assets.py`. The toolkit used to carry its own copies
+        -- `validate.MAX_TRANSITIONS_PER_MAP = 16`, and NPC caps read from
+        configuration keys that do not exist and therefore fell back to
+        literals. Both were right, and both were a second place to be wrong.
+
+        Parsed rather than imported: the compiler is run with `python3 -I` as
+        data, and importing it would execute a tool from the engine tree.
+        A constant that cannot be found is REPORTED, not defaulted -- a silent
+        default is how the wrong number survives an engine change.
+        """
+        src = (self.root / "tools" / "gen_world_assets.py")
+        if not src.is_file():
+            raise CompilerError(
+                f"{src}: the engine's asset compiler is not there, so its "
+                f"record limits cannot be read")
+        text = src.read_text()
+        out, missing = {}, []
+        for key, name in self.RECORD_CONSTANTS.items():
+            m = re.search(rf"^{name}\s*=\s*(\d+)", text, re.M)
+            if m is None:
+                missing.append(name)
+            else:
+                out[key] = int(m.group(1))
+        out["_source"] = str(src)
+        out["_missing"] = missing
+        return out
+
+    def all_limits(self) -> dict:
+        """The configuration's limits AND the compiler's record constants."""
+        merged = dict(self.limits())
+        rec = self.record_limits()
+        merged.update({k: v for k, v in rec.items()
+                       if not k.startswith("_")})
+        merged["$record_limits_source"] = rec["_source"]
+        if rec["_missing"]:
+            merged["$record_limits_missing"] = rec["_missing"]
+        return merged
+
     def as_dict(self) -> dict:
         return {"root": str(self.root), "config": str(self.config),
                 "revision": self.revision, "describe": self.describe,

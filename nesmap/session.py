@@ -31,6 +31,7 @@ import re
 import time
 
 from . import (art, buildings, capacity, compiler, diagnostics, document,
+               plans as plans_mod,
                engineio, export, gestures, periods, project as project_mod,
                proposal, routes, shared, terrain, validate)
 
@@ -64,7 +65,13 @@ class Session:
     def __init__(self, resource_root, engine, draft_root=None):
         self.root = pathlib.Path(resource_root).resolve()
         self.engine = engine
-        self.limits = engine.limits()
+        # THE CONFIGURATION'S LIMITS AND THE COMPILER'S RECORD CONSTANTS, in
+        # one dictionary. A transition's six bytes, its sixteen-per-map cap and
+        # the NPC record's seven are declared in the engine's own compiler, not
+        # in its configuration file -- so they are read from there rather than
+        # copied into this toolkit, which is how `validate.MAX_TRANSITIONS_PER_MAP`
+        # and three NPC caps came to be duplicated literals.
+        self.limits = engine.all_limits()
         self.bank_bytes = engine.bank_bytes()
         self.draft_root = pathlib.Path(
             draft_root or self.root.parent / f"{self.root.name}-drafts")
@@ -1900,6 +1907,7 @@ class Session:
             "exportable": not errors and self.engine.has_compiler(),
             "compiler_available": self.engine.has_compiler(),
             # SAID PLAINLY, because it is what everyone assumes otherwise.
+            "unresolved_intent": self.unresolved_intent(),
             "rom_note": ("exporting writes validated engine resources. It does "
                          "NOT build a ROM -- that is a separate step in the "
                          "engine's own Makefile."),
@@ -1946,6 +1954,19 @@ class Session:
             errors=out.get("errors") or ())
         out["last_export_before"] = before
         out["rom_note"] = self.project_status()["rom_note"]
+        # WHAT WENT OUT WITHOUT, named rather than dropped. A planning marker
+        # emits nothing and blocks nothing; an export that said nothing about
+        # it would be an export that quietly discarded somebody's design.
+        intent = self.unresolved_intent()
+        out["unresolved_intent"] = intent
+        if intent["count"]:
+            out["intent_note"] = (
+                f"{intent['count']} planned thing(s) were NOT exported, "
+                f"because this engine has no way to run them: "
+                f"{', '.join(f'{n} {k}' for k, n in sorted(intent['by_kind'].items()) if k != 'note')}"
+                + (f", {len(intent['dialogue_drafts'])} dialogue draft(s)"
+                   if intent["dialogue_drafts"] else "")
+                + ". They are still in the project.")
         if out.get("ok"):
             project_mod.write_record(self.root, saved_at=project_mod._now(),
                                      mode=self.mode)
@@ -2130,6 +2151,588 @@ class Session:
                 "spawn": record.get("spawn"), "guidance": guide,
                 "saved": False, "message": self.last_message}
 
+    # ================================================== MAP-5: connections ==
+    #
+    # WHAT THE ENGINE ACTUALLY DOES, because every refusal below is derived
+    # from it rather than from a guess. A transition is six bytes -- trigger
+    # x, trigger y, destination map id, entry x, entry y, entry facing -- and
+    # `player.s::trans_check` scans this map's own list on the frame a step
+    # COMPLETES. The whole of the engine's loop protection is three rules:
+    # a trigger fires only while `trans_armed` is set; firing clears it; and
+    # completing a step onto a square that is NOT a trigger sets it again. So
+    # a player arrives DISARMED, standing on the door they came through, and
+    # must step off before anything can fire. See docs/MAP5_CAPABILITY_TRACE.md.
+
+    def live(self, name) -> dict:
+        """The map AS EDITED, not as it sits on disk.
+
+        `by_name` holds what was read from the file; `document_for` loads a
+        SEPARATE dict and edits that. Reading `by_name` after an edit therefore
+        reports the old state -- which is how the first version of the
+        connections panel showed a door that had just been removed and missed
+        one that had just been made. `merged_maps` already substitutes every
+        open document for validation; this is the same substitution for one map.
+        """
+        doc = self.docs.get(name)
+        if doc is not None:
+            return doc.map
+        return self.by_name.get(name)
+
+    def map_directory(self) -> list:
+        """Every map by friendly name, identifier and period.
+
+        THREE NAMES FOR ONE MAP, and a designer needs all of them: the display
+        name they typed, the identifier the engine carries, and which period it
+        belongs to -- because a destination is one map id and never "whichever
+        period you came from".
+        """
+        out = []
+        for listed in self.maps:
+            m = self.live(listed["name"]) or listed
+            meta = periods.editor_meta(m)
+            out.append({
+                "name": listed["name"],
+                "display_name": meta.get("display_name") or m["name"],
+                "id": m.get("id"),
+                "period": periods.period_of(m),
+                "place": periods.place_of(m),
+                "kind": meta.get("kind"),
+                "width": m["width"], "height": m["height"],
+                "transitions": len(m.get("transitions") or []),
+                "open": m["name"] == self.doc.name,
+            })
+        return out
+
+    def _label_for(self, name) -> str:
+        m = self.live(name)
+        if m is None:
+            return f"{name} (MISSING)"
+        meta = periods.editor_meta(m)
+        label = meta.get("display_name") or name
+        per = periods.period_of(m)
+        return f"{label}{f' · Period {diagnostics.ROMAN.get(per, per)}' if per else ''}"
+
+    def connections(self, name=None) -> dict:
+        """Every link into and out of one map, with both ends described.
+
+        INBOUND IS NOT DERIVABLE FROM THIS MAP ALONE: a transition lives on the
+        map it leaves, so what arrives here is found by scanning everybody
+        else. A designer who can only see outbound links cannot tell whether
+        anybody can get back.
+        """
+        name = name or self.doc.name
+        here = self.live(name)
+        if here is None:
+            raise SessionError(f"no map named {name!r}")
+        ts = self.tileset
+        result = self.validate()
+        grid = result["grids"].get(name) or []
+
+        def square(mapname, cell):
+            g = result["grids"].get(mapname) or []
+            if not cell or not g:
+                return {"cell": list(cell) if cell else None}
+            x, y = cell
+            m = self.live(mapname) or {}
+            if not (0 <= y < len(g) and 0 <= x < len(g[y])):
+                return {"cell": [x, y], "outside": True}
+            mt = ts["metatiles"][g[y][x]]
+            return {"cell": [x, y], "terrain": mt["name"],
+                    "collision": mt.get("collision"),
+                    "walkable": validate.collision_of(mt) in validate.WALKABLE}
+
+        outbound = []
+        for i, tr in enumerate(here.get("transitions") or []):
+            dest = tr.get("to")
+            outbound.append({
+                "index": i,
+                "at": list(tr.get("at") or []),
+                "trigger": square(name, tr.get("at")),
+                "to": dest,
+                "to_label": self._label_for(dest),
+                "to_exists": dest in self.by_name,
+                "enter": list(tr.get("enter") or []),
+                "arrival": square(dest, tr.get("enter")),
+                "facing": tr.get("facing"),
+                "note": tr.get("note"),
+                # The return leg, if there is one: a transition on the
+                # destination whose trigger is this one's arrival square.
+                # THE RETURN DOOR AT THIS DOOR'S ARRIVAL SQUARE, if there is
+                # one -- and separately, whether that map has any way back at
+                # all. A designer needs both: the first is this door's return,
+                # the second is whether the player is stranded.
+                "paired_with": self._paired_index(name, tr),
+                "returns": self._return_legs(name, tr),
+            })
+
+        inbound = []
+        for listed in self.maps:
+            if listed["name"] == name:
+                continue
+            other = self.live(listed["name"]) or listed
+            for i, tr in enumerate(other.get("transitions") or []):
+                if tr.get("to") != name:
+                    continue
+                inbound.append({
+                    "index": i,
+                    "from": listed["name"],
+                    "from_label": self._label_for(listed["name"]),
+                    "at": list(tr.get("at") or []),
+                    "trigger": square(other["name"], tr.get("at")),
+                    "enter": list(tr.get("enter") or []),
+                    "arrival": square(name, tr.get("enter")),
+                    "facing": tr.get("facing"),
+                    "note": tr.get("note"),
+                })
+        # A map's own start is NOT an arrival. Kept separate because they look
+        # identical on the canvas and mean completely different things: one is
+        # where a new game begins, the other is where a door puts you.
+        start = self.start_status()
+        return {
+            "map": name, "label": self._label_for(name),
+            "outbound": outbound, "inbound": inbound,
+            "start": start,
+            "limit": int(self.limits["max_transitions_per_map"]),
+            "record_bytes": int(self.limits["transition_bytes"]),
+            "used": len(here.get("transitions") or []),
+            "unreachable": not inbound and not start["assigned"],
+            "note": ("A transition lives on the map it leaves. Inbound links "
+                     "are found by scanning every other map, which is why "
+                     "they are listed separately."),
+        }
+
+    def _paired_index(self, name, tr):
+        """The return leg on the destination, if there is one.
+
+        `{"index": j, "exact": bool}` or None. EXACT means the return trigger
+        IS the arrival square, which is the tidiest shape and the one the
+        engine's re-arm rule was written for. A return leg a step away is
+        still a return leg -- the fixture's own mill door is exactly that:
+        you arrive at (4,13) and the way back is (4,14) -- so calling only the
+        exact case "paired" would report a working round trip as one-way.
+        """
+        dest = self.live(tr.get("to"))
+        if dest is None:
+            return None
+        want = list(tr.get("enter") or [])
+        for j, back in enumerate(dest.get("transitions") or []):
+            if back.get("to") == name and want \
+                    and list(back.get("at") or []) == want:
+                return {"index": j, "exact": True,
+                        "at": list(back.get("at") or [])}
+        return None
+
+    def _return_legs(self, name, tr) -> list:
+        """Every transition from the destination back to this map.
+
+        SEPARATE FROM PAIRING, and the distinction is the difference between
+        "this door has a return" and "that map has SOME way back". The
+        fixture's mill door is the second: you arrive at (4,13) and the way out
+        is (4,14), one step away. Reporting that as a pair would make a
+        genuinely one-way door look two-way as soon as any other door came
+        back, which is precisely what the first version did.
+        """
+        dest = self.live(tr.get("to"))
+        if dest is None:
+            return []
+        return [{"index": j, "at": list(back.get("at") or [])}
+                for j, back in enumerate(dest.get("transitions") or [])
+                if back.get("to") == name]
+
+    def door_preview(self, at, to, enter, facing="down", back_at=None,
+                     back_enter=None, back_facing="down",
+                     two_way=True) -> dict:
+        """Everything that would be wrong with this link, before it exists.
+
+        PURE. Each refusal names the engine rule behind it; each warning names
+        a consequence a designer may legitimately accept.
+        """
+        out = {"blocked": [], "warnings": [], "notes": [],
+               "forward": None, "back": None, "two_way": bool(two_way)}
+        dest = self.live(to)
+        if dest is None:
+            out["blocked"].append(
+                f"there is no map called {to!r} in this project. The engine "
+                f"refuses an unknown destination at runtime and the compiler "
+                f"refuses it at build time.")
+            return out
+
+        result = self.validate()
+        here_name = self.doc.name
+        legs = [("forward", here_name, at, to, enter, facing)]
+        if two_way:
+            legs.append(("back", to, back_at if back_at else enter,
+                         here_name,
+                         back_enter if back_enter else at, back_facing))
+
+        for which, src, trigger, dst, arrive, face in legs:
+            leg = self._check_leg(result, src, trigger, dst, arrive, face,
+                                  out)
+            out[which] = leg
+
+        # ---- the whole-pair rules -------------------------------------
+        if two_way and out["forward"] and out["back"]:
+            f, b = out["forward"], out["back"]
+            # THE ENGINE ALREADY PREVENTS THE OBVIOUS LOOP. Arriving on the
+            # return trigger is the normal shape of a paired door, and
+            # `trans_armed` is cleared by the crossing, so it does not fire
+            # again until the player steps off. Said as a note, because a
+            # designer who is told this is "a loop" will try to fix something
+            # that is correct.
+            if f["arrival"]["cell"] == b["trigger"]["cell"]:
+                out["notes"].append(
+                    "The player arrives standing on the return door. That is "
+                    "the normal shape of a paired door and the engine handles "
+                    "it: a crossing disarms the trigger, so it cannot fire "
+                    "again until the player steps off it.")
+            elif b["trigger"]["cell"] is not None:
+                out["warnings"].append(
+                    "The return door is not where the player arrives, so they "
+                    "have to walk to it. That is fine, as long as they can.")
+        if not two_way:
+            out["warnings"].append(
+                "ONE-WAY. Nothing comes back from "
+                f"{self._label_for(to)} to {self._label_for(here_name)} "
+                f"through this door. Studio will not invent a return link -- "
+                f"if the player is meant to be stuck, this is how you say so.")
+
+        out["ok"] = not out["blocked"]
+        return out
+
+    def _check_leg(self, result, src, trigger, dst, arrive, face, out) -> dict:
+        """One direction of a link, checked against the engine's own rules."""
+        sm, dm = self.live(src), self.live(dst)
+        ts = self.tileset
+        leg = {"from": src, "from_label": self._label_for(src),
+               "to": dst, "to_label": self._label_for(dst),
+               "facing": face,
+               "trigger": {"cell": list(trigger) if trigger else None},
+               "arrival": {"cell": list(arrive) if arrive else None}}
+        if face not in validate.FACINGS:
+            out["blocked"].append(
+                f"{face!r} is not a facing the engine knows. It has: "
+                f"{', '.join(sorted(validate.FACINGS))}.")
+
+        def describe(mapname, cell, what, blocked_is_error):
+            m = self.live(mapname) or {}
+            g = result["grids"].get(mapname) or []
+            if not cell or len(cell) != 2:
+                out["blocked"].append(f"the {what} needs an [x, y] square")
+                return {"cell": None}
+            x, y = int(cell[0]), int(cell[1])
+            if not (0 <= x < m.get("width", 0) and 0 <= y < m.get("height", 0)):
+                out["blocked"].append(
+                    f"the {what} ({x},{y}) is outside "
+                    f"{self._label_for(mapname)}, which is "
+                    f"{m.get('width')}x{m.get('height')}")
+                return {"cell": [x, y], "outside": True}
+            info = {"cell": [x, y]}
+            if g and y < len(g) and x < len(g[y]):
+                mt = ts["metatiles"][g[y][x]]
+                info.update({"terrain": mt["name"],
+                             "collision": mt.get("collision"),
+                             "walkable": (validate.collision_of(mt)
+                                          in validate.WALKABLE)})
+                if not info["walkable"]:
+                    msg = (f"the {what} ({x},{y}) is {mt['name']}, which is "
+                           f"{mt.get('collision')} -- the player cannot stand "
+                           f"there")
+                    (out["blocked"] if blocked_is_error
+                     else out["warnings"]).append(msg)
+            for n in (m.get("npcs") or []):
+                if list(n.get("at") or []) == [x, y]:
+                    out["blocked"].append(
+                        f"{n.get('name', 'a character')} is standing on the "
+                        f"{what} ({x},{y}). A character on a trigger or an "
+                        f"arrival square is refused by the compiler.")
+            if list(m.get("spawn") or []) == [x, y]:
+                out["warnings"].append(
+                    f"the {what} ({x},{y}) is also this map's starting "
+                    f"position. The player would begin the game standing on "
+                    f"a door.")
+            return info
+
+        leg["trigger"] = describe(src, trigger, "trigger square", True)
+        leg["arrival"] = describe(dst, arrive, "arrival square", True)
+
+        # A DUPLICATE TRIGGER IS A BUILD FAILURE. Two transitions on one square
+        # mean the engine takes whichever it scans first, which is a coin toss
+        # written as data.
+        if leg["trigger"]["cell"]:
+            for i, tr in enumerate((sm or {}).get("transitions") or []):
+                if list(tr.get("at") or []) == leg["trigger"]["cell"]:
+                    out["blocked"].append(
+                        f"{self._label_for(src)} already has a door on "
+                        f"({leg['trigger']['cell'][0]},"
+                        f"{leg['trigger']['cell'][1]}) going to "
+                        f"{tr.get('to')!r}. Two triggers on one square is a "
+                        f"build failure -- remove or move that one first.")
+
+        # THE BUDGET, from the engine's own configuration.
+        limit = int(self.limits["max_transitions_per_map"])
+        if len((sm or {}).get("transitions") or []) >= limit:
+            out["blocked"].append(
+                f"{self._label_for(src)} already has {limit} doors, which is "
+                f"the engine's maximum per map.")
+        return leg
+
+    def link_doors(self, at, to, enter, facing="down", back_at=None,
+                   back_enter=None, back_facing="down", two_way=True,
+                   note=None, revision=None) -> dict:
+        """Create a door, and its return leg, as ONE undoable transaction.
+
+        ACROSS BOTH MAPS, IN ONE STEP. A pair created as two edits can be half
+        undone, which leaves a door into a room with no way out and an undo
+        history that looks like it worked. The closures below mutate both
+        documents and the single history entry reverts both.
+        """
+        self.require_revision(revision)
+        plan = self.door_preview(at, to, enter, facing, back_at, back_enter,
+                                 back_facing, two_way)
+        if plan["blocked"]:
+            raise SessionError("; ".join(plan["blocked"]))
+
+        here = self.doc.name
+        forward = {"at": [int(at[0]), int(at[1])], "to": to,
+                   "enter": [int(enter[0]), int(enter[1])], "facing": facing}
+        if note:
+            forward["note"] = str(note)
+        legs = [(here, forward)]
+        if two_way:
+            b_at = list(back_at) if back_at else list(forward["enter"])
+            b_enter = list(back_enter) if back_enter else list(forward["at"])
+            back = {"at": [int(b_at[0]), int(b_at[1])], "to": here,
+                    "enter": [int(b_enter[0]), int(b_enter[1])],
+                    "facing": back_facing}
+            if note:
+                back["note"] = f"{note} (return)"
+            legs.append((to, back))
+
+        docs = [(self.document_for(mapname), copy.deepcopy(record))
+                for mapname, record in legs]
+        before = [(d, copy.deepcopy(d.map.get("transitions") or []))
+                  for d, _ in docs]
+
+        def apply():
+            for d, record in docs:
+                d.map.setdefault("transitions", []).append(
+                    copy.deepcopy(record))
+
+        def revert():
+            for d, was in before:
+                d.map["transitions"] = copy.deepcopy(was)
+
+        label = (f"link {self._label_for(here)} to {self._label_for(to)}"
+                 + ("" if two_way else " (one way)"))
+        self.history.push(document.Edit("link", label, apply, revert, (),
+                                       "hand", scope=here))
+        self._result = None
+        self._touch()
+        self.last_message = (
+            f"{'paired door' if two_way else 'ONE-WAY door'}: "
+            f"({forward['at'][0]},{forward['at'][1]}) in "
+            f"{self._label_for(here)} arrives at "
+            f"({forward['enter'][0]},{forward['enter'][1]}) in "
+            f"{self._label_for(to)}"
+            + (f", and back" if two_way else ", with no way back")
+            + ". Undo takes the whole pair.")
+        return {"ok": True, "two_way": bool(two_way), "legs": len(legs),
+                "forward": forward,
+                "back": legs[1][1] if two_way else None,
+                "warnings": plan["warnings"], "notes": plan["notes"],
+                "message": self.last_message}
+
+    def unlink_door(self, index, both=True, revision=None) -> dict:
+        """Remove a door, and its return leg when it has one, as ONE step."""
+        self.require_revision(revision)
+        here = self.doc.name
+        trans = list(self.doc.map.get("transitions") or [])
+        if not (0 <= int(index) < len(trans)):
+            raise SessionError(
+                f"{here} has {len(trans)} door(s); there is no #{index}")
+        tr = trans[int(index)]
+        pair = self._paired_index(here, tr) if both else None
+        targets = [(self.doc, int(index))]
+        if pair is not None:
+            targets.append((self.document_for(tr["to"]), pair["index"]))
+
+        before = [(d, copy.deepcopy(d.map.get("transitions") or []))
+                  for d, _ in targets]
+
+        def apply():
+            # HIGHEST INDEX FIRST within each document, so removing one does
+            # not shift the other. Here there is at most one per document, but
+            # the rule is cheap and the bug it prevents is not.
+            for d, i in sorted(targets, key=lambda p: -p[1]):
+                d.map["transitions"] = [
+                    x for j, x in enumerate(d.map.get("transitions") or [])
+                    if j != i]
+
+        def revert():
+            for d, was in before:
+                d.map["transitions"] = copy.deepcopy(was)
+
+        label = (f"remove the door between {self._label_for(here)} and "
+                 f"{self._label_for(tr.get('to'))}")
+        self.history.push(document.Edit("link", label, apply, revert, (),
+                                       "hand", scope=here))
+        self._result = None
+        self._touch()
+        self.last_message = (
+            f"removed {len(targets)} door(s): "
+            + ("the pair, both ends" if len(targets) == 2
+               else "this end only -- the other direction, if any, is "
+                    "untouched"))
+        return {"ok": True, "removed": len(targets),
+                "message": self.last_message}
+
+    # ====================================== MAP-5: intent the engine cannot run ==
+    #
+    # Dialogue, chests, searchables, triggers and encounter areas have NO
+    # RUNTIME CONSUMER at 81436ee -- traced field by field in
+    # docs/MAP5_CAPABILITY_TRACE.md. They are recorded as editor metadata,
+    # labelled, never emitted, and counted at export so nothing is dropped
+    # quietly. See nesmap/plans.py for why that is the chosen answer.
+
+    def planning(self) -> dict:
+        """Planning markers and dialogue drafts on the open map."""
+        m = self.doc.map
+        return {
+            "map": self.doc.name,
+            "markers": plans_mod.plans_of(m),
+            "dialogue": plans_mod.dialogue_of(m),
+            "kinds": {k: {"what": what, "engine_dependency": dep}
+                      for k, (what, dep) in plans_mod.MARKER_KINDS.items()},
+            "dialogue_limits": {
+                "max_chars": plans_mod.DIALOGUE_MAX_CHARS,
+                "max_per_line": plans_mod.DIALOGUE_MAX_LINE,
+                "whose": ("Studio's, not the engine's. The engine declares no "
+                          "dialogue limits because it has no dialogue "
+                          "system."),
+            },
+            "playable": False,
+            "note": ("None of this is exported or runnable. It is kept so the "
+                     "intent survives, and reported at export so it is never "
+                     "dropped silently."),
+        }
+
+    def _write_editor(self, mutate, label):
+        """Edit the map's `$editor` block reversibly."""
+        meta = copy.deepcopy(periods.editor_meta(self.doc.map))
+        mutate(meta)
+        self.doc.set_field(periods.EDITOR_KEY, meta, source="hand",
+                           label=label)
+        self._result = None
+        self._touch()
+        return meta
+
+    def add_marker(self, kind, at, label=None, properties=None,
+                   revision=None) -> dict:
+        """Pin a planning marker to a square. EDITOR METADATA, always."""
+        self.require_revision(revision)
+        if kind not in plans_mod.MARKER_KINDS:
+            raise SessionError(
+                f"{kind!r} is not a marker kind. Studio has: "
+                f"{', '.join(sorted(plans_mod.MARKER_KINDS))}")
+        cell = [int(at[0]), int(at[1])]
+        if not gestures.in_bounds(self.doc.width, self.doc.height, *cell):
+            raise SessionError(
+                f"({cell[0]},{cell[1]}) is outside this "
+                f"{self.doc.width}x{self.doc.height} map")
+        existing = plans_mod.plans_of(self.doc.map)
+        if any(list(pl.get("at") or []) == cell and pl.get("kind") == kind
+               for pl in existing):
+            raise SessionError(
+                f"there is already a {kind} marker on "
+                f"({cell[0]},{cell[1]})")
+        record = {"kind": kind, "at": cell,
+                  "label": str(label or kind),
+                  "properties": dict(properties or {}),
+                  "$unavailable": plans_mod.MARKER_KINDS[kind][1]}
+
+        def mutate(meta):
+            meta.setdefault(plans_mod.PLANS_KEY, []).append(record)
+            meta["$note"] = ("EDITOR-ONLY METADATA. Nothing here reaches the "
+                             "compiler or the engine.")
+        self._write_editor(mutate, f"plan a {kind} at "
+                                   f"({cell[0]},{cell[1]})")
+        what, dep = plans_mod.MARKER_KINDS[kind]
+        self.last_message = (
+            f"{kind} planned at ({cell[0]},{cell[1]}). NOT PLAYABLE: {dep}")
+        return {"ok": True, "marker": record, "playable": False,
+                "engine_dependency": dep, "message": self.last_message}
+
+    def remove_marker(self, at, kind=None, revision=None) -> dict:
+        self.require_revision(revision)
+        cell = [int(at[0]), int(at[1])]
+        existing = plans_mod.plans_of(self.doc.map)
+        keep = [pl for pl in existing
+                if not (list(pl.get("at") or []) == cell
+                        and (kind is None or pl.get("kind") == kind))]
+        if len(keep) == len(existing):
+            raise SessionError(f"no marker at ({cell[0]},{cell[1]})")
+        removed = len(existing) - len(keep)
+
+        def mutate(meta):
+            meta[plans_mod.PLANS_KEY] = keep
+        self._write_editor(mutate, f"remove a marker at "
+                                   f"({cell[0]},{cell[1]})")
+        self.last_message = f"removed {removed} marker(s)"
+        return {"ok": True, "removed": removed, "message": self.last_message}
+
+    def set_dialogue_draft(self, interact, line, speaker=None,
+                           revision=None) -> dict:
+        """Keep a line of dialogue AS A DRAFT. It is not exported and not
+        displayed, because this engine has no dialogue interpreter."""
+        self.require_revision(revision)
+        key = str(int(interact))
+        if int(interact) == 0:
+            raise SessionError(
+                "interaction id 0 means 'no reference', so a line attached to "
+                "it would never be reached even if dialogue existed. Give the "
+                "character an id first.")
+        problems = plans_mod.check_dialogue(line)
+        if problems:
+            raise SessionError("; ".join(problems))
+        who = [n.get("name") for n in (self.doc.map.get("npcs") or [])
+               if n.get("interact") == int(interact)]
+        record = {"line": str(line), "speaker": speaker or (who[0] if who
+                                                            else None),
+                  "$unavailable": ("There is no dialogue interpreter in this "
+                                   "engine. The interaction id IS published "
+                                   "when the player presses A, and nothing "
+                                   "reads it further -- so this line is a "
+                                   "draft, not something a player will see.")}
+
+        def mutate(meta):
+            meta.setdefault(plans_mod.DIALOGUE_KEY, {})[key] = record
+            meta["$note"] = ("EDITOR-ONLY METADATA. Nothing here reaches the "
+                             "compiler or the engine.")
+        self._write_editor(mutate, f"draft dialogue for interaction {key}")
+        self.last_message = (
+            f"draft saved for interaction {key}"
+            + (f" ({record['speaker']})" if record["speaker"] else "")
+            + ". IT WILL NOT APPEAR IN THE GAME: this engine publishes the "
+              "interaction id and has nothing that displays text for it.")
+        return {"ok": True, "interact": int(interact), "draft": record,
+                "playable": False, "message": self.last_message}
+
+    def clear_dialogue_draft(self, interact, revision=None) -> dict:
+        self.require_revision(revision)
+        key = str(int(interact))
+        if key not in plans_mod.dialogue_of(self.doc.map):
+            raise SessionError(f"there is no draft for interaction {key}")
+
+        def mutate(meta):
+            meta.get(plans_mod.DIALOGUE_KEY, {}).pop(key, None)
+        self._write_editor(mutate, f"remove the draft for interaction {key}")
+        self.last_message = f"removed the draft for interaction {key}"
+        return {"ok": True, "message": self.last_message}
+
+    def unresolved_intent(self) -> dict:
+        """Everything the project intends that the engine cannot run."""
+        return plans_mod.unresolved(self.merged_maps())
+
     # ============================================== the starting position ==
 
     def spawn_preview(self, at=None) -> dict:
@@ -2277,9 +2880,10 @@ class Session:
         """The engine's own character budget, read from its config."""
         lim = self.limits
         return {
-            "per_map_active": int(lim.get("max_npcs_active", 8)),
-            "per_map_format": int(lim.get("max_npcs_per_map", 32)),
-            "per_scanline": int(lim.get("max_npcs_per_scanline", 3)),
+            "per_map_active": int(lim["max_npcs_active"]),
+            "per_map_format": int(lim["max_npcs_per_map"]),
+            "per_scanline": int(lim["max_npcs_per_scanline"]),
+            "record_bytes": int(lim["npc_bytes"]),
         }
 
     def _require_unlocked(self):
@@ -2436,40 +3040,145 @@ class Session:
         return {"changed": True, "npc": after[index], "index": index,
                 "was": was, "preview": pre, "message": self.last_message}
 
+    def sprite_sets(self) -> list:
+        """The appearances this project's compiled sprite sets offer.
+
+        EXACTLY ONE, and that is the engine's rule, not a Studio limitation:
+        `M1-B compiles exactly one sprite set`, so `appearance` reaches the
+        runtime as byte 3 of the NPC record and is read -- and has one legal
+        value. Read from the project's own `sprites/` rather than named here.
+        """
+        root = pathlib.Path(self.read_from) / "sprites"
+        names = sorted(p.stem for p in root.glob("*.json")) \
+            if root.is_dir() else []
+        return [{"name": n, "index": i} for i, n in enumerate(names)]
+
+    #: EVERY FIELD THE RUNTIME ACTUALLY READS, and nothing else. Traced in
+    #: docs/MAP5_CAPABILITY_TRACE.md: facing is byte 2, appearance byte 3,
+    #: behaviour byte 4, the solid flag byte 5 and the interaction id byte 6.
+    #: `name` and `note` are identity and prose and never leave the editor.
+    NPC_EDITABLE = ("facing", "appearance", "behaviour", "solid", "interact")
+
+    def npc_field_options(self) -> dict:
+        """What each editable field may be, and what the engine does with it."""
+        sets = self.sprite_sets()
+        return {
+            "facing": {
+                "values": list(validate.FACINGS),
+                "means": "which way the character is drawn facing when the "
+                         "map opens. Byte 2 of the record; the runtime puts "
+                         "it straight into the entity's direction.",
+            },
+            "appearance": {
+                "values": [s["name"] for s in sets],
+                "means": ("which compiled sprite set draws this character. "
+                          "The engine compiles exactly ONE set per project, so "
+                          "there is one value to choose from -- the byte is "
+                          "read, it just cannot express a difference yet."),
+                "single_valued": len(sets) <= 1,
+            },
+            "behaviour": {
+                "values": list(validate.BEHAVIOURS),
+                "means": ("still and anim stand where they are put; pace_h "
+                          "walks left and right, pace_v up and down. A pacing "
+                          "character MOVES, so where it blocks a path is not "
+                          "fixed -- Studio marks that uncertainty rather than "
+                          "guessing."),
+                "moves": ["pace_h", "pace_v"],
+            },
+            "solid": {
+                "values": [True, False],
+                "means": ("whether the player is stopped by this character. "
+                          "The only flag a map may author -- ACTIVE, VISIBLE "
+                          "and DRAWN are runtime bits the engine owns per "
+                          "frame and the compiler refuses to let a map set."),
+            },
+            "interact": {
+                "values": "0-255",
+                "means": ("the interaction id. Pressing A beside this "
+                          "character publishes it, and the engine flashes the "
+                          "screen -- 0 means 'no reference'. NOTHING READS IT "
+                          "FURTHER: there is no dialogue, script or event "
+                          "interpreter in this engine, so an id is an "
+                          "identity and not a conversation."),
+                "zero_means": "no reference",
+            },
+            "$note": ("Dialogue lines, object effects and events are NOT "
+                      "fields here, because the runtime has nowhere to put "
+                      "them. See the planning notes instead."),
+        }
+
     def set_npc_field(self, index, field, value, revision=None) -> dict:
-        """Change one declared field of one character."""
+        """Change one field the runtime actually reads."""
         self.require_revision(revision)
         self._require_unlocked()
-        allowed = {"facing": validate.FACINGS,
-                   "behaviour": validate.BEHAVIOURS}
-        if field not in allowed and field != "interact":
+        if field not in self.NPC_EDITABLE:
             raise SessionError(
-                f"this build edits facing, behaviour and interact; {field!r} "
-                f"is not one of them. Dialogue, scripting and events are not "
-                f"in this revision")
+                f"{field!r} is not a character field this engine reads. It "
+                f"reads: {', '.join(self.NPC_EDITABLE)}. Dialogue text, "
+                f"object effects and events have no runtime consumer at all "
+                f"-- see the planning notes.")
         records = list(self.doc.map.get("npcs") or [])
         if not (0 <= int(index) < len(records)):
             raise SessionError(f"there is no character at index {index}")
-        if field in allowed and value not in allowed[field]:
+
+        enums = {"facing": validate.FACINGS, "behaviour": validate.BEHAVIOURS}
+        if field in enums and value not in enums[field]:
             raise SessionError(f"{field} must be one of "
-                               f"{', '.join(allowed[field])}")
+                               f"{', '.join(enums[field])}")
+        if field == "appearance":
+            names = [s["name"] for s in self.sprite_sets()]
+            if value not in names:
+                raise SessionError(
+                    f"{value!r} is not a compiled sprite set in this project. "
+                    f"It has: {', '.join(names) or 'none'}. The engine "
+                    f"compiles exactly one.")
         if field == "interact":
             value = int(value)
+            if not 0 <= value <= 255:
+                raise SessionError(
+                    "an interaction id is a single byte: 0 to 255, where 0 "
+                    "means no reference")
             clash = [n.get("name") for i, n in enumerate(records)
-                     if i != int(index) and n.get("interact") == value]
+                     if i != int(index) and value
+                     and n.get("interact") == value]
             if clash:
                 raise SessionError(
                     f"interaction id {value} is already used by "
                     f"{', '.join(clash)}; two characters sharing one would "
                     f"make the reference ambiguous")
+
         after = copy.deepcopy(records)
-        after[int(index)][field] = value
-        self.doc.set_field("npcs", after, source="hand")
+        rec = after[int(index)]
+        if field == "solid":
+            # THE AUTHORED SHAPE IS A LIST OF FLAG NAMES, because that is what
+            # the compiler reads. A boolean here would be a second spelling of
+            # the same fact.
+            flags = [f for f in (rec.get("flags") or []) if f != "solid"]
+            if value in (True, "true", 1, "1"):
+                flags.append("solid")
+            rec["flags"] = sorted(flags)
+            shown = "solid" if "solid" in flags else "not solid"
+        else:
+            rec[field] = value
+            shown = value
+        self.doc.set_field("npcs", after, source="hand",
+                           label=f"{rec.get('name')}: {field} = {shown}")
         self._result = None
         self._touch()
-        self.last_message = (f"{after[int(index)].get('name')}: "
-                             f"{field} = {value}")
-        return {"npc": after[int(index)], "index": int(index),
+        self.last_message = f"{rec.get('name')}: {field} = {shown}"
+        if field == "interact":
+            self.last_message += (
+                " -- an identity the engine publishes when the player presses "
+                "A. It displays no text: this engine has no dialogue "
+                "interpreter."
+                if value else
+                " (no reference: pressing A beside them resolves to nothing)")
+        if field == "behaviour" and value in ("pace_h", "pace_v"):
+            self.last_message += (
+                " -- this character MOVES, so where it blocks a path is not "
+                "fixed. Route checks mark it as uncertain rather than static.")
+        return {"npc": rec, "index": int(index),
                 "message": self.last_message}
 
     def npc_references(self, index) -> dict:

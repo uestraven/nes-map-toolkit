@@ -34,6 +34,10 @@ PALETTE_SIZE = 4
 MAX_NES_COLOUR = 0x3F
 FACINGS = ("down", "up", "left", "right")
 BEHAVIOURS = ("still", "anim", "pace_h", "pace_v")
+#: FALLBACK ONLY. The real figure is `MAX_TRANSITIONS_PER_MAP` in the engine's
+#: own compiler and reaches here through `limits["max_transitions_per_map"]`;
+#: this literal is what a caller that passes no limits gets, and it is checked
+#: against the engine by `test_map5.py` so the two cannot drift silently.
 MAX_TRANSITIONS_PER_MAP = 16
 
 #: Collision classes a player may stand on. `water` is impassable to the
@@ -268,15 +272,18 @@ def check_init_view(m: dict, limits: dict) -> list:
     return out
 
 
-def check_transitions(m: dict, ts: dict, by_name: dict, grids: dict) -> list:
+def check_transitions(m: dict, ts: dict, by_name: dict, grids: dict,
+                      limits: dict = None) -> list:
     """MISSING DESTINATION, plus every other cross-map transition defect."""
     name, out = m.get("name", m.get("_name")), []
     trans = m.get("transitions") or []
-    if len(trans) > MAX_TRANSITIONS_PER_MAP:
+    cap = int((limits or {}).get("max_transitions_per_map",
+                                 MAX_TRANSITIONS_PER_MAP))
+    if len(trans) > cap:
         out.append(Finding(
             "TRANSITION_COUNT", "error", name, None,
             f"{len(trans)} transitions, the engine allows at most "
-            f"{MAX_TRANSITIONS_PER_MAP} per map"))
+            f"{cap} per map"))
     seen = {}
     grid = grids.get(name) or []
     for i, t in enumerate(trans):
@@ -683,7 +690,7 @@ def validate_set(maps: list, ts: dict, limits: dict,
         findings += check_npcs(m, ts, grid, limits)
         findings += check_per_map_budget(m, limits)
     for m in maps:
-        findings += check_transitions(m, ts, by_name, grids)
+        findings += check_transitions(m, ts, by_name, grids, limits)
     findings += check_bank(maps, limits, bank_bytes)
 
     if full:

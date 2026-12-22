@@ -1,0 +1,37 @@
+# The OUTDOOR battlefield -- §6 requires at least one.
+#
+# Eighteen rows of thirty-two single-character codes; the legend is in
+# battle.json, which maps each code to a tile AND a background palette.
+#
+# **THE GROUND BEGINS AT TILE ROW 6, AND THAT IS 020-C §5.** The previous
+# grids put the horizon at row 12, so the upper party members -- whose feet
+# are at y = 56 and 84 -- stood in the sky. Every grounded combatant now has
+# a surface beneath it.
+#
+# The palette boundary is tile row 6, which is EVEN, and the compiler
+# verifies every 2x2-tile attribute quadrant holds one palette. An attribute
+# BYTE covers 4x4 tiles and selects a palette per 2x2 QUADRANT, so any even
+# row may be a boundary -- the old "palette changes only at row 12" rule was
+# stricter than the hardware.
+#
+# Scenery sits ABOVE the horizon, behind the combat area, so it cannot break
+# an enemy silhouette or a targeting indicator.
+
+SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS
+SScCSSSSSSSSSSSSSSSSSSSScCSSSSSS
+SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS
+SSSSSSSTTTTSSSSSSSSSSTTTTSSSSSSS
+SSSSSSSTTTTSSShhSSSSSTTTTSSSSSSS
+HHHHHHHH||HHHHHHHHHHH||HHHHHHHHH
+--------------------------------
+gggggggtgtgggggggggggggggggggggg
+gggtgggggggggtgggggggggggggggggg
+gggggtgggggggggggggggtgggggggggg
+gggggggggggggggggggggggggggggggg
+ggggggtggggggggggggggggggggtgggg
+gggggggggggggggggggggggggggggggg
+ggggtggggggggggtggggggggggggggtg
+ggggggtgggtgggggtggggggggggggggg
+gggtgggggggtgggggggggggggggggggg
+gggggggggggggggggggggggggtgggggg
+ggggggggggggggggggtggggggggggggg

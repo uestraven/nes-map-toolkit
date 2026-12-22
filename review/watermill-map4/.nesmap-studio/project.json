@@ -1,0 +1,14 @@
+{
+ "saved_at": "2026-12-22T04:58:59Z",
+ "open_map": "test",
+ "mode": "design",
+ "maps": [
+  "watermill_i",
+  "watermill_ii",
+  "watermill_iii",
+  "mill_interior",
+  "test"
+ ],
+ "unresolved": 1,
+ "version": 1
+}
