@@ -1,0 +1,40 @@
+{
+  "engine": {
+    "root": "/local/home/paulcoh/workplace/nes-map-toolkit/build/engine-m2f6",
+    "config": "/local/home/paulcoh/workplace/nes-map-toolkit/build/engine-m2f6/config/engine-demo.json",
+    "revision": "",
+    "describe": "(not a git checkout)",
+    "branch": "",
+    "dirty": false,
+    "ahead_of_origin_main": 0
+  },
+  "rom_sha256": "597c34a9d59b219b7be6b24bea56ee6776201e9a414562c00e984de4b1943ef5",
+  "project": "/local/home/paulcoh/workplace/nes-map-toolkit/build/map4r3/runtime/repo/projects/island_demo",
+  "created_by": "project.create_project, in a throwaway repository root",
+  "map": {
+    "name": "blue_water",
+    "width": 32,
+    "height": 24,
+    "terrain": "water",
+    "characters": 0
+  },
+  "island_cells": 70,
+  "start_refused": [
+    2,
+    2
+  ],
+  "start_first": [
+    16,
+    12
+  ],
+  "start_final": [
+    13,
+    10
+  ],
+  "land_walk": "rrrrrrr",
+  "water_probe": [
+    21,
+    10
+  ],
+  "result": "PASS"
+}

@@ -1,0 +1,15 @@
+PASS island: the first scene became ready
+PASS island: the new project's map is the scene the ROM boots into (got 0, want 0)
+PASS island: the scene settled after the load
+PASS island: the player starts on the chosen column (got 13, want 13)
+PASS island: and the chosen row (got 10, want 10)
+INFO started at (13,10)
+INFO island: walked across the land that was drawn step 1 (r) was absorbed at (13,10); pressing again
+PASS island: walked across the land that was drawn
+PASS island: the drawn land is walkable
+PASS island: arrived at the expected column (got 20, want 20)
+PASS island: and the expected row (got 10, want 10)
+PASS island: stepping into the water is REFUSED -- it was never painted over and the engine agrees
+PASS island: the player did not move x (got 20, want 20)
+PASS island: nor y (got 10, want 10)
+PASS island: and refused again on a second press

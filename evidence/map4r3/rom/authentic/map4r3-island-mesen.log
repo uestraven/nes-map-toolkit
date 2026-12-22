@@ -1,0 +1,40 @@
+------------------------------------------------------
+Loading rom: rom.nes
+File CRC32: 0xE8F97CF0
+PRG CRC32: 0x140F7E83
+PRG+CHR CRC32: 0x70A08654
+[iNes] NES 2.0 file: Yes
+[iNes] Mapper: 4 Sub: 0
+[iNes] PRG ROM: 512 KB
+[iNes] CHR ROM: 256 KB
+[iNes] CHR RAM: 0 KB
+[iNes] Work RAM: 0 KB
+[iNes] Save RAM: 8 KB
+[iNes] Mirroring: Horizontal
+[iNes] Battery: Yes
+[Input] 2 NES controllers connected
+@@M mode=authentic
+@@M frame_budget=90000
+@@L PASS island: the first scene became ready
+@@L PASS island: the new project's map is the scene the ROM boots into (got 0, want 0)
+@@L PASS island: the scene settled after the load
+@@L PASS island: the player starts on the chosen column (got 13, want 13)
+@@L PASS island: and the chosen row (got 10, want 10)
+@@L INFO started at (13,10)
+@@M start=13,10
+@@L INFO island: walked across the land that was drawn step 1 (r) was absorbed at (13,10); pressing again
+@@L PASS island: walked across the land that was drawn
+@@L PASS island: the drawn land is walkable
+@@L PASS island: arrived at the expected column (got 20, want 20)
+@@L PASS island: and the expected row (got 10, want 10)
+@@L PASS island: stepping into the water is REFUSED -- it was never painted over and the engine agrees
+@@L PASS island: the player did not move x (got 20, want 20)
+@@L PASS island: nor y (got 10, want 10)
+@@L PASS island: and refused again on a second press
+@@M failures=0
+@@M mode_final=authentic
+@@M mutating_calls=0
+@@M frames=188
+@@M checks=15
+@@M failures=0
+@@X 0

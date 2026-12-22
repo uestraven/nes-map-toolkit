@@ -220,6 +220,70 @@ class Session:
         self.brush = ch
         return ch
 
+    def available_terrain(self) -> list:
+        """Every metatile in the tileset that this map does NOT yet carry.
+
+        A BLANK WATER MAP HAS ONE LEGEND ENTRY, and until this existed there
+        was no way to paint anything else on it: the palette lists the map's
+        legend, the legend had only water, and an island of grass could not be
+        drawn at all. Terrain rules already allocate a legend character on
+        first use; this is the same thing for the manual brush, offered as a
+        choice rather than happening invisibly.
+        """
+        have = set((self.doc.map.get("legend") or {}).values())
+        out = []
+        for mt in self.tileset.get("metatiles") or []:
+            if mt["name"] in have:
+                continue
+            out.append({"metatile": mt["name"],
+                        "collision": mt.get("collision"),
+                        "palette": mt.get("palette", 0),
+                        "walkable": (validate.collision_of(mt)
+                                     in validate.WALKABLE)})
+        return out
+
+    def add_legend_entry(self, metatile, revision=None) -> dict:
+        """Give this map a legend character for `metatile`, reversibly.
+
+        ONE UNDOABLE STEP, and it paints nothing: the map gains the ability to
+        use a terrain, and the designer then paints with it. A map with no
+        spare legend character is refused by name rather than silently
+        overwriting one.
+        """
+        self.require_revision(revision)
+        names = {mt["name"] for mt in self.tileset.get("metatiles") or []}
+        if metatile not in names:
+            raise SessionError(
+                f"{metatile!r} is not a metatile in "
+                f"{self.tileset.get('name')!r}")
+        legend = dict(self.doc.map.get("legend") or {})
+        for ch, name in legend.items():
+            if name == metatile:
+                self.brush = ch
+                self.last_message = (f"{metatile} is already on this map, "
+                                     f"as {ch!r}")
+                return {"ok": True, "changed": False, "char": ch,
+                        "metatile": metatile, "message": self.last_message}
+        used = set(legend)
+        char = next((c for c in terrain.Grid.POOL if c not in used), None)
+        if char is None:
+            raise SessionError(
+                f"this map has no spare legend character left: all "
+                f"{len(terrain.Grid.POOL)} are in use. Remove a terrain this "
+                f"map does not use before adding another.")
+        legend[char] = metatile
+        self.doc.set_field("legend", legend, source="hand",
+                           label=f"add {metatile} to the legend as {char!r}")
+        self.legend_dirty.add(self.doc.name)
+        self.brush = char
+        self._result = None
+        self._touch()
+        self.last_message = (
+            f"{metatile} added to this map as {char!r} and selected. "
+            f"Nothing was painted -- drag to use it.")
+        return {"ok": True, "changed": True, "char": char,
+                "metatile": metatile, "message": self.last_message}
+
     def legend_entries(self) -> list:
         """The illustrated palette: every metatile this map can paint."""
         by_name = {mt["name"]: mt for mt in self.tileset["metatiles"]}
@@ -1324,6 +1388,94 @@ class Session:
         presented = diagnostics.present(self.findings(), project=project)
         return [i.as_dict() for i in diagnostics.group(presented, project)]
 
+    #: WHAT DESIGN MODE MAY LEAVE FOR LATER, decided BY TOPIC rather than by a
+    #: list of codes. The assignment names the categories -- blocked or missing
+    #: starting positions, character placement conflicts, inaccessible
+    #: landmarks, required routes, arrival problems -- and a topic is exactly
+    #: that category. A code list was tried first and was wrong the moment the
+    #: validator grew one: `LANDMARK_TERRAIN_DRIFT` is a cross-period
+    #: observation, plainly gameplay, and it arrived in the "urgent" pile
+    #: purely because nobody had added it to a list.
+    #:
+    #: WHAT IS DELIBERATELY ABSENT IS THE POINT. `saving` (a refused save, a
+    #: dropped field, a wholesale replacement), `artwork`, `capacity`,
+    #: `mapfile` and `screen` are NOT gameplay readiness -- they are the
+    #: project's own integrity, and they are reported immediately and in full.
+    DEFERRABLE_TOPICS = ("spawn", "characters", "routes", "periods",
+                         "collision", "doorways")
+
+    #: The same thing said in codes, for the tests and for anybody reading the
+    #: catalogue. Derived, never consulted -- `readiness` partitions on topic.
+    @property
+    def DEFERRABLE(self) -> tuple:
+        return tuple(sorted(
+            code for code, entry in diagnostics.CATALOG.items()
+            if entry["topic"] in self.DEFERRABLE_TOPICS))
+
+    def readiness(self) -> dict:
+        """Design Mode's one quiet line, and what it stands for.
+
+        COUNTS GROUPED ISSUES, NOT RAW CHECKS. "4 gameplay issues to review" is
+        four things a designer would recognise; the twelve findings underneath
+        them are still there and still reachable. Anything NOT deferrable --
+        a save failure, a corrupt project, an unsafe write -- is reported
+        separately and immediately, because those are not readiness, they are
+        the project being in trouble.
+        """
+        issues = self.issues()
+        deferred, urgent = [], []
+        for iss in issues:
+            topic = iss.get("topic")
+            (deferred if topic in self.DEFERRABLE_TOPICS
+             else urgent).append(iss)
+        errors = [i for i in deferred if i.get("severity") == "error"]
+        warnings = [i for i in deferred if i.get("severity") != "error"]
+        n = len(deferred)
+        saveable = True            # a project save has no gates, ever
+        if n:
+            summary = (f"{n} gameplay issue{'s' if n != 1 else ''} to review"
+                       f" · Project can be saved")
+        else:
+            summary = "No gameplay issues · Project can be saved"
+        return {
+            "summary": summary,
+            "count": n,
+            "errors": len(errors),
+            "warnings": len(warnings),
+            "blocking_export": bool(errors),
+            "saveable": saveable,
+            "urgent": urgent,
+            "urgent_count": len(urgent),
+            "codes": sorted({c for i in deferred
+                             for c in (i.get("codes") or [])}),
+            "note": ("Grouped issues, not raw checks. Every finding is still "
+                     "in `findings` and `issues`; nothing is dropped by being "
+                     "summarised."),
+        }
+
+    def start_status(self) -> dict:
+        """The player's starting position, said plainly and without inventing
+        a coordinate when there is none."""
+        spawn = self.doc.map.get("spawn")
+        if not spawn:
+            return {"assigned": False, "cell": None, "walkable": None,
+                    "terrain": None,
+                    "text": "Unassigned — no starting position yet",
+                    "blocks_export": True}
+        mt = (self.doc.metatile_at(*spawn)
+              if gestures.in_bounds(self.doc.width, self.doc.height, *spawn)
+              else None)
+        walkable = (validate.collision_of(mt) in validate.WALKABLE
+                    if mt else False)
+        return {"assigned": True, "cell": list(spawn),
+                "terrain": mt["name"] if mt else None,
+                "collision": mt.get("collision") if mt else None,
+                "walkable": walkable,
+                "text": (f"({spawn[0]}, {spawn[1]})"
+                         + (f" on {mt['name']}" if mt else "")
+                         + ("" if walkable else " — NOT walkable")),
+                "blocks_export": not walkable}
+
     def preview_warnings(self, cells, char=None) -> dict:
         """Would painting `char` over `cells` block something that matters?
 
@@ -1455,9 +1607,16 @@ class Session:
         grid = result["grids"].get(self.doc.name) or []
         out = []
         for r in self.route_table():
-            path = routes.path_between(self.tileset, grid,
-                                       tuple(r["from_cell"]),
-                                       tuple(r["to_cell"])) if grid else []
+            # A ROUTE WITH NO START HAS NO PATH, and that is a row with an
+            # empty path rather than an exception. The table deliberately
+            # keeps such a route so the readiness review can say why it cannot
+            # be judged; a reader that assumed both ends existed turned that
+            # into a TypeError the moment anybody cleared a start.
+            path = []
+            if grid and r.get("from_cell") and r.get("to_cell"):
+                path = routes.path_between(self.tileset, grid,
+                                           tuple(r["from_cell"]),
+                                           tuple(r["to_cell"]))
             out.append(dict(r, path=[list(c) for c in path]))
         return out
 
@@ -1795,43 +1954,128 @@ class Session:
     # ------------------------------------------------------- a new map --
 
     def map_guidance(self, width, height) -> dict:
-        """What a map of this size would cost, BEFORE it is created."""
+        """What a map of this size would cost, BEFORE it is created.
+
+        THE SAME CALCULATION THE CAPACITY PANEL USES, against this project's
+        actual usage -- so the answer says not just whether the size is legal
+        but whether it is legal HERE, and by how much.
+        """
+        led = self.ledger()
         return project_mod.size_guidance(
             width, height, self.limits,
-            self.ledger().get("bank_bytes", 8192),
-            existing_bytes=self.ledger().get("used", 0))
+            led.get("bank_bytes", 8192),
+            existing_bytes=led.get("used", 0),
+            existing_maps=len(self.maps))
+
+    def creation_options(self) -> dict:
+        """Everything the New Map dialog needs, from the project and engine.
+
+        NOTHING HERE IS WRITTEN INTO THE FRONT END. The kinds, the periods,
+        the presets, the terrain list and the tileset are the project's and the
+        engine's; a copy of any of them in the page would be a second place to
+        be wrong.
+        """
+        mts = self.tileset.get("metatiles") or []
+        return {
+            "kinds": list(project_mod.MAP_KINDS),
+            "periods": [project_mod.PERIOD_INDEPENDENT, 1, 2, 3],
+            "presets": [{"key": k, "label": lbl, "width": w, "height": h}
+                        for k, lbl, w, h in project_mod.SIZE_PRESETS],
+            "viewport": [self.limits["viewport_metatiles_x"],
+                         self.limits["viewport_metatiles_y"]],
+            "terrains": [{"name": mt["name"],
+                          "collision": mt.get("collision"),
+                          "palette": mt.get("palette", 0),
+                          "walkable": validate.collision_of(mt)
+                          in validate.WALKABLE}
+                         for mt in mts],
+            # ONE ACTIVE TILESET PER RESOURCE TREE is the engine's contract,
+            # not a Studio limitation, so the dialog shows the active one and
+            # explains rather than offering a swap that cannot work.
+            "tileset": {
+                "name": self.tileset.get("name"),
+                "metatiles": len(mts),
+                "active": True,
+                "note": ("The engine compiles exactly one active tileset per "
+                         "resource tree, so every map in a project shares "
+                         "this one. A map that needs different artwork needs "
+                         "its own project -- Studio will not substitute or "
+                         "replace shared artwork."),
+            },
+            "taken_names": sorted(self.by_name),
+            "taken_identifiers": sorted(
+                {pathlib.Path(m["_source_path"]).stem for m in self.maps}
+                | set(self.by_name)),
+            "ledger": self.ledger(),
+        }
+
+    def preview_identifier(self, display_name) -> dict:
+        """The identifier a display name would get, shown BEFORE creation."""
+        taken = ({pathlib.Path(m["_source_path"]).stem for m in self.maps}
+                 | set(self.by_name))
+        try:
+            ident = project_mod.safe_identifier(display_name, taken)
+        except project_mod.ProjectError as exc:
+            return {"ok": False, "identifier": None, "reason": str(exc)}
+        return {"ok": True, "identifier": ident,
+                "display_name": str(display_name).strip(),
+                "renamed": ident != re.sub(r"[^a-z0-9]+", "_",
+                                           str(display_name or "").lower()
+                                           ).strip("_"),
+                "collision": ident not in taken and False or ident in taken}
 
     def create_map(self, name, width, height, terrain=None,
-                   place=None, period=None, revision=None) -> dict:
+                   place=None, period=None, revision=None, kind=None,
+                   spawn=None) -> dict:
         """Add a blank map to this project and open it.
 
         NOTHING IS COPIED FROM THE DEMONSTRATION -- no characters, no
-        transitions, no story. The map is created UNSAVED, so the next project
-        save writes it; it is never promoted to the playable export by this
-        call, which writes no engine resources at all.
+        transitions, no story, no landmarks, no routes, no pins. The map is
+        created UNSAVED, so the next project save writes it; it is never
+        promoted to the playable export by this call, which writes no engine
+        resources at all.
+
+        `name` IS THE FRIENDLY NAME. The identifier the engine carries is
+        derived from it and reported back, and the friendly name is kept in
+        editor metadata so a reopen shows what the designer typed.
+
+        A FAILED CREATION LEAVES THE PROJECT COHERENT: everything that can be
+        refused is checked before a single structure is touched.
         """
         self.require_revision(revision)
-        name = str(name or "").strip()
-        if not name:
+        display = str(name or "").strip()
+        if not display:
             raise SessionError("a map needs a name")
-        if name in self.by_name:
+        if display in self.by_name:
             raise SessionError(
-                f"this project already has a map called {name!r}. Pick another "
-                f"name -- Studio will not overwrite an existing map.")
-        slug = re.sub(r"[^a-z0-9_]+", "_", name.lower()).strip("_")
-        if not slug:
+                f"this project already has a map called {display!r}. Pick "
+                f"another name -- Studio will not overwrite an existing map.")
+        taken = ({pathlib.Path(m["_source_path"]).stem for m in self.maps}
+                 | set(self.by_name))
+        try:
+            ident = project_mod.safe_identifier(display, taken)
+        except project_mod.ProjectError as exc:
+            raise SessionError(str(exc)) from exc
+
+        if period is not None and period != project_mod.PERIOD_INDEPENDENT:
+            if int(period) not in (1, 2, 3):
+                raise SessionError(
+                    f"period must be Independent, 1, 2 or 3, not {period!r}")
+        if kind is not None and kind not in project_mod.MAP_KINDS:
             raise SessionError(
-                f"{name!r} has no letters or digits in it, so there is no "
-                f"filename to give it")
-        taken = {pathlib.Path(m["_source_path"]).stem for m in self.maps}
-        if slug in taken:
-            raise SessionError(
-                f"{name!r} would be stored as {slug}.json, which is already "
-                f"taken by another map in this project")
+                f"{kind!r} is not a map kind. Studio offers: "
+                f"{', '.join(project_mod.MAP_KINDS)}")
 
         guide = self.map_guidance(width, height)
         if guide["problems"]:
-            raise SessionError("; ".join(guide["problems"]))
+            extra = ""
+            if guide["fits_empty"] and "bank" in guide["failed"]:
+                extra = (f" This size WOULD fit an empty project; it is this "
+                         f"project's {guide['existing_maps']} existing map(s), "
+                         f"using {guide['existing_bytes']} bytes, that leave "
+                         f"too little room. Make it smaller, remove a map, or "
+                         f"start a separate project.")
+            raise SessionError("; ".join(guide["problems"]) + extra)
 
         # The fill terrain must already be in the tileset, or the map would be
         # created referring to a metatile that does not exist.
@@ -1852,29 +2096,140 @@ class Session:
         # then refused by the validator the first time anyone pressed Export.
         fill = next(mt for mt in self.tileset["metatiles"]
                     if mt["name"] == terrain)
+        walkable = (validate.collision_of(fill) in validate.WALKABLE)
         record = project_mod.new_map(
-            name, width, height, terrain,
+            ident, width, height, terrain,
             tileset_name=self.tileset.get("name"),
             map_id=project_mod.next_map_id(self.maps),
             period=period, place=place,
-            palette=int(fill.get("palette", 0)))
-        path = pathlib.Path(self.read_from) / "maps" / f"{slug}.json"
+            palette=int(fill.get("palette", 0)),
+            display_name=display, kind=kind, spawn=spawn)
+        path = pathlib.Path(self.read_from) / "maps" / f"{ident}.json"
         record["_source_path"] = str(path)
         self.maps.append(record)
-        self.by_name[name] = record
-        self.docs[name] = document.MapDocument(
+        self.by_name[ident] = record
+        self.docs[ident] = document.MapDocument(
             record, self.tileset, path=str(path), history=self.history,
             unsaved=True)
-        self.open_map(name)
+        self.open_map(ident)
         self.state = "unsaved"
         self.last_message = (
-            f"created {name}: {width}x{height}, filled with {terrain}, one "
-            f"start and nothing else. It is NOT saved yet -- press Ctrl+S to "
-            f"keep it, and {guide['free_after']} bytes of map storage will be "
-            f"left.")
-        return {"ok": True, "name": name, "id": record["id"],
-                "path": str(path), "terrain": terrain, "guidance": guide,
+            f"created {display} as {ident}: {width}x{height}, filled with "
+            f"{terrain}"
+            + ("" if walkable else " (which cannot be walked on)")
+            + ", NO characters, and NO starting position yet. It is NOT saved "
+              "-- press Ctrl+S to keep it. "
+            + f"{guide['remaining']} bytes of map storage would be left.")
+        return {"ok": True, "name": ident, "display_name": display,
+                "id": record["id"], "kind": kind,
+                "period": (project_mod.PERIOD_INDEPENDENT
+                           if period in (None, project_mod.PERIOD_INDEPENDENT)
+                           else int(period)),
+                "path": str(path), "terrain": terrain,
+                "terrain_walkable": walkable,
+                "spawn": record.get("spawn"), "guidance": guide,
                 "saved": False, "message": self.last_message}
+
+    # ============================================== the starting position ==
+
+    def spawn_preview(self, at=None) -> dict:
+        """What setting the start to `at` would mean. PURE.
+
+        The square is named and judged BEFORE the click commits, for the same
+        reason a character move is: this is the one gesture whose target can be
+        refused outright, and an author is entitled to know that first.
+        """
+        current = self.doc.map.get("spawn")
+        out = {"current": list(current) if current else None,
+               "assigned": bool(current), "cell": None, "blocked": [],
+               "warnings": []}
+        if at is None:
+            return out
+        cell = [int(at[0]), int(at[1])]
+        out["cell"] = cell
+        if not gestures.in_bounds(self.doc.width, self.doc.height, *cell):
+            out["blocked"].append(
+                f"({cell[0]},{cell[1]}) is outside this "
+                f"{self.doc.width}x{self.doc.height} map")
+            return out
+        mt = self.doc.metatile_at(*cell)
+        if mt is None:
+            out["blocked"].append(
+                f"({cell[0]},{cell[1]}) does not resolve to a map tile, so "
+                f"there is nothing to stand on")
+            return out
+        out["terrain"] = mt["name"]
+        out["collision"] = mt.get("collision")
+        out["walkable"] = validate.collision_of(mt) in validate.WALKABLE
+        if not out["walkable"]:
+            out["blocked"].append(
+                f"{mt['name']} is {mt.get('collision')}, so the player would "
+                f"start inside it and be unable to move. Paint this square "
+                f"with something walkable first, or pick another.")
+        for i, n in enumerate(self.doc.map.get("npcs") or []):
+            if list(n.get("at") or []) == cell:
+                out["warnings"].append(
+                    f"{n.get('name', f'character {i}')} is standing here; the "
+                    f"player would start on top of them")
+        out["ok"] = not out["blocked"]
+        return out
+
+    def set_spawn(self, at, revision=None) -> dict:
+        """Place or move the player's starting position. ONE undoable action.
+
+        A REFUSAL CHANGES NOTHING -- the previous start, assigned or not, is
+        exactly as it was.
+        """
+        self.require_revision(revision)
+        plan = self.spawn_preview(at)
+        if plan["blocked"]:
+            raise SessionError("; ".join(plan["blocked"]))
+        cell = plan["cell"]
+        before = self.doc.map.get("spawn")
+        if before and list(before) == cell:
+            self.last_message = (f"the starting position is already at "
+                                 f"({cell[0]},{cell[1]})")
+            return {"ok": True, "changed": False, "spawn": list(cell),
+                    "message": self.last_message}
+        self.doc.set_field(
+            "spawn", list(cell), source="hand",
+            label=(f"set the starting position to ({cell[0]},{cell[1]})"
+                   if not before else
+                   f"move the starting position to ({cell[0]},{cell[1]})"))
+        self._result = None
+        self._touch()
+        self.last_message = (
+            f"the player starts at ({cell[0]},{cell[1]}) on "
+            f"{plan.get('terrain')}"
+            + (f" -- was ({before[0]},{before[1]})" if before else
+               " -- it had none before"))
+        return {"ok": True, "changed": True, "spawn": list(cell),
+                "was": list(before) if before else None,
+                "warnings": plan["warnings"], "message": self.last_message}
+
+    def clear_spawn(self, revision=None) -> dict:
+        """Unassign the starting position. NOT a coordinate -- an absence.
+
+        Clearing it is a legitimate thing to do in Design Mode: a map being
+        built may not have decided where the player arrives. It makes the
+        project unexportable, which is reported rather than prevented.
+        """
+        self.require_revision(revision)
+        before = self.doc.map.get("spawn")
+        if not before:
+            self.last_message = "there is no starting position to clear"
+            return {"ok": True, "changed": False, "spawn": None,
+                    "message": self.last_message}
+        self.doc.clear_field("spawn", source="hand",
+                             label="clear the starting position")
+        self._result = None
+        self._touch()
+        self.last_message = (
+            f"the starting position is unassigned -- it was "
+            f"({before[0]},{before[1]}). This project cannot be exported until "
+            f"one is set.")
+        return {"ok": True, "changed": True, "spawn": None,
+                "was": list(before), "message": self.last_message}
 
     # ===================================================== the characters ==
 
@@ -2212,7 +2567,12 @@ class Session:
         group = periods.period_sets(self._authored_maps()).get(place, []) \
             if place else []
         return {
-            "project": str(self.root),
+            # TWO KEYS, NOT ONE AND THEN ONE AGAIN. `project` used to be the
+            # root path here and the project STATUS further down, in the same
+            # literal -- so the path was silently discarded and the page had no
+            # way to know which project it was showing after a switch.
+            "project_root": str(self.root),
+            "project_name": pathlib.Path(self.root).name,
             "engine": self.engine.as_dict(),
             "maps": [{"name": x["name"], "id": x.get("id"),
                       "width": x["width"], "height": x["height"]}
@@ -2251,6 +2611,9 @@ class Session:
             "viewport": [self.limits["viewport_metatiles_x"],
                          self.limits["viewport_metatiles_y"]],
             "palette": self.legend_entries(),
+            # EVERYTHING ELSE THE TILESET HAS, so a blank map can gain a
+            # terrain it does not carry yet. See `available_terrain`.
+            "available_terrain": self.available_terrain(),
             # Terrain automation, and the cells the designer has fixed by
             # hand against it.
             # MAP-4-R2: which mode, what the characters layer is doing, and
@@ -2286,6 +2649,9 @@ class Session:
             # replaces the list above -- a reader, a log and the save decision
             # all still see every finding exactly as the validator wrote it.
             "issues": self.issues(),
+            # MAP-4-R3: Design Mode's single collapsed line, and the start.
+            "readiness": self.readiness(),
+            "start": self.start_status(),
             "ok": result["ok"],
             "capacity": self.capacity(),
             "ledger": {k: v for k, v in result["ledger"].items()

@@ -30,4 +30,9 @@ of `fixtures/watermill-art`.
 * `23-characters.png` — the Characters layer: every character on the map with its index, Carter marked as standing in solid terrain, and show and lock as separate controls
 * `24-move-preview.png` — hovering a new square for Carter: the terrain under it is named, and whether he could stand there
 * `25-exported.png` — THE CORRECTED EXPORT: Carter moved out of the cottage, every gate passed, the playable resources promoted -- and the status line says plainly that this is not a ROM
-* `26-new-map.png` — New / Open: live size guidance from the engine's own limits -- 8x8 is refused before the map exists, because the engine draws a whole screen at once
+* `26-new-map.png` — + NEW MAP: a friendly name with the identifier it will be stored under, the six types, the size presets and the NES screen footprint, the illustrated terrain choices, the project's one active tileset -- and the storage arithmetic reconciled before anything is created
+* `27-capacity-refusal.png` — the same dialog refusing 61x128 BEFORE the map exists: it fits the 8,192-byte bank and exceeds the 8,000-byte PER-MAP budget, and the guidance says which constraint failed and by how much
+* `28-new-project.png` — NEW PROJECT: its own workspace, its own starter artwork, and its first map created in the same act -- with nothing inherited, no characters, and no starting position
+* `29-design-quiet.png` — DESIGN MODE: four squares of water over the start and three characters, and the whole report is one collapsed line -- "gameplay issues to review · Project can be saved". No alert, no expanded list, no misleading failed-save chip
+* `30-playable-readiness.png` — PLAYABLE MODE: the same project, every finding in full, with severity, what it costs, what to do, Show on map, Learn more and the technical checks underneath
+* `31-player-start.png` — SET STARTING POSITION: the square under the pointer is named and judged before the click, the marker is a green ring, and the panel says plainly what happens when there is none

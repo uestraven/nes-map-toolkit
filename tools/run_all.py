@@ -29,17 +29,24 @@ from nesmap import engineio, export                            # noqa: E402
 #: anybody opens by hand. `review/` belongs to the Executive.
 QUALIFY = ROOT / "build" / "qualify"
 
-#: The user-facing projects this suite must leave alone. Snapshotted before the
-#: first step and verified byte-identical after the last one, pass or fail.
+#: The user-facing directories this suite must leave alone. Snapshotted before
+#: the first step and verified byte-identical after the last one, pass or fail.
+#: `review/` holds the Executive's samples; `projects/` is where work created
+#: in Studio lives, and an automated run has no business in either.
 REVIEW = ROOT / "review"
+AUTHORED = (ROOT / "review", ROOT / "projects")
 
 
 def review_projects():
-    """Every project directory under review/, whether or not it is stamped."""
-    if not REVIEW.is_dir():
-        return []
-    return sorted(p for p in REVIEW.iterdir()
-                  if p.is_dir() and (p / "maps").is_dir())
+    """Every project directory under the authored roots, stamped or not."""
+    out = []
+    for base in AUTHORED:
+        if not base.is_dir():
+            continue
+        for p in sorted(base.iterdir()):
+            if p.is_dir() and (p / "maps").is_dir():
+                out.append(p)
+    return out
 
 
 def snapshot_review():
@@ -52,16 +59,16 @@ def snapshot_review():
     """
     out = {}
     for p in review_projects():
-        out[p.name] = export.tree_hashes(p, skip=())
+        out[f"{p.parent.name}/{p.name}"] = export.tree_hashes(p, skip=())
     return out
 
 
 def verify_review(before):
     """Byte-identity, reported as a step so a change FAILS the run."""
-    print(f"\n{'=' * 74}\nreview projects: unchanged?")
+    print(f"\n{'=' * 74}\nauthored projects: unchanged?")
     after = {}
     for p in review_projects():
-        after[p.name] = export.tree_hashes(p, skip=())
+        after[f"{p.parent.name}/{p.name}"] = export.tree_hashes(p, skip=())
     problems = []
     for name in sorted(set(before) | set(after)):
         if name not in after:
@@ -80,7 +87,7 @@ def verify_review(before):
             print(f"  ok    {name}: {len(b)} file(s) byte-identical")
     for line in problems:
         print(f"  FAIL  {line}")
-    return {"label": "review projects left byte-identical",
+    return {"label": "authored projects left byte-identical",
             "returncode": 1 if problems else 0, "seconds": 0.0,
             "command": "(internal check)",
             "problems": problems,
@@ -124,7 +131,7 @@ def main() -> int:
     # rearrange the Executive's desk; this records what is on it so the last
     # step can prove nothing moved.
     before_review = snapshot_review()
-    print(f"safeguarding {len(before_review)} review project(s): "
+    print(f"safeguarding {len(before_review)} authored project(s): "
           f"{', '.join(sorted(before_review)) or '(none)'}")
 
     # EVEN IF A STEP RAISES. The safeguard below must run on the way out of
@@ -190,6 +197,8 @@ def main() -> int:
                          [py, "tests/test_map4r2.py", "--engine", engine]))
         steps.append(run("MAP-4-HQ: the capacity limits and project preservation",
                          [py, "tests/test_preserve.py", "--engine", engine]))
+        steps.append(run("MAP-4-R3: new projects, new maps and the start",
+                         [py, "tests/test_map4r3.py", "--engine", engine]))
         steps.append(run("MAP-4: regenerate the starter terrain rules",
                          [py, "tools/make_rules.py",
                           "--tileset",
@@ -298,6 +307,18 @@ def main() -> int:
                 "MAP-4-R2 check F: the moved character, in Mesen",
                 [py, "tools/run_map4r2_runtime.py", "--engine", engine]))
 
+        if a.skip_mesen or a.skip_rom:
+            print("\nSKIPPED: the MAP-4-R3 runtime check "
+                  "(--skip-mesen/--skip-rom)")
+        elif not shutil.which("docker") or not (
+                pathlib.Path.home() / ".local/cc65-2.19/bin/ca65").is_file():
+            print("\nSKIPPED: the MAP-4-R3 runtime check -- needs cc65 and "
+                  "docker")
+        else:
+            steps.append(run(
+                "MAP-4-R3 check B: the island and its chosen start, in Mesen",
+                [py, "tools/run_map4r3_runtime.py", "--engine", engine]))
+
         if a.skip_mesen:
             print("\nSKIPPED: the MAP-1 integration run (--skip-mesen)")
         elif not shutil.which("docker") or not (
@@ -350,7 +371,7 @@ def main() -> int:
                   "The session and HTTP tests above still cover the logic; what "
                   "is skipped is the front end being wired to it.")
         else:
-            steps.append(run("MAP-3/R1/MAP-4/R2: checks A-Q in a real desktop browser",
+            steps.append(run("MAP-3/R1/MAP-4/R2/R3: checks A-S in a real desktop browser",
                              [py, "tools/studio_checks.py", "--engine", engine]))
             # MEASURED, NOT FELT. Separate from the checks above because a check
             # wants a fixed scenario and a timing wants repetition, and one run

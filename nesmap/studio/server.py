@@ -41,9 +41,18 @@ import time
 import traceback
 import urllib.parse
 
-from .. import compiler, session as session_mod
+from .. import compiler, project as project_mod, session as session_mod
 
 STATIC = pathlib.Path(__file__).resolve().parent / "static"
+
+#: The repository root. Project creation is confined to approved roots under
+#: it; see `project.within_approved_root`.
+ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
+
+#: WHERE A NEW PROJECT'S STARTER RESOURCES COME FROM, chosen by the service and
+#: never by the client. A client that could name this directory could name any
+#: directory, and the answer would be a copy of it.
+STARTER_RESOURCES = ROOT / "fixtures" / "watermill-art"
 
 #: Host headers we will answer to. A request arriving with anything else is
 #: refused: the only legitimate way to reach this process is by loopback, and a
@@ -70,6 +79,21 @@ def check_id(value, what="identifier") -> str:
     return value
 
 
+#: A DISPLAY NAME a designer typed. Not an identifier: the identifier is
+#: derived from it by `project.safe_identifier`, which is the only thing that
+#: ever reaches a filename. Letters, digits, spaces and a few separators --
+#: enough for "Watermill Village" and not enough for a path.
+SAFE_DISPLAY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._'-]{0,63}$")
+
+
+def _display_name(value, what="name") -> str:
+    if not isinstance(value, str) or not SAFE_DISPLAY.match(value.strip()):
+        raise ApiError(
+            f"{what} {value!r} is not a usable name. Use letters, digits, "
+            f"spaces, and . _ - or an apostrophe, up to 64 characters.")
+    return value.strip()
+
+
 def check_cell(value, what="cell") -> list:
     if (not isinstance(value, (list, tuple)) or len(value) != 2
             or not all(isinstance(v, int) for v in value)):
@@ -87,9 +111,135 @@ class Studio:
         self.started = time.time()
         self.lock = threading.RLock()
         self.session = session_mod.Session(self.project, engine, draft_root)
+        #: The project named on the command line. Always openable, whatever
+        #: root it lives in -- the launcher is trusted and the page is not.
+        self.launch_project = self.project
+        #: WHERE NEW PROJECTS GO, as a repository root. Overridable so the
+        #: qualification suite can point it at `build/` -- an automated run
+        #: must not leave work in `projects/`, where authored work lives.
+        self.projects_root = ROOT
+        self.draft_root = draft_root
+        #: Where `--rules` and `--presets` came from, so a project opened later
+        #: in the same session gets the same automation the launcher chose.
+        #: THE PAGE NEVER NAMES A RULE FILE; a client that could would be
+        #: choosing which file the service reads.
+        self.rules_path = None
+        self.presets_path = None
         self.port = None
         #: Ordering number for answered calls. See `handle_with_state`.
         self.seq = 0
+
+    # ------------------------------------------------- whole projects --
+
+    def _bind(self, root):
+        """Point this service at `root`. The rules the LAUNCHER chose follow.
+
+        A new Session is built rather than the old one mutated: a session owns
+        its documents, its history and its undo closures, and carrying any of
+        those across a project boundary is how one project's undo ends up
+        editing another's map.
+        """
+        session = session_mod.Session(pathlib.Path(root).resolve(),
+                                      self.engine, self.draft_root)
+        if self.rules_path and pathlib.Path(self.rules_path).is_file():
+            session.load_rules(self.rules_path)
+        if self.presets_path and pathlib.Path(self.presets_path).is_file():
+            session.load_presets(self.presets_path)
+        self.session = session
+        self.project = pathlib.Path(root).resolve()
+        return session
+
+    def open_project(self, root, force=False) -> dict:
+        """Switch to another project. REFUSES over unsaved work by default.
+
+        `force` means the designer answered the question Studio asked -- it is
+        never assumed, and it is never the default, because the thing on the
+        other side of it is somebody's afternoon.
+        """
+        # THE CLIENT SENDS AN IDENTIFIER, NOT A PATH, and this is where it
+        # becomes one: the approved roots first, then the project the launcher
+        # named. A name that matches nothing is refused rather than joined onto
+        # the repository root and tried.
+        wanted = str(root)
+        found = None
+        for base in project_mod.project_roots(self.projects_root):
+            candidate = base / wanted
+            if (candidate / "maps").is_dir():
+                found = candidate
+                break
+        if found is None and wanted in (self.launch_project.name,
+                                        str(self.launch_project)):
+            found = self.launch_project
+        if found is None:
+            raise ApiError(
+                f"no project called {wanted!r} in "
+                f"{', '.join(project_mod.PROJECT_ROOTS)}, and it is not the "
+                f"project Studio was launched with")
+        root = found
+        if (root.resolve() != self.launch_project
+                and not project_mod.within_approved_root(self.projects_root,
+                                                         root)):
+            raise ApiError(
+                f"{root} is outside the approved project roots "
+                f"({', '.join(project_mod.PROJECT_ROOTS)}) and the project "
+                f"Studio was launched with. Studio opens projects from there "
+                f"and nowhere else.")
+        if not (root / "maps").is_dir():
+            raise ApiError(f"{root} is not a Studio project: it has no maps/")
+        s = self.session
+        if s.dirty and not force:
+            unsaved = sorted(d.name for d in s.edited_documents())
+            raise ApiError(
+                f"there is unsaved work in {self.project.name}: "
+                f"{', '.join(unsaved) or 'artwork or legend changes'}. Save "
+                f"the project first (Ctrl+S), or say so explicitly and Studio "
+                f"will leave it on disk as it was and open the other project "
+                f"anyway -- the edits in memory are what would be lost.")
+        was = str(self.project)
+        self._bind(root)
+        self.session.last_message = (
+            f"opened {self.session.doc.name} in {root.name}")
+        return {"ok": True, "root": str(root), "was": was,
+                "open_map": self.session.doc.name,
+                "message": self.session.last_message}
+
+    def new_project(self, name, first_map, force=False) -> dict:
+        """Create an independent project and open it.
+
+        THE ACTIVE WORKSPACE IS NOT TOUCHED UNTIL THE NEW ONE EXISTS. Creation
+        happens in a staging directory and is renamed into place; only then is
+        the session re-bound. A refusal -- a name collision, a size that will
+        not fit, a link in the way -- leaves the designer exactly where they
+        were, which is what Cancel has to mean too.
+        """
+        s = self.session
+        if s.dirty and not force:
+            unsaved = sorted(d.name for d in s.edited_documents())
+            raise ApiError(
+                f"there is unsaved work in {self.project.name}: "
+                f"{', '.join(unsaved) or 'artwork or legend changes'}. Save "
+                f"it first (Ctrl+S) -- creating a project does not touch this "
+                f"one, but Studio will not switch away from unsaved edits "
+                f"without being told to.")
+        try:
+            made = project_mod.create_project(
+                self.projects_root, name, STARTER_RESOURCES,
+                engine_limits=self.engine.limits(),
+                first_map=dict(first_map or {},
+                               bank_bytes=self.engine.bank_bytes()))
+        except project_mod.ProjectExists as exc:
+            raise ApiError(str(exc), 409) from exc
+        except project_mod.ProjectError as exc:
+            raise ApiError(str(exc)) from exc
+        self._bind(made["root"])
+        self.session.last_message = (
+            f"created {made['display_name']} with its first map "
+            f"{made['maps'][0]['display_name'] if made['maps'] else '(none)'}"
+            f" -- no characters, no starting position, nothing inherited. "
+            f"Press Ctrl+S to keep it.")
+        made["open_map"] = self.session.doc.name
+        made["message"] = self.session.last_message
+        return made
 
     def handle_with_state(self, route, body) -> tuple:
         """Handle a call and snapshot the result UNDER ONE LOCK, numbered.
@@ -128,6 +278,23 @@ class Studio:
                 return {"issues": s.issues()}
             if route == "project_status":
                 return s.project_status()
+            if route == "available_terrain":
+                return {"terrain": s.available_terrain()}
+            if route == "creation_options":
+                return s.creation_options()
+            if route == "identifier_preview":
+                return s.preview_identifier(body.get("name"))
+            if route == "projects":
+                return {"projects": project_mod.list_projects(
+                            self.projects_root),
+                        "roots": list(project_mod.PROJECT_ROOTS),
+                        "open": str(self.project),
+                        "launched_with": str(self.launch_project)}
+            if route == "readiness":
+                return s.readiness()
+            if route == "spawn_preview":
+                return s.spawn_preview(
+                    check_cell(body.get("at")) if body.get("at") else None)
             if route == "map_guidance":
                 return s.map_guidance(
                     self._span(body.get("width"), allow_zero=True) or 0,
@@ -143,20 +310,52 @@ class Studio:
                 return s.set_mode(self._mode(body.get("mode")))
             if route == "save_project":
                 return s.save_project(revision=rev)
+            if route == "new_project":
+                # THE NAME IS A FREE-TEXT DISPLAY NAME and the identifier is
+                # derived from it by the toolkit, so no client ever names a
+                # directory. The first map's fields go through the same
+                # validators as `new_map`.
+                fm = body.get("first_map") or {}
+                return self.new_project(
+                    _display_name(body.get("name")),
+                    {"name": _display_name(fm.get("name")),
+                     "width": self._span(fm.get("width")),
+                     "height": self._span(fm.get("height")),
+                     "terrain": (check_id(fm["terrain"], "terrain")
+                                 if fm.get("terrain") else None),
+                     "kind": self._enum(fm.get("kind"), "kind",
+                                        project_mod.MAP_KINDS)
+                     if fm.get("kind") else None,
+                     "period": self._period(fm.get("period"))},
+                    force=bool(body.get("force")))
+            if route == "open_project":
+                return self.open_project(
+                    check_id(body.get("project"), "project"),
+                    force=bool(body.get("force")))
+            if route == "add_legend":
+                return s.add_legend_entry(
+                    check_id(body.get("metatile"), "metatile"), revision=rev)
+            if route == "set_spawn":
+                return s.set_spawn(check_cell(body.get("at")), revision=rev)
+            if route == "clear_spawn":
+                return s.clear_spawn(revision=rev)
             if route == "new_map":
                 # The NAME is a validated identifier and the FILENAME is
                 # derived from it by the session, so no client ever names a
                 # path. The fill terrain must be a metatile this project's
                 # tileset already declares.
                 return s.create_map(
-                    check_id(body.get("name"), "map name"),
+                    _display_name(body.get("name")),
                     self._span(body.get("width")),
                     self._span(body.get("height")),
                     terrain=(check_id(body["terrain"], "terrain")
                              if body.get("terrain") else None),
                     place=(check_id(body["place"], "place")
                            if body.get("place") else None),
-                    period=self._span(body.get("period"), allow_zero=True),
+                    period=self._period(body.get("period")),
+                    kind=(self._enum(body.get("kind"), "kind",
+                                     project_mod.MAP_KINDS)
+                          if body.get("kind") else None),
                     revision=rev)
             if route == "export_playable":
                 return s.export_playable(
@@ -392,6 +591,17 @@ class Studio:
             raise ApiError(f"action must be one of "
                            f"{', '.join(cls.ACTIONS)}, not {value!r}")
         return value
+
+    @staticmethod
+    def _period(value):
+        """Independent, or 1, 2, 3. NOTHING ELSE, and no sibling maps."""
+        if value in (None, "", project_mod.PERIOD_INDEPENDENT, "Independent"):
+            return project_mod.PERIOD_INDEPENDENT
+        if isinstance(value, bool) or value not in (1, 2, 3):
+            raise ApiError(f"period must be "
+                           f"{project_mod.PERIOD_INDEPENDENT!r}, 1, 2 or 3, "
+                           f"not {value!r}")
+        return int(value)
 
     @staticmethod
     def _mode(value):

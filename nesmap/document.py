@@ -331,7 +331,7 @@ class MapDocument:
                           scope=self.name))
         return True
 
-    def set_field(self, key: str, value, source="hand") -> None:
+    def set_field(self, key: str, value, source="hand", label=None) -> None:
         """Replace one top-level authored field, reversibly.
 
         Used for spawn, init_view, transitions, npcs and `$editor`. A deep copy
@@ -350,8 +350,30 @@ class MapDocument:
             else:
                 self.map.pop(key, None)
 
-        self._commit(Edit("field", f"set {key}", do, undo, (), source,
+        self._commit(Edit("field", label or f"set {key}", do, undo, (), source,
                           scope=self.name))
+
+    def clear_field(self, key: str, source="hand", label=None) -> bool:
+        """REMOVE a top-level authored field, reversibly.
+
+        Removing is not the same as setting to `None`, and the difference
+        matters for exactly one field so far: an unassigned starting position
+        is the ABSENCE of `spawn`, not a null in its place. A null would travel
+        through every reader that tests `m.get("spawn")` identically, right up
+        to the one that writes the file -- and a `"spawn": null` in an authored
+        map is a value somebody has to decide how to read.
+        """
+        if key not in self.map:
+            return False
+        before = copy.deepcopy(self.map.get(key))
+
+        def do(): self.map.pop(key, None)
+
+        def undo(): self.map[key] = copy.deepcopy(before)
+
+        self._commit(Edit("field", label or f"clear {key}", do, undo, (),
+                          source, scope=self.name))
+        return True
 
     def set_landmark(self, lid: str, at, source="hand") -> None:
         meta = copy.deepcopy(periods.editor_meta(self.map))

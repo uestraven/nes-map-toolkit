@@ -37,6 +37,8 @@ from __future__ import annotations
 import copy
 import json
 import pathlib
+import re
+import shutil
 import time
 
 from . import engineio, export
@@ -252,8 +254,60 @@ def recents(recents_path) -> list:
 
 # ----------------------------------------------------------- new projects --
 
+#: The map kinds Studio offers. The ENGINE HAS NO FIELD FOR ANY OF THEM, so
+#: they live in editor metadata and change nothing the compiler sees. They are
+#: a way for a designer to say what a map is for, and for Studio to pick
+#: sensible defaults; they are not a runtime concept and must never become one.
+MAP_KINDS = ("interior", "village", "wilderness", "dungeon", "overworld",
+             "custom")
+
+#: Periods a map may belong to. INDEPENDENT IS THE DEFAULT and means exactly
+#: that: no sibling maps are created, no time-travel link is inferred, and
+#: nothing is written into `$editor.period` at all.
+PERIOD_INDEPENDENT = "independent"
+PERIODS = (PERIOD_INDEPENDENT, 1, 2, 3)
+
+#: Size presets, in 16x16 map tiles. The NUMBERS ARE THE OFFER, NOT A LICENCE:
+#: every one of them still goes through `size_guidance`, which may refuse a
+#: preset that does not fit the project it would be added to.
+SIZE_PRESETS = (
+    ("small_interior", "Small interior", 16, 15),
+    ("large_interior", "Large interior", 24, 20),
+    ("small_village", "Small village", 32, 24),
+    ("large_village", "Large village", 48, 40),
+    ("wilderness", "Wilderness", 64, 48),
+)
+
+
+def safe_identifier(display, taken=()) -> str:
+    """A friendly name turned into an identifier the engine can carry.
+
+    `"Watermill Village"` becomes `watermill_village`. The result is what the
+    map is CALLED in every file; the display name is kept beside it in editor
+    metadata and is what the designer sees. A collision gets a numeric suffix
+    rather than silently overwriting -- `taken` is every identifier already in
+    use, filenames included.
+    """
+    base = re.sub(r"[^a-z0-9]+", "_", str(display or "").lower()).strip("_")
+    if not base:
+        raise ProjectError(
+            f"{display!r} has no letters or digits in it, so there is no "
+            f"identifier to give it")
+    if base[0].isdigit():
+        base = f"m_{base}"
+    taken = set(taken)
+    if base not in taken:
+        return base
+    for n in range(2, 1000):
+        candidate = f"{base}_{n}"
+        if candidate not in taken:
+            return candidate
+    raise ProjectError(f"too many maps already called something like {base!r}")
+
+
 def new_map(name, width, height, terrain, tileset_name, map_id, period=None,
-            place=None, palette=0) -> dict:
+            place=None, palette=0, display_name=None, kind=None,
+            spawn=None) -> dict:
     """A blank authored map. NOTHING IS COPIED FROM A DEMONSTRATION.
 
     No characters, no transitions, no story. `npcs` is initialised to an empty
@@ -266,6 +320,15 @@ def new_map(name, width, height, terrain, tileset_name, map_id, period=None,
     expected 0-3`. A project save has no gates, so nothing said so until an
     export was attempted -- which is how it survived a whole revision. The
     caller passes the fill terrain's own palette, so a grass map gets grass's.
+
+    `spawn` DEFAULTS TO UNASSIGNED, and that is a deliberate reversal. It used
+    to be placed at (1,1) so a new map was "playable from the moment it
+    exists", which sounds generous and is a lie: (1,1) is wherever the fill
+    terrain happens to be, the designer never chose it, and on a water map it
+    is underwater. An unassigned start is represented by the ABSENCE of the
+    key -- not by a sentinel coordinate -- so nothing downstream can mistake
+    an invented position for an authored one. `SPAWN_MISSING` is already an
+    export-blocking error, which is exactly the right consequence.
     """
     if not name or not str(name).strip():
         raise ProjectError("a map needs a name")
@@ -279,22 +342,29 @@ def new_map(name, width, height, terrain, tileset_name, map_id, period=None,
         "height": int(height),
         "legend": {".": terrain},
         "rows": rows,
-        # A START IS A PLAYABLE PREREQUISITE, not a nicety. One is placed at a
-        # sensible cell so a new map is playable from the moment it exists,
-        # and the designer can move it.
-        "spawn": [min(1, width - 1), min(1, height - 1)],
         "init_view": [0, 0],
         "transitions": [],
         "npcs": [],
     }
+    if spawn is not None:
+        m["spawn"] = [int(spawn[0]), int(spawn[1])]
     meta = {}
+    if display_name and str(display_name).strip() != m["name"]:
+        meta["display_name"] = str(display_name).strip()
+    if kind:
+        if kind not in MAP_KINDS:
+            raise ProjectError(
+                f"{kind!r} is not a map kind. Studio offers: "
+                f"{', '.join(MAP_KINDS)}")
+        meta["kind"] = kind
     if place:
         meta["place"] = str(place)
-    if period is not None:
+    if period is not None and period != PERIOD_INDEPENDENT:
         meta["period"] = int(period)
     if meta:
-        meta["$note"] = ("EDITOR-ONLY METADATA. Added by Studio when this map "
-                         "was created as part of a period set.")
+        meta["$note"] = ("EDITOR-ONLY METADATA. Added by Studio. The engine "
+                         "has no field for a display name, a map kind or a "
+                         "period, and nothing here reaches the compiler.")
         m["$editor"] = meta
     return m
 
@@ -311,7 +381,8 @@ def next_map_id(maps) -> int:
     return nxt
 
 
-def size_guidance(width, height, limits, bank_bytes, existing_bytes=0) -> dict:
+def size_guidance(width, height, limits, bank_bytes, existing_bytes=0,
+                  existing_maps=0) -> dict:
     """What a map of this size will cost, before it is created.
 
     FOUR CONSTRAINTS, ALL OF THEM, AND ALL FROM THE ENGINE'S OWN CONFIGURATION.
@@ -331,6 +402,15 @@ def size_guidance(width, height, limits, bank_bytes, existing_bytes=0) -> dict:
     because it fits the 8,192-byte bank, and was then REFUSED BY THE COMPILER
     for exceeding the 8,000-byte per-map budget. The largest legal map of full
     height is 60x128, at 7,959.
+
+    THE ARITHMETIC IS RECONCILED, not summarised. A designer who is told "it
+    will not fit" and nothing else cannot tell whether to shrink the map,
+    delete another one, or start a second project -- so the answer carries the
+    new map's own cost, the map-table entry it adds, what the project already
+    uses, the projected total, and either the bytes left over or the exact
+    excess. `fits_empty` says whether the size would have been legal in an
+    empty project, which is the difference between "too big" and "too big
+    HERE".
     """
     w, h = int(width), int(height)
     from . import capacity
@@ -340,27 +420,283 @@ def size_guidance(width, height, limits, bank_bytes, existing_bytes=0) -> dict:
     w_max = int(limits.get("max_map_width_metatiles", 255))
     h_max = int(limits.get("max_map_height_metatiles", 128))
     per_map = int(limits.get("max_map_encoded_bytes", bank_bytes))
-    problems = []
+    # THE MAP TABLE'S OWN COST, from the same constant the ledger uses.
+    table = capacity.MAP_TABLE_ENTRY_BYTES
+    problems, failed = [], []
     if w < vw or h < vh:
+        failed.append("screen")
         problems.append(
             f"{w}x{h} is smaller than one screen ({vw}x{vh}); the engine draws "
             f"a whole screen at once, so a map this small cannot be shown")
     if w > w_max:
+        failed.append("width")
         problems.append(f"{w} is wider than the engine's maximum of {w_max}")
     if h > h_max:
+        failed.append("height")
         problems.append(f"{h} is taller than the engine's maximum of {h_max}")
     if encoded > per_map:
+        failed.append("per_map")
         problems.append(
             f"one map may not exceed {per_map} bytes and this one encodes to "
             f"{encoded}; the engine's per-map limit is separate from the "
             f"{bank_bytes}-byte bank, so a map can fit the cartridge and still "
             f"be refused on its own")
     free = bank_bytes - existing_bytes
-    if encoded + 2 > free:
+    cost = encoded + table
+    projected = existing_bytes + cost
+    if cost > free:
+        failed.append("bank")
         problems.append(
-            f"it needs {encoded + 2} bytes of map storage and only {free} are "
-            f"free in the bank")
-    return {"bytes": encoded, "plus_table": 2, "free_before": free,
-            "free_after": free - encoded - 2,
-            "per_map_budget": per_map, "width_max": w_max, "height_max": h_max,
-            "problems": problems, "ok": not problems}
+            f"it needs {cost} bytes of map storage ({encoded} for the map and "
+            f"{table} for its map-table entry) and only {free} are free in the "
+            f"bank")
+    # Would it have been legal on its own? The difference between a size that
+    # is wrong and a size that is merely too big for THIS project.
+    fits_empty = not [f for f in failed if f != "bank"] and cost <= bank_bytes
+    return {
+        "width": w, "height": h,
+        "bytes": encoded, "plus_table": table, "total_cost": cost,
+        "existing_bytes": existing_bytes, "existing_maps": existing_maps,
+        "projected_total": projected,
+        "bank_bytes": bank_bytes,
+        "free_before": free,
+        "free_after": free - cost,
+        "remaining": max(0, free - cost),
+        "excess": max(0, cost - free),
+        "per_map_budget": per_map, "width_max": w_max, "height_max": h_max,
+        "viewport": [vw, vh],
+        "screen_footprint": [vw, vh],
+        "screens": [round(w / vw, 2), round(h / vh, 2)],
+        "failed": failed,
+        "fits_empty": fits_empty,
+        "fits_here": not problems,
+        "problems": problems, "ok": not problems,
+    }
+
+
+# ==================================================== a project of one's own
+
+#: WHERE A NEW PROJECT MAY BE CREATED, relative to the repository. Not `build/`
+#: -- qualification wipes that and the assignment says to keep new projects out
+#: of disposable and test directories -- and not `review/`, which holds the
+#: Executive's samples and is protected by the qualification integrity check.
+#: `projects/` exists for authored work and nothing automated writes there.
+PROJECT_ROOTS = ("projects",)
+
+#: The engine dependencies a resource tree must carry to compile at all. These
+#: are COPIED into a new project (never linked), so no save it performs can
+#: reach the engine checkout or any other project.
+COMPAT_DIRS = ("sprites", "characters", "battle")
+
+#: The file that says a directory is a Studio project and who it belongs to.
+IDENTITY = "project-identity.json"
+
+
+class ProjectExists(ProjectError):
+    """The name is taken. Refused loudly rather than merged into."""
+
+
+def project_roots(repo_root) -> list:
+    return [pathlib.Path(repo_root) / r for r in PROJECT_ROOTS]
+
+
+def within_approved_root(repo_root, path) -> bool:
+    """Is `path` inside an approved local root? SYMLINKS RESOLVED FIRST.
+
+    A path that merely looks like `projects/mine` but is a link to somewhere
+    else is not inside the approved root, and resolving before comparing is the
+    whole point: this function is the boundary, not a name check.
+    """
+    path = pathlib.Path(path)
+    probe = path
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    resolved = probe.resolve() / path.relative_to(probe) if probe != path \
+        else probe.resolve()
+    for root in project_roots(repo_root):
+        try:
+            resolved.relative_to(root.resolve() if root.exists() else root)
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def create_project(repo_root, name, starter, engine_limits=None,
+                   tileset_name="starter", first_map=None) -> dict:
+    """An INDEPENDENT writable workspace, with nothing inherited but artwork.
+
+    WHAT IT GETS: the engine dependencies a resource tree needs to compile at
+    all (sprites, the character roster, battle data), a starter tileset with
+    its tile sheet, an empty `maps/`, and an identity file.
+
+    WHAT IT DOES NOT GET, stated as a list because each one was a thing the
+    first design copied by accident: no maps, no characters, no transitions,
+    no landmarks, no declared routes, no pins, no stamps, no history, no
+    project save, no export, and no `$editor` metadata of anybody else's.
+    A new project is new.
+
+    NOTHING IS LINKED. Every file is copied with its content, so a save in this
+    project cannot reach the engine checkout, the source fixtures, or another
+    project -- the same rule the review copies follow, for the same reason.
+
+    ITS FIRST MAP IS CREATED IN THE SAME ACT, and that is a decision worth
+    stating. A resource tree with no maps is not something the rest of the
+    toolkit can open -- every reader assumes a map to look at -- and the
+    alternative, making the open document nullable everywhere, trades one
+    honest constraint for a nullable in several hundred places. So the New
+    Project dialog collects the first map too, and the whole thing is built in
+    a STAGING DIRECTORY and renamed into place only when it is complete: a
+    failed creation leaves no project at all, rather than an incoherent one.
+    """
+    from . import engineio, export
+    repo_root = pathlib.Path(repo_root)
+    display = str(name or "").strip()
+    if not display:
+        raise ProjectError("a project needs a name")
+    ident = safe_identifier(display)
+    out = project_roots(repo_root)[0] / ident
+
+    if not within_approved_root(repo_root, out):
+        raise ProjectError(
+            f"{out} is outside the approved project roots "
+            f"({', '.join(PROJECT_ROOTS)})")
+    if out.exists():
+        raise ProjectExists(
+            f"{out} already exists. Pick another name -- Studio will not "
+            f"write into, merge with or replace an existing project.")
+    # A LINK WHERE THE PROJECT WOULD GO is refused rather than followed: the
+    # directory would be created somewhere else entirely.
+    if out.is_symlink() or out.parent.is_symlink():
+        raise ProjectError(
+            f"{out}: a symlink sits on that path. Studio will not create a "
+            f"project through a link, because the files would land somewhere "
+            f"else.")
+
+    starter = pathlib.Path(starter)
+    src_ts = engineio.resource_root_tileset(starter)
+    ts = engineio.load_tileset(src_ts)
+    sheet_rel = ts["tile_sheet"]
+    if not (starter / sheet_rel).exists():
+        raise ProjectError(f"{starter}: the starter tileset's tile sheet "
+                           f"{sheet_rel!r} is missing")
+
+    staging = out.parent / f".{ident}.creating"
+    if staging.exists():
+        shutil.rmtree(staging)
+    try:
+        staging.mkdir(parents=True)
+        (staging / "maps").mkdir()
+        for sub in COMPAT_DIRS:
+            if (starter / sub).exists():
+                export.materialize(starter / sub, staging / sub)
+
+        new_sheet = f"tiles/{tileset_name}.tiles"
+        (staging / "tiles").mkdir(exist_ok=True)
+        shutil.copyfile(starter / sheet_rel, staging / new_sheet)
+        (staging / "tilesets").mkdir(exist_ok=True)
+        fresh = {k: v for k, v in ts.items() if not k.startswith("_")}
+        fresh["name"] = tileset_name
+        fresh["tile_sheet"] = new_sheet
+        fresh["$comment"] = (
+            f"STARTER TILESET for the Studio project {display!r}. The artwork "
+            f"is a COPY of the toolkit's own provisional tileset "
+            f"({ts.get('name')!r} from {starter.name}); it carries no map, "
+            f"character, landmark, route or pin from anywhere. Edit it freely "
+            f"-- nothing outside this project shares it.")
+        engineio.write_text_atomic(staging / "tilesets" / f"{tileset_name}.json",
+                                   engineio.dump_json(fresh))
+
+        (staging / IDENTITY).write_text(engineio.dump_json({
+            "display_name": display,
+            "identifier": ident,
+            "created_at": _now(),
+            "created_by": "NES Map Toolkit Studio",
+            "starter_tileset": tileset_name,
+            "starter_source": str(starter),
+            "inherited": [],
+            "$note": ("This directory is an independent Studio project. No "
+                      "file in it is a symlink, so no save it performs can "
+                      "reach the engine, the source fixtures or another "
+                      "project."),
+        }))
+
+        made = []
+        if first_map:
+            spec = dict(first_map)
+            mdisplay = str(spec.pop("name", "")).strip()
+            mident = safe_identifier(mdisplay or "map_1")
+            terrain = spec.pop("terrain", None)
+            names = [mt["name"] for mt in (fresh.get("metatiles") or [])]
+            if not names:
+                raise ProjectError(
+                    "the starter tileset has no metatiles, so there is "
+                    "nothing to fill a first map with")
+            if terrain is None:
+                terrain = "grass" if "grass" in names else names[0]
+            if terrain not in names:
+                raise ProjectError(
+                    f"{terrain!r} is not a metatile in the starter tileset. "
+                    f"It has: {', '.join(sorted(names))}")
+            fill = next(mt for mt in fresh["metatiles"]
+                        if mt["name"] == terrain)
+            if engine_limits is not None:
+                guide = size_guidance(
+                    spec.get("width", 32), spec.get("height", 24),
+                    engine_limits, spec.pop("bank_bytes", 8192),
+                    existing_bytes=0, existing_maps=0)
+                if guide["problems"]:
+                    raise ProjectError("; ".join(guide["problems"]))
+            record = new_map(
+                mident, spec.get("width", 32), spec.get("height", 24),
+                terrain, tileset_name=tileset_name, map_id=0,
+                palette=int(fill.get("palette", 0)),
+                display_name=mdisplay or mident,
+                kind=spec.get("kind"), period=spec.get("period"),
+                spawn=None)
+            engineio.save_map(record, staging / "maps" / f"{mident}.json")
+            made.append({"name": mident, "display_name": mdisplay or mident,
+                         "terrain": terrain,
+                         "width": record["width"], "height": record["height"]})
+
+        leftover = [str(p.relative_to(staging)) for p in staging.rglob("*")
+                    if p.is_symlink()]
+        if leftover:
+            raise ProjectError(
+                f"the new project would contain symlinks, which is exactly "
+                f"what it must not: {leftover[:3]}")
+        staging.rename(out)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+    return {"ok": True, "root": str(out), "identifier": ident,
+            "display_name": display, "tileset": tileset_name,
+            "maps": made, "copied": list(COMPAT_DIRS) + ["tilesets", "tiles"]}
+
+
+def list_projects(repo_root) -> list:
+    """Every project in the approved roots, newest first."""
+    out = []
+    for root in project_roots(repo_root):
+        if not root.is_dir():
+            continue
+        for p in sorted(root.iterdir()):
+            if not p.is_dir() or not (p / "maps").is_dir():
+                continue
+            meta = {}
+            if (p / IDENTITY).is_file():
+                try:
+                    meta = json.loads((p / IDENTITY).read_text())
+                except ValueError:
+                    meta = {}
+            out.append({
+                "root": str(p),
+                "name": meta.get("display_name") or p.name,
+                "identifier": p.name,
+                "created_at": meta.get("created_at"),
+                "maps": len(sorted((p / "maps").glob("*.json"))),
+                "has_project_save": has_save(p),
+            })
+    out.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+    return out

@@ -1,0 +1,62 @@
+{
+  "script": "/local/home/paulcoh/workplace/nes-map-toolkit/harness/qualify_map4r3_island.lua",
+  "declared_mode": "authentic",
+  "reported_mode": "authentic",
+  "args": [
+    "MAP_ID=0",
+    "START=13,10",
+    "LAND=rrrrrrr",
+    "LAND_END=20,10",
+    "INTO_WATER=right"
+  ],
+  "exit_code": 0,
+  "exit_meaning": "all assertions passed",
+  "expected_exit": 0,
+  "ok": true,
+  "wall_clock_seconds": 1.2,
+  "timeouts": {
+    "mesen_seconds": 600,
+    "shell_seconds": 660,
+    "subprocess_seconds": 780
+  },
+  "rom": "/local/home/paulcoh/workplace/nes-map-toolkit/build/map4r3/runtime/build/map4r3-island.nes",
+  "rom_name": "m0-diagnostics",
+  "symbol_profile": "world",
+  "rom_sha256": "597c34a9d59b219b7be6b24bea56ee6776201e9a414562c00e984de4b1943ef5",
+  "emulator": "Mesen 2.1.1 (containerised, reference configuration)",
+  "evidence_class": "emulation-verified, authentic execution",
+  "meta": {
+    "mode": "authentic",
+    "frame_budget": "90000",
+    "start": "13,10",
+    "failures": "0",
+    "mode_final": "authentic",
+    "mutating_calls": "0",
+    "frames": "188",
+    "checks": "15"
+  },
+  "report_lines": [
+    "PASS island: the first scene became ready",
+    "PASS island: the new project's map is the scene the ROM boots into (got 0, want 0)",
+    "PASS island: the scene settled after the load",
+    "PASS island: the player starts on the chosen column (got 13, want 13)",
+    "PASS island: and the chosen row (got 10, want 10)",
+    "INFO started at (13,10)",
+    "INFO island: walked across the land that was drawn step 1 (r) was absorbed at (13,10); pressing again",
+    "PASS island: walked across the land that was drawn",
+    "PASS island: the drawn land is walkable",
+    "PASS island: arrived at the expected column (got 20, want 20)",
+    "PASS island: and the expected row (got 10, want 10)",
+    "PASS island: stepping into the water is REFUSED -- it was never painted over and the engine agrees",
+    "PASS island: the player did not move x (got 20, want 20)",
+    "PASS island: nor y (got 10, want 10)",
+    "PASS island: and refused again on a second press"
+  ],
+  "checks": 13,
+  "failures": [],
+  "blobs": {},
+  "transport_problems": [],
+  "nvram_seeded_sha256": null,
+  "nvram_result_sha256": "9f1dcbc35c350d6027f98be0f5c8b43b42ca52b7604459c0c42be3aa88913d47",
+  "sram_channel": null
+}

@@ -130,9 +130,13 @@ def lone_map_project(source, out, name, width, height, terrain="grass"):
     # hand-rolled it hid the same omission in `project.new_map`, so every map
     # Studio created was unexportable and this tool could not have noticed.
     fill = next(mt for mt in ts["metatiles"] if mt["name"] == terrain)
+    # A START IS PLACED HERE, and only here. A map Studio creates has none by
+    # design -- see `project.new_map` -- but this fixture exists to be put
+    # through the real compiler, and a map with no start is correctly refused.
+    # The tool chooses the coordinate because the tool is the author.
     record = project_mod.new_map(
         name, width, height, terrain, tileset_name=ts.get("name"), map_id=0,
-        palette=int(fill.get("palette", 0)))
+        palette=int(fill.get("palette", 0)), spawn=[1, 1])
     engineio.save_map(record, out / "maps" / f"{name}.json")
     return out
 

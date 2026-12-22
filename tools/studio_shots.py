@@ -208,10 +208,15 @@ def main() -> int:
         shots.append(("10-issues", "the Executive's five findings as two "
                                    "primary issues, with the preview warning "
                                    "on the status line"))
+        # DESIGN MODE KEEPS THE LIST COLLAPSED (MAP-4-R3), so the shots that
+        # photograph the issue cards open it the way a designer does.
+        C.open_issue_review(b)
+        time.sleep(0.8)
         b.screenshot(OUT / "10-issues.png")
 
         b.script("""
-          document.querySelector('#issues .issue details').open = true;
+          var d = document.querySelector('#issues .issue details');
+          if (d) d.open = true;
           return 1;
         """)
         time.sleep(0.4)
@@ -401,19 +406,126 @@ def main() -> int:
         scroll_to(b, "projectPanel")
         b.screenshot(OUT / "25-exported.png")
 
-        C.click_button(b, "btnStart")
-        b.wait_for("document.getElementById('startDialog').open", timeout=20,
-                   what="the start screen")
-        C.set_value(b, "newW", "8")
-        C.set_value(b, "newH", "8")
-        time.sleep(1.2)
+        # ---- MAP-4-R3: the two creation flows, and the two modes ---------
+        C.click_button(b, "btnNewMap")
+        b.wait_for("document.getElementById('mapDialog').open", timeout=20,
+                   what="the New Map dialog")
+        C.set_value(b, "newName", "Thorn Hollow")
+        b.script("""
+          var s = document.getElementById('newPreset');
+          s.value = 'large_interior'; s.dispatchEvent(new Event('change'));
+          var k = document.getElementById('newKind');
+          k.value = 'dungeon'; k.dispatchEvent(new Event('change'));
+          var pp = document.getElementById('newPeriod');
+          pp.value = '2'; pp.dispatchEvent(new Event('change'));
+          return 1;
+        """)
+        time.sleep(1.4)
         shots.append((
             "26-new-map",
-            "New / Open: live size guidance from the engine's own limits -- "
-            "8x8 is refused before the map exists, because the engine draws a "
-            "whole screen at once"))
+            "+ NEW MAP: a friendly name with the identifier it will be stored "
+            "under, the six types, the size presets and the NES screen "
+            "footprint, the illustrated terrain choices, the project's one "
+            "active tileset -- and the storage arithmetic reconciled before "
+            "anything is created"))
         b.screenshot(OUT / "26-new-map.png")
-        b.script("document.getElementById('startDialog').close(); return 1;")
+        b.script("""
+          var s = document.getElementById('newPreset');
+          s.value = 'custom'; s.dispatchEvent(new Event('change'));
+          return 1;
+        """)
+        C.set_value(b, "newW", "61")
+        time.sleep(0.5)
+        C.set_value(b, "newH", "128")
+        b.wait_for("document.getElementById('newGuidance').textContent"
+                   ".indexOf('WILL NOT DO') >= 0", timeout=20,
+                   what="the per-map refusal")
+        time.sleep(0.4)
+        shots.append((
+            "27-capacity-refusal",
+            "the same dialog refusing 61x128 BEFORE the map exists: it fits "
+            "the 8,192-byte bank and exceeds the 8,000-byte PER-MAP budget, "
+            "and the guidance says which constraint failed and by how much"))
+        b.screenshot(OUT / "27-capacity-refusal.png")
+        C.click_button(b, "mapDlgCancel")
+        time.sleep(0.4)
+
+        C.click_button(b, "btnNewProject")
+        b.wait_for("document.getElementById('projDialog').open", timeout=20,
+                   what="the New Project dialog")
+        C.set_value(b, "projName", "Thornbury Marsh")
+        C.set_value(b, "projMapName", "Blue Water")
+        b.script("""
+          var t = document.getElementById('projMapTerrain');
+          t.value = 'water'; t.dispatchEvent(new Event('change'));
+          return 1;
+        """)
+        time.sleep(1.2)
+        shots.append((
+            "28-new-project",
+            "NEW PROJECT: its own workspace, its own starter artwork, and its "
+            "first map created in the same act -- with nothing inherited, no "
+            "characters, and no starting position"))
+        b.screenshot(OUT / "28-new-project.png")
+        C.click_button(b, "projCancel")
+        time.sleep(0.4)
+
+        # The two diagnostic modes, on the Executive's own case.
+        C.set_tool(b, "pencil")
+        C.pick_brush(b, "~")
+        for cell in ((3, 12), (6, 10), (20, 17), (19, 6)):
+            C.click_cell(b, *cell)
+        time.sleep(1.5)
+        # COLLAPSED AGAIN. Shot 10 opened the list on purpose; this shot is
+        # about what Design Mode looks like when nobody has asked, so it has
+        # to be put back -- which is also the Hide again button working.
+        b.script("""
+          var bs = document.getElementById('readyBody')
+            .querySelectorAll('button');
+          for (var i = 0; i < bs.length; i++) {
+            if (bs[i].textContent === 'Hide again') { bs[i].click(); break; }
+          }
+          return 1;
+        """)
+        time.sleep(0.8)
+        scroll_to(b, "readiness")
+        shots.append((
+            "29-design-quiet",
+            "DESIGN MODE: four squares of water over the start and three "
+            "characters, and the whole report is one collapsed line -- "
+            "\"gameplay issues to review · Project can be saved\". No alert, "
+            "no expanded list, no misleading failed-save chip"))
+        b.screenshot(OUT / "29-design-quiet.png")
+        C.click_button(b, "modePlayable")
+        time.sleep(1.5)
+        scroll_to(b, "issues")
+        shots.append((
+            "30-playable-readiness",
+            "PLAYABLE MODE: the same project, every finding in full, with "
+            "severity, what it costs, what to do, Show on map, Learn more and "
+            "the technical checks underneath"))
+        b.screenshot(OUT / "30-playable-readiness.png")
+        C.click_button(b, "modeDesign")
+        C.click_button(b, "btnReopen")
+        try:
+            C.answer_dialog(b, yes=True, timeout=6)
+        except browser.BrowserError:
+            pass
+        b.wait_for("window.__studio.S.state.dirty.map === false", timeout=30,
+                   what="a clean reopen after the mode shots")
+
+        C.set_tool(b, "spawn")
+        gx, gy = C.cell_xy(b, 8, 16)
+        b.pointer([move(gx, gy), pause(350)])
+        time.sleep(0.6)
+        scroll_to(b, "startPanel")
+        shots.append((
+            "31-player-start",
+            "SET STARTING POSITION: the square under the pointer is named and "
+            "judged before the click, the marker is a green ring, and the "
+            "panel says plainly what happens when there is none"))
+        b.screenshot(OUT / "31-player-start.png")
+        C.set_tool(b, "pencil")
     finally:
         b.stop()
         srv.shutdown()

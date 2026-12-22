@@ -61,6 +61,8 @@ const S = {
   state: null,          // the last snapshot from the server
   seq: 0,               // and the order it was answered in, so an older
                         // answer cannot put the page back
+  reviewIssues: false,  // Design Mode keeps the issue list collapsed until
+                        // the designer opens it ON PURPOSE
   ts: null,             // the tileset snapshot
   routes: [],
   zoom: 2,
@@ -300,7 +302,24 @@ function drawOverlays() {
       }
     }
   }
-  if (o.spawn && m.spawn) markCell(m.spawn[0], m.spawn[1], '#4ec98a', 'S');
+  /* THE PLAYER'S START, drawn as a distinctive marker rather than another
+   * letter in a row of letters: this is the one square a designer hunts for.
+   * An UNASSIGNED start draws NOTHING -- a marker at a plausible-looking cell
+   * would be the invented coordinate the whole design refuses to make up. */
+  if (o.spawn && m.spawn) {
+    markCell(m.spawn[0], m.spawn[1], '#4ec98a', 'S');
+    const sp = cellPx();
+    ctx.save();
+    ctx.strokeStyle = '#4ec98a';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(m.spawn[0] * sp + 1.5, m.spawn[1] * sp + 1.5,
+                   sp - 3, sp - 3);
+    ctx.beginPath();
+    ctx.arc((m.spawn[0] + 0.5) * sp, (m.spawn[1] + 0.5) * sp,
+            Math.max(3, sp * 0.22), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
   if (o.transitions) {
     m.transitions.forEach((t) => t.at &&
       markCell(t.at[0], t.at[1], '#e0d03c', (t.to || '?')[0].toUpperCase()));
@@ -528,6 +547,7 @@ function renderAll() {
   renderInspector();
   renderCapacity();
   renderIssues();
+  renderStart();
   renderMode();
   renderProject();
   renderCharacters();
@@ -621,6 +641,40 @@ function renderPalette() {
                         .then(() => renderPalette());
       list.append(b);
     });
+
+  /* TERRAIN THIS MAP DOES NOT CARRY YET. A blank water map has one legend
+   * entry, and without this there was no way to paint anything else on it --
+   * an island of grass could not be drawn at all. Adding one is one undoable
+   * step and paints nothing. */
+  const spare = (S.state.available_terrain || [])
+    .filter((tr) => !filter || tr.metatile.toLowerCase().includes(filter)
+                    || (tr.collision || '').toLowerCase().includes(filter));
+  if (spare.length) {
+    const head = el('div', 'pal-more');
+    head.append(el('div', 'sub',
+      `${spare.length} more in this project's tileset — click to add one to `
+      + `this map`));
+    list.append(head);
+    spare.forEach((tr) => {
+      const b = el('button', 'pal-item spare');
+      b.type = 'button';
+      b.title = `add ${tr.metatile} to this map's legend and select it`;
+      const c = metatileCanvas(tr.metatile, 2);
+      const img = el('canvas');
+      img.width = c.width; img.height = c.height;
+      img.getContext('2d').drawImage(c, 0, 0);
+      b.append(img);
+      const box = el('span');
+      box.append(el('div', 'nm', `+  ${tr.metatile}`));
+      box.append(el('div', 'sub',
+        `${tr.collision}${tr.walkable ? '' : ' — not walkable'}  pal `
+        + `${tr.palette}`));
+      b.append(box);
+      b.onclick = () => api('add_legend', {metatile: tr.metatile})
+        .then((r) => { say(r.message); renderPalette(); }).catch(fail);
+      list.append(b);
+    });
+  }
 
   const prev = $('brushPreview');
   prev.innerHTML = '';
@@ -745,7 +799,27 @@ function renderIssues() {
     `${issues.length} issue(s) presented from ${findings.length} check(s)`;
 
   box.innerHTML = '';
+  renderReadiness();
+
+  /* DESIGN MODE DOES NOT EXPAND THE LIST. The collapsed summary above is the
+   * whole of it unless the designer opens Review issues, or unless something
+   * URGENT is outstanding -- a refused save, a corrupt record, an unsafe
+   * write. Those are not gameplay readiness and are never summarised away. */
+  const design = (S.state.mode === 'design');
+  const ready = S.state.readiness || {count: 0, urgent: []};
+  const urgent = new Set();
+  (ready.urgent || []).forEach((i) => (i.codes || []).forEach(
+    (c) => urgent.add(c)));
+
   if (S.refusal) box.append(refusalCard(S.refusal));
+  if (design && !S.reviewIssues) {
+    const shown = issues.filter(
+      (i) => (i.codes || []).some((c) => urgent.has(c)));
+    shown.forEach((iss) => box.append(issueCard(iss)));
+    box.hidden = !shown.length && !S.refusal;
+    return;
+  }
+  box.hidden = false;
   if (!issues.length) {
     box.append(el('p', 'none',
       errs ? '' : 'Nothing to fix — this map is ready to save.'));
@@ -755,6 +829,85 @@ function renderIssues() {
   issues.slice()
     .sort((a, b) => (order[a.severity] ?? 3) - (order[b.severity] ?? 3))
     .forEach((iss) => box.append(issueCard(iss)));
+}
+
+/* ONE LINE, COLLAPSED, AND IT STAYS COLLAPSED. No alert, no focus change, no
+ * canvas movement, and never a failed-save indicator for something that saves
+ * perfectly well. */
+function renderReadiness() {
+  const r = S.state.readiness || {summary: '—', count: 0};
+  const sum = $('readySummary');
+  sum.textContent = r.summary || '—';
+  sum.className = r.errors ? 'warn' : 'ok';
+  const body = $('readyBody');
+  body.innerHTML = '';
+  if (r.count) {
+    body.append(el('p', 'small',
+      `${r.errors} must be fixed before this can be exported, ` +
+      `${r.warnings} to look at. The project saves either way.`));
+    const b = el('button', 'primary', 'Review issues');
+    b.type = 'button';
+    b.title = 'show every issue in full, with repairs';
+    b.onclick = () => { S.reviewIssues = true; renderIssues(); };
+    body.append(b);
+    if (S.reviewIssues) {
+      const h = el('button', '', 'Hide again');
+      h.type = 'button';
+      h.onclick = () => { S.reviewIssues = false; renderIssues(); };
+      body.append(h);
+    }
+  } else {
+    body.append(el('p', 'small',
+      'Nothing outstanding for gameplay. Capacity and save state are below.'));
+  }
+  if (r.urgent_count) {
+    body.append(el('p', 'warn small',
+      `${r.urgent_count} thing(s) are NOT gameplay readiness and are shown ` +
+      `in full below.`));
+  }
+  /* IT IS NEVER REOPENED BY A REDRAW. A details element that re-expanded on
+   * every repaint would be exactly the repeated alert this replaced. */
+  $('readyBox').open = !!S.reviewIssues;
+}
+
+/* The starting position, said plainly, with no invented coordinate. */
+function renderStart() {
+  const st = (S.state && S.state.start) || {assigned: false, text: '—'};
+  const chip = $('spawnChip');
+  chip.textContent = st.assigned
+    ? `(${st.cell[0]},${st.cell[1]})` + (st.walkable ? '' : ' BLOCKED')
+    : 'unassigned';
+  chip.className = 'chip ' + (st.assigned && st.walkable ? 'saved' : 'failed');
+  chip.title = st.text || '';
+  $('btnClearSpawn').disabled = !st.assigned;
+  $('startChip').textContent = st.assigned
+    ? (st.walkable ? 'SET' : 'BLOCKED') : 'UNASSIGNED';
+  $('startChip').className = 'chip ' + (st.assigned && st.walkable
+    ? 'saved' : 'failed');
+  const box = $('startPanel');
+  box.innerHTML = '';
+  box.append(el('p', 'small', st.text || '—'));
+  if (!st.assigned) {
+    box.append(el('p', 'muted small',
+      'Nothing is chosen for you. Press S, then click a walkable square. '
+      + 'The project saves without one; it cannot be exported.'));
+  } else if (!st.walkable) {
+    box.append(el('p', 'warn small',
+      'The player would start inside that and be unable to move. Paint the '
+      + 'square walkable, or press S and move the start.'));
+  }
+  const set = el('button', st.assigned ? '' : 'primary',
+                 st.assigned ? 'Move it (S)' : 'Set Starting Position (S)');
+  set.type = 'button';
+  set.onclick = () => setTool('spawn');
+  box.append(set);
+  if (st.assigned) {
+    const clr = el('button', '', 'Clear');
+    clr.type = 'button';
+    clr.title = 'unassign it; the project still saves';
+    clr.onclick = clearSpawn;
+    box.append(clr);
+  }
 }
 
 function issueCard(iss) {
@@ -983,6 +1136,12 @@ wrap.addEventListener('pointermove', (ev) => {
            && inBounds(S.hover[0], S.hover[1])) {
     previewNpcAt(S.hover);
   }
+  /* THE SAME BARGAIN FOR THE PLAYER'S START: the square is named and judged
+   * before the click, because this is the other gesture that can be refused
+   * outright and an author should not have to click to find out. */
+  else if (S.tool === 'spawn' && inBounds(S.hover[0], S.hover[1])) {
+    previewSpawnAt(S.hover);
+  }
 });
 
 wrap.addEventListener('pointerdown', (ev) => {
@@ -1012,6 +1171,10 @@ wrap.addEventListener('pointerdown', (ev) => {
     wrap.setPointerCapture(ev.pointerId);
     sayViewDrag(S.drag);
     drawMap();
+    return;
+  }
+  if (S.tool === 'spawn') {
+    setSpawnAt([x, y]);
     return;
   }
   if (S.tool === 'eyedropper') {
@@ -1508,6 +1671,7 @@ function wire() {
                'screen', 'terrain', 'building', 'stamp'][+k - 1]);
     }
     else if (k === '0') setTool('npc');
+    else if (k === 's' && !ev.ctrlKey) setTool('spawn');
     else if (k === 'delete' || k === 'backspace') {
       if (S.tool === 'npc' && S.npc !== null) {
         ev.preventDefault();
@@ -1565,7 +1729,9 @@ function setTool(t) {
     b.classList.toggle('active', b.dataset.tool === t));
   wrap.classList.toggle('picking', t === 'eyedropper' || t === 'fill');
   wrap.classList.toggle('screenTool', t === 'screen');
-  if (!['terrain', 'building', 'stamp', 'npc'].includes(t)) clearPreview();
+  if (!['terrain', 'building', 'stamp', 'npc', 'spawn'].includes(t)) {
+    clearPreview();
+  }
   say({pencil: 'pencil: drag to paint',
        rectangle: 'rectangle: drag two corners',
        fill: 'fill: click a cell to flood from THERE',
@@ -1580,8 +1746,20 @@ function setTool(t) {
        stamp: 'stamp: click to place the saved stamp, whole or not at all.',
        npc: 'characters: click one to select it, then click a square to move '
             + 'it. Every other field stays exactly as it is. Delete removes '
-            + 'one, with its references checked first.'
+            + 'one, with its references checked first.',
+       spawn: 'player start: click a WALKABLE square to set where the player '
+              + 'arrives. The square under the pointer is named and checked '
+              + 'before you click. Ctrl+Z takes it back; Clear unassigns it.'
       }[t]);
+  /* The start marker is what this tool edits, so it comes on with the tool --
+   * the same bargain the screen tool makes. */
+  if (t === 'spawn' && !S.overlays.spawn) {
+    S.overlays.spawn = true;
+    const box = $('overlays').querySelectorAll('input')[
+      OVERLAY_DEFS.findIndex(([k]) => k === 'spawn')];
+    if (box) box.checked = true;
+    drawMap();
+  }
   /* The tool only works with its own overlay on, so turning it on is part of
    * choosing it rather than a second thing to remember. */
   if (t === 'screen' && !S.overlays.viewport) {
@@ -2135,6 +2313,10 @@ function renderProject() {
   const box = $('projectPanel');
   const chip = $('projectChip');
   box.innerHTML = '';
+  /* WHICH PROJECT, by name, at the top of its own panel. After New Project or
+   * Open, this is the only thing on screen that says where the work is
+   * going. */
+  box.append(el('p', 'small mono', projectLabel()));
 
   /* FOUR STATES, TOLD APART. Unsaved edits, a saved project, outstanding
    * export blockers and the last successful export are four different facts
@@ -2377,6 +2559,46 @@ async function previewNpcAt(cell) {
   });
 }
 
+/* ======================================= MAP-4-R3: the player's start ==== */
+
+async function previewSpawnAt(cell) {
+  return fetchPreview('spawn_preview', {at: cell}, (p) => {
+    if (p.blocked && p.blocked.length) {
+      return 'cannot start there: ' + p.blocked[0];
+    }
+    const bits = [`(${cell[0]},${cell[1]}) ${p.terrain || '?'}`,
+                  p.walkable === false ? 'NOT walkable' : 'walkable'];
+    (p.warnings || []).forEach((w) => bits.push(w));
+    return bits.join(' · ') + '. Click to start the player here.';
+  });
+}
+
+async function setSpawnAt(cell) {
+  clearPreview();
+  try {
+    const out = await api('set_spawn', {at: cell});
+    clearWarn();
+    say(out.message);
+    await reloadRoutes();
+  } catch (e) { say('refused: ' + e.message); }
+}
+
+async function clearSpawn() {
+  if (!(S.state.start || {}).assigned) {
+    say('there is no starting position to clear');
+    return;
+  }
+  if (!await ask('Unassign the starting position?',
+                 'The project still saves, and Ctrl+Z takes it back. It '
+                 + 'cannot be EXPORTED until a start is set again.')) return;
+  try {
+    const out = await api('clear_spawn', {});
+    clearWarn();
+    say(out.message);
+    await reloadRoutes();
+  } catch (e) { fail(e); }
+}
+
 async function moveNpcTo(cell) {
   if (S.npc === null) { say('select a character first'); return; }
   clearPreview();
@@ -2510,76 +2732,335 @@ function renderDeferred() {
 
 /* ------------------------------------------------------- the start screen -- */
 
-function openStart() {
-  const ts = S.ts || {metatiles: []};
-  const sel = $('newTerrain');
+/* ------------------------------------- MAP-4-R3: creating things ---------- */
+
+/* THE DIALOGS ASK THE SERVICE WHAT TO OFFER. The kinds, the periods, the size
+ * presets, the terrain list and the tileset all come from the project and the
+ * engine; a copy of any of them in this file would be a second place to be
+ * wrong -- which is exactly how the height maximum came to be a literal 128. */
+let OPTS = null;
+
+/* WHICH PROJECT IS OPEN NOW, not which one Studio was launched with. The page
+ * is told the launch path once, at load; after a switch that string is a
+ * different project's name, which is the most confusing possible label. */
+function projectLabel() {
+  return (S.state && (S.state.project_root || S.state.project_name))
+    || window.STUDIO_PROJECT;
+}
+
+async function creationOptions() {
+  OPTS = await api('creation_options', {rows: false}, {noRevision: true});
+  return OPTS;
+}
+
+function fillSelect(sel, items, selected) {
   sel.innerHTML = '';
-  ts.metatiles.filter((m) => m.collision === 'open')
-    .forEach((m) => sel.append(new Option(m.name, m.name)));
-  if (!sel.options.length) {
-    ts.metatiles.forEach((m) => sel.append(new Option(m.name, m.name)));
+  items.forEach(([value, label]) => sel.append(new Option(label, value)));
+  if (selected !== undefined) sel.value = selected;
+}
+
+function kindLabel(k) {
+  return k.charAt(0).toUpperCase() + k.slice(1);
+}
+
+function periodLabel(p) {
+  return p === 'independent' ? 'Independent (no period)'
+                             : `Period ${['', 'I', 'II', 'III'][p] || p}`;
+}
+
+/* The terrain list, with what each one MEANS for a player. An illustrated
+ * choice is not decoration here: "water" and "grass" look identical in a
+ * dropdown and behave completely differently under the player's feet. */
+function terrainOptions(o) {
+  return (o.terrains || []).map((tr) => [
+    tr.name,
+    `${tr.name} — ${tr.collision}${tr.walkable ? '' : ' (cannot be walked on)'}`,
+  ]);
+}
+
+async function openStart() {
+  await creationOptions();
+  const box = $('startProjects');
+  box.innerHTML = '';
+  let list = {projects: [], open: ''};
+  try {
+    list = await api('projects', {rows: false}, {noRevision: true});
+  } catch (e) { /* listed below as unavailable */ }
+  box.append(el('p', 'small',
+    `Open now: ${S.state.project && S.state.project.mode === 'design'
+      ? 'Design' : 'Playable'} — ${projectLabel()}`));
+  (list.projects || []).forEach((pr) => {
+    const row = el('div', 'row tight');
+    const b = el('button', '', `Open ${pr.name}`);
+    b.type = 'button';
+    b.title = `${pr.maps} map(s) in ${pr.root}`;
+    b.onclick = () => openProject(pr.identifier);
+    row.append(b);
+    row.append(el('span', 'muted small',
+      `${pr.maps} map(s)${pr.has_project_save ? ' · has unfinished work' : ''}`));
+    box.append(row);
+  });
+  if (!(list.projects || []).length) {
+    box.append(el('p', 'muted small',
+      'No projects yet. New Project makes one.'));
   }
-  const rec = el('div');
-  rec.append(el('p', 'small', `Open now: ${S.state.project.mode === 'design'
-    ? 'Design' : 'Playable'} — ${window.STUDIO_PROJECT}`));
-  rec.append(el('p', 'muted small',
-    'The Watermill maps are a DEMONSTRATION and a regression fixture. This is '
-    + 'a writable copy of them; the originals are never edited.'));
-  $('startRecents').innerHTML = '';
-  $('startRecents').append(rec);
-  updateGuidance();
+  box.append(el('p', 'muted small',
+    'The Watermill maps are a DEMONSTRATION and a regression fixture. '
+    + 'Whatever is open now is a writable copy; the originals are never '
+    + 'edited.'));
   $('startDialog').showModal();
 }
 
-/* THE GUIDANCE IS THE SERVICE'S ANSWER, not this file's arithmetic. The byte
- * formula, the screen minimum and the engine maxima are engine rules; a copy
- * of them here would be a second place to be wrong. */
+async function openProject(identifier, force) {
+  try {
+    const out = await api('open_project',
+                          {project: identifier, force: !!force},
+                          {noRevision: true});
+    $('startDialog').close();
+    S.reviewIssues = false;
+    await refresh();
+    say(out.message);
+  } catch (e) {
+    if (!force && /unsaved work/.test(e.message)) {
+      if (await ask('There is unsaved work here', e.message
+            + '\n\nOpen the other project anyway? The edits in memory would '
+            + 'be lost; what is on disk is untouched.')) {
+        return openProject(identifier, true);
+      }
+      return;
+    }
+    fail(e);
+  }
+}
+
+/* ---- New Map ------------------------------------------------------------ */
+
+async function openNewMap() {
+  const o = await creationOptions();
+  fillSelect($('newKind'), o.kinds.map((k) => [k, kindLabel(k)]), 'village');
+  fillSelect($('newPeriod'), o.periods.map((p) => [p, periodLabel(p)]),
+             'independent');
+  fillSelect($('newPreset'),
+             o.presets.map((pr) => [pr.key, `${pr.label} — ${pr.width}×${pr.height}`])
+               .concat([['custom', 'Custom — your own size']]),
+             'small_village');
+  fillSelect($('newTerrain'), terrainOptions(o),
+             (o.terrains.find((tr) => tr.name === 'grass') || {}).name
+             || (o.terrains[0] || {}).name);
+  $('newTileset').textContent =
+    `${o.tileset.name} — ${o.tileset.metatiles} map tiles (active)`;
+  $('newTilesetNote').textContent = o.tileset.note;
+  $('newName').value = '';
+  $('newIdent').textContent = '';
+  applyPreset();
+  $('mapDialog').showModal();
+  updateGuidance();
+}
+
+function applyPreset() {
+  const key = $('newPreset').value;
+  const pr = (OPTS.presets || []).find((x) => x.key === key);
+  const custom = !pr;
+  $('newW').disabled = !custom;
+  $('newH').disabled = !custom;
+  if (pr) { $('newW').value = pr.width; $('newH').value = pr.height; }
+  updateGuidance();
+}
+
+async function previewIdentifier(input, out) {
+  const name = ($(input).value || '').trim();
+  if (!name) { $(out).textContent = ''; return null; }
+  try {
+    const r = await api('identifier_preview', {name, rows: false},
+                        {noRevision: true});
+    $(out).textContent = r.identifier
+      ? `stored as ${r.identifier}.json`
+      : (r.reason || '');
+    return r;
+  } catch (e) { $(out).textContent = e.message; return null; }
+}
+
+/* THE GUIDANCE IS THE SERVICE'S ANSWER, reconciled rather than summarised: the
+ * new map's own cost, the map-table entry it adds, what the project already
+ * uses, the projected total, and either what is left or the exact excess. */
+let guidanceSeq = 0;
+
 async function updateGuidance() {
+  /* A STALE ANSWER MUST NOT OVERWRITE A NEWER ONE. Typing a width and then a
+   * height is two calls, and the first can land last -- which showed "This
+   * size is fine" for a size that had already been replaced by one that was
+   * not. The same ordering problem the snapshot has, in one field. */
+  const seq = ++guidanceSeq;
   const w = +$('newW').value || 0;
   const h = +$('newH').value || 0;
   let g;
   try {
     g = await api('map_guidance', {width: w, height: h, rows: false},
                   {noRevision: true});
-  } catch (e) { $('newGuidance').textContent = String(e.message || e); return; }
-  const lines = [
-    `${w} × ${h} squares`,
-    `map storage   ${g.bytes + g.plus_table} bytes of the ${g.free_before} `
-    + `free, leaving ${g.free_after}`,
-  ];
-  g.problems.forEach((p) => lines.push(`WILL NOT DO: ${p}`));
-  if (!g.problems.length) lines.push('This size is fine.');
-  $('newGuidance').textContent = lines.join('\n');
-}
-
-/* A NEW MAP. Blank, nothing copied from the demonstration, and UNSAVED: the
- * message says so, because a map that exists only in this session is the one
- * thing in Studio that a closed tab would lose. */
-async function createMap() {
-  const name = ($('newName').value || '').trim();
-  const w = +$('newW').value || 0;
-  const h = +$('newH').value || 0;
-  if (!/^[a-z0-9_]+$/i.test(name)) {
-    $('newGuidance').textContent =
-      'A map name uses letters, digits and underscores only -- it becomes a '
-      + 'filename.\n' + $('newGuidance').textContent;
+  } catch (e) {
+    if (seq === guidanceSeq) $('newGuidance').textContent = String(e.message || e);
     return;
   }
+  if (seq !== guidanceSeq) return;
+  const vp = g.viewport || [16, 15];
+  $('newScreens').textContent =
+    `${g.screens[0]} × ${g.screens[1]} NES screens (${vp[0]}×${vp[1]} each)`;
+  const lines = [
+    `this map            ${String(g.bytes).padStart(6)} bytes`,
+    `its map-table entry ${String(g.plus_table).padStart(6)}`,
+    `already used        ${String(g.existing_bytes).padStart(6)} ` +
+    `(${g.existing_maps} map(s))`,
+    `projected total     ${String(g.projected_total).padStart(6)} of ` +
+    `${g.bank_bytes}`,
+  ];
+  lines.push(g.ok
+    ? `remaining           ${String(g.remaining).padStart(6)} bytes free`
+    : (g.excess
+        ? `OVER BY             ${String(g.excess).padStart(6)} bytes`
+        : `remaining           ${String(g.remaining).padStart(6)} bytes free`));
+  (g.problems || []).forEach((pb) => lines.push(`WILL NOT DO: ${pb}`));
+  if (!g.problems.length) lines.push('This size is fine.');
+  else if (g.fits_empty && (g.failed || []).includes('bank')) {
+    lines.push('This size WOULD fit an empty project. It is this project\'s '
+               + 'existing maps that leave too little room — make it smaller, '
+               + 'or start a separate project.');
+  }
+  $('newGuidance').textContent = lines.join('\n');
+  $('newCreate').disabled = !g.ok;
+  return g;
+}
+
+async function createMap() {
+  const name = ($('newName').value || '').trim();
+  const warn = $('newWarn');
+  warn.hidden = true;
+  const period = $('newPeriod').value === 'independent'
+    ? 'independent' : +$('newPeriod').value;
   try {
     const r = await api('new_map', {
-      name, width: w, height: h, terrain: $('newTerrain').value || undefined,
+      name,
+      width: +$('newW').value || 0,
+      height: +$('newH').value || 0,
+      terrain: $('newTerrain').value || undefined,
+      kind: $('newKind').value || undefined,
+      period,
     }, {noRevision: true});
-    $('startDialog').close();
+    $('mapDialog').close();
     S.deferred = [];
+    S.reviewIssues = false;
     await reloadRoutes();
     say(r.message);
     if (await ask('Save this new map now?',
-                  `${r.name} exists in this session only until the project is `
-                  + `saved. Saving keeps it, with no validation and no `
-                  + `compiler, and does not touch the last playable export.`)) {
+                  `${r.display_name} exists in this session only until the `
+                  + `project is saved. Saving keeps it, with no validation `
+                  + `and no compiler, and does not touch the last playable `
+                  + `export.`)) {
       await saveProject();
     }
-  } catch (e) { $('newGuidance').textContent = String(e.message || e); }
+  } catch (e) {
+    warn.textContent = String(e.message || e);
+    warn.hidden = false;
+  }
+}
+
+/* ---- New Project -------------------------------------------------------- */
+
+async function openNewProject() {
+  const o = await creationOptions();
+  const box = $('projFirstMap');
+  box.innerHTML = '';
+  const mk = (label, node) => {
+    const row = el('div', 'row tight');
+    row.append(el('label', '', label));
+    row.append(node);
+    box.append(row);
+    return node;
+  };
+  const name = el('input');
+  name.id = 'projMapName';
+  name.size = 22;
+  name.placeholder = 'Blue Water';
+  mk('Name', name);
+  const preset = el('select');
+  preset.id = 'projMapPreset';
+  mk('Size', preset);
+  fillSelect(preset,
+             o.presets.map((pr) => [pr.key,
+                                    `${pr.label} — ${pr.width}×${pr.height}`]),
+             'small_village');
+  const terrain = el('select');
+  terrain.id = 'projMapTerrain';
+  mk('Filled with', terrain);
+  fillSelect(terrain, terrainOptions(o), 'grass');
+  const kind = el('select');
+  kind.id = 'projMapKind';
+  mk('Type', kind);
+  fillSelect(kind, o.kinds.map((k) => [k, kindLabel(k)]), 'village');
+  const per = el('select');
+  per.id = 'projMapPeriod';
+  mk('Period', per);
+  fillSelect(per, o.periods.map((pp) => [pp, periodLabel(pp)]), 'independent');
+
+  const describe = () => {
+    const pr = o.presets.find((x) => x.key === preset.value) || {};
+    const tr = (o.terrains || []).find((x) => x.name === terrain.value) || {};
+    $('projGuidance').textContent =
+      `${pr.width}×${pr.height} map tiles, filled with ${tr.name}`
+      + `${tr.walkable ? '' : ' (cannot be walked on)'}\n`
+      + `starter tileset: ${o.tileset.name}\n`
+      + 'characters: none · starting position: Unassigned';
+  };
+  preset.onchange = describe;
+  terrain.onchange = describe;
+  describe();
+  name.oninput = () => previewIdentifier('projMapName', 'projIdent');
+  $('projName').value = '';
+  $('projIdent').textContent = '';
+  $('projWarn').hidden = true;
+  $('projDialog').showModal();
+}
+
+async function createProject(force) {
+  const o = OPTS || await creationOptions();
+  const pr = o.presets.find((x) => x.key === $('projMapPreset').value) || {};
+  const warn = $('projWarn');
+  warn.hidden = true;
+  const period = $('projMapPeriod').value === 'independent'
+    ? 'independent' : +$('projMapPeriod').value;
+  try {
+    const r = await api('new_project', {
+      name: ($('projName').value || '').trim(),
+      force: !!force,
+      first_map: {
+        name: ($('projMapName').value || '').trim(),
+        width: pr.width, height: pr.height,
+        terrain: $('projMapTerrain').value || undefined,
+        kind: $('projMapKind').value || undefined,
+        period,
+      },
+    }, {noRevision: true});
+    $('projDialog').close();
+    $('startDialog').close();
+    S.reviewIssues = false;
+    await refresh();
+    say(r.message);
+    if (await ask('Save this new project now?',
+                  `${r.display_name} and its first map exist in this session `
+                  + `only until the project is saved.`)) {
+      await saveProject();
+    }
+  } catch (e) {
+    if (!force && /unsaved work/.test(e.message)) {
+      if (await ask('There is unsaved work here', e.message
+            + '\n\nCreate the new project anyway? Nothing in this one is '
+            + 'written or removed; the edits in memory would be lost.')) {
+        return createProject(true);
+      }
+      return;
+    }
+    warn.textContent = String(e.message || e);
+    warn.hidden = false;
+  }
 }
 
 function wireMap4R2() {
@@ -2595,8 +3076,31 @@ function wireMap4R2() {
   $('noticeLater').onclick = hideNotice;
   $('btnStart').onclick = openStart;
   $('startClose').onclick = () => $('startDialog').close();
+  // BOTH CREATION ACTIONS ARE ON THE MAIN TOOLBAR, and neither needs a
+  // terminal once Studio is running.
+  $('btnNewMap').onclick = openNewMap;
+  $('btnNewProject').onclick = openNewProject;
+  $('startNewMap').onclick = () => { $('startDialog').close(); openNewMap(); };
+  $('startNewProject').onclick = () => openNewProject();
   ['newW', 'newH'].forEach((id) => { $(id).oninput = updateGuidance; });
+  $('newPreset').onchange = applyPreset;
+  $('newTerrain').onchange = () => {
+    const tr = ((OPTS || {}).terrains || [])
+      .find((x) => x.name === $('newTerrain').value) || {};
+    $('newTerrainNote').textContent = tr.walkable === false
+      ? 'the player cannot stand on this — you will need somewhere walkable '
+        + 'before a starting position can be set'
+      : '';
+  };
+  $('newName').oninput = () => previewIdentifier('newName', 'newIdent');
   $('newCreate').onclick = createMap;
+  $('mapDlgClose').onclick = () => $('mapDialog').close();
+  $('mapDlgCancel').onclick = () => $('mapDialog').close();
+  $('projName').oninput = () => previewIdentifier('projName', 'projIdent');
+  $('projCreate').onclick = () => createProject(false);
+  $('projClose').onclick = () => $('projDialog').close();
+  $('projCancel').onclick = () => $('projDialog').close();
+  $('btnClearSpawn').onclick = clearSpawn;
 }
 
 /* ======================================== MAP-4: terrain, buildings, stamps ==
@@ -3378,7 +3882,10 @@ window.__studio = {
   openGuide, renderGuide, guideSearch, showPanel, collapseSide, warnAbout,
   setMode, saveProject, exportPlayable, selectNpc, moveNpcTo, removeNpcFlow,
   showNotice, hideNotice, renderDeferred, openStart, findNpcIndexAt,
-  createMap, updateGuidance,
+  createMap, updateGuidance, openNewMap, openNewProject, createProject,
+  openProject, setSpawnAt, clearSpawn, previewSpawnAt, renderStart,
+  renderReadiness, applyPreset, previewIdentifier,
+  get options() { return OPTS; },
   renderIssues, issueCard, offerProvision, previewTerrain, previewBuilding,
   footprintFrom, clearPreview,
   get preview() { return PREVIEW; },

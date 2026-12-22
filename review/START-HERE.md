@@ -67,7 +67,8 @@ are most likely to see:
 
 ```
  Map [watermill_i •▾]  Period [1: watermill_i ▾]  UNSAVED: 1 map   Design Playable
- New/Open… Undo Redo  Save project  Export playable…  Draft Reopen
+ +New Map  New Project…  Open…  Undo Redo  Save project  Export playable…
+ Player start S  (3,12)  Clear   Copy Paste Cancel
  Pencil1 Rect2 Fill3 Pick4 Select5 | Copy Paste Cancel | − + Fit 1:1 2× | ☑overlays   Artwork… Help
 
  ┌───────────────┬──────────────────────────────────┬────────────────────────┐
@@ -93,8 +94,10 @@ are most likely to see:
 * **Design / Playable** — the two modes. Design is for building; Playable is
   the readiness review. Switching changes no data and exports nothing.
 * **Save project** and **Export playable…** — two different acts, §2c.
-* **New / Open…** — a blank map of your own, a recent project, or the
-  demonstration, §2d.
+* **+ New Map** and **New Project…** — a blank map in this project, or a
+  whole new workspace of your own, §2d. **Open…** lists what already exists.
+* **Player start** (`S`) — where the player arrives. A new map has none until
+  you place it, §2d.
 * **Tools** — pencil, rectangle, fill, pick, select, **Screen** (`6`), the
   three that do more than one cell at a time — **Terrain** (`7`),
   **Building** (`8`), **Stamp** (`9`) — and **Characters** (`0`).
@@ -251,28 +254,64 @@ terrain pin; they are separate.
 
 ---
 
-## 2d. A blank map of your own
+## 2d. Five minutes: your own project, an island, and a playable export
 
-Press **New / Open…** in the toolbar.
+This is the whole of MAP-4-R3 in one go. **Nothing here needs a terminal.**
 
-The panel shows what is open now, recently opened projects, and the fields for
-a new map. **Type a width and a height and watch the guidance line**: it says
-what that map would cost in map storage, how much of the bank is free, and how
-much would be left. Try `8 × 8` — it refuses before the map exists, because the
-engine draws a whole screen at once. Try `255 × 128` — it refuses because it
-will not fit the bank.
+1. Press **New Project…** on the toolbar.
+2. Call it **Thornbury Marsh**. Underneath the name, Studio shows the folder it
+   will be stored as.
+3. Its **first map** is created at the same time. Call it **Blue Water**, leave
+   the size at *Small village — 32 × 24*, and set **Filled with** to
+   `water — water (cannot be walked on)`.
+4. Press **Create project**. You now have your own workspace: its own artwork,
+   its own export, **nothing inherited** — no Watermill maps, no characters,
+   no doorways, no landmarks, no routes.
 
-Put `north_field` in **Name**, set `32 × 24`, pick a terrain and press
-**Create**. You get exactly that: the size you asked for, filled with the
-terrain you chose, and **one start square** so it is playable from the moment
-it exists. **No characters, no doorways and no story come from the Watermill
-demonstration.**
+> The panel on the right says **Starting position: UNASSIGNED**. That is
+> deliberate. Studio will not guess where your game begins, and on a map made
+> of water there is nowhere honest to guess.
 
-It is **not saved yet** — Studio says so, and offers to save it. Creating a map
-writes nothing to the playable export.
+5. Press **Export playable…**. It is **refused**: there is no starting
+   position. Your project is untouched and so is the last good export.
+6. **Draw an island.** The brush list on the left shows only `water`, because
+   that is all this map carries — scroll to **"more in this project's tileset"**
+   underneath and click **`+ grass`**. It is added to this map and selected.
+   Now drag a patch of grass in the middle of the sea.
+7. Press **S** for **Player start**. Move the pointer over the water: the bar
+   says it is **not walkable**. Click it anyway — **refused**, with the reason,
+   and nothing changes. Now click your island: a **green ring** appears.
+8. Press **Ctrl+Z**, then **Ctrl+Y**. The start comes back and goes again.
+9. Press **Ctrl+S**. Saved — unfinished work and all.
+10. Press **Export playable…**. This time every gate passes.
 
-> The Watermill maps are a **demonstration and a regression fixture**. What you
-> have open is a writable copy; the originals are never edited.
+### A second map
+
+Press **+ New Map**. Give it a friendly name, a **type**, a **size preset**,
+a **terrain** and a **period** — *Independent* unless you say otherwise. Watch
+the storage line as you change the size: it shows this map's cost, its
+map-table entry, what the project already uses, the projected total and what
+would be left. Try a **Custom** size of `61 × 128`: it is refused **before the
+map exists**, because one map may not exceed 8,000 bytes — even though it would
+fit the 8,192-byte cartridge.
+
+---
+
+## 2e. Design Mode stays out of the way
+
+Paint water over the starting square and a character or two, and the right-hand
+panel says one thing:
+
+> ▸ **6 gameplay issues to review · Project can be saved**
+
+That is the whole report until you press **Review issues**. No alarm, no
+expanding list, no jumping canvas, and the chip does **not** claim a failed
+save — because the save works. Press **Playable** for the full readiness
+review: every finding, its severity, what to do, **Show on map** and **Learn
+more**.
+
+A genuine problem — a refused save, a corrupt project, an unsafe write — is
+never summarised away. Those appear immediately and in full.
 
 ---
 
@@ -409,9 +448,14 @@ Stated so you are not surprised:
   **no "export anyway"** for a broken route or a failed compile. Drafts exist
   instead. It *will* **save the project** in that state — unfinished work is
   still work, and the last playable export stays exactly where it was.
-* It will not overwrite a map. A new map whose name is already taken is
-  refused by name, and a size that cannot work is refused before the map
-  exists.
+* It will not overwrite a map, and it will not write into, merge with or
+  replace an existing project. A name already taken is refused by name, and a
+  size that cannot work is refused before the map exists.
+* **It will not choose where your game begins.** A new map's starting position
+  is *Unassigned* until you click a square. It saves that way and refuses to
+  export that way — it does not pick a plausible-looking corner for you.
+* It will not put a new project anywhere but `projects/`, and nothing
+  automated writes there.
 * It will not write outside your copy. Shared art reached through a shortcut
   is **copied into your project** rather than written through — writing into
   another project cannot yet be made safe to interrupt, so it is switched off.

@@ -613,7 +613,12 @@ def a_new_map_has_no_characters_and_no_story(ctx):
                                 project_mod.next_map_id(s.maps))
         eq(m["npcs"], [], "npcs is an EMPTY LIST, not missing")
         eq(m["transitions"], [], "no doorways")
-        ok("spawn" in m, "but it does have a start, so it is playable")
+        # MAP-4-R3 REVERSED THIS DELIBERATELY. A start used to be placed at
+        # (1,1) so a new map was "playable from the moment it exists", which
+        # is a lie on a water map and a coordinate the designer never chose.
+        # An unassigned start is the ABSENCE of the key, and SPAWN_MISSING --
+        # already an export-blocking error -- is the honest consequence.
+        ok("spawn" not in m, "and NO starting position is invented")
         eq(len(m["rows"]), 20, "the right height")
         eq(len(m["rows"][0]), 24, "and width")
         eq(set("".join(m["rows"])), {"."}, "filled with the chosen terrain")

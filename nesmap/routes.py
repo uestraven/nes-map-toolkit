@@ -287,6 +287,23 @@ def check_map(m: dict, ts: dict, grid, maps: list) -> list:
 
     starts_cache = {}
     for r in routes:
+        # AN UNASSIGNED START IS NOT A STALE DECLARATION. A route rooted at
+        # `spawn` on a map that has no starting position yet is the ordinary
+        # state of a map being built, and reporting it as a malformed route
+        # declaration sends the designer to the wrong place -- the route is
+        # fine, the START is missing, and `SPAWN_MISSING` beside it says so.
+        # Its own code lets the grouped diagnostics put both under one heading
+        # and point at the Set Starting Position tool.
+        if r["from"] == "spawn" and not m.get("spawn"):
+            out.append(Finding(
+                "ROUTE_START_UNASSIGNED", "error", name, None,
+                f"route {r['_index']} starts at the player's starting "
+                f"position, and this map has none yet"
+                + (f". Author's note: {r['note']}" if r.get("note") else ""),
+                {"route": r["_index"], "requirement": r["requirement"],
+                 "from_label": "spawn", "goal_label": str(r.get("to")),
+                 **({"note": r["note"]} if r.get("note") else {})}))
+            continue
         try:
             starts = starts_cache.setdefault(r["from"],
                                              resolve_from(r["from"], m, maps))
@@ -443,6 +460,23 @@ def route_table(maps: list, ts: dict, grids: dict) -> list:
         except (RouteError, periods.PeriodError):
             continue
         for r in routes:
+            # A ROUTE WITH NO START IS STILL A ROW. Dropping it silently was
+            # what the first version did, and it meant a designer who had not
+            # placed the player yet saw a SHORTER route table rather than a
+            # reason -- the readiness review has to keep showing the route, and
+            # separately show why it cannot be judged.
+            if r["from"] == "spawn" and not m.get("spawn"):
+                rows.append({
+                    "map": name, "route": r["_index"],
+                    "requirement": r["requirement"], "gate": r.get("gate"),
+                    "from": "the starting position (UNASSIGNED)",
+                    "from_cell": None,
+                    "to": str(r.get("to")), "to_cell": None,
+                    "reachable": None, "steps": None,
+                    "unassigned_start": True,
+                    "note": r.get("note"),
+                })
+                continue
             try:
                 starts = resolve_from(r["from"], m, maps)
                 goals = resolve_to(r["to"], m, marks)

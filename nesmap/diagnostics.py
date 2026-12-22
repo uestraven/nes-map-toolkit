@@ -278,19 +278,31 @@ CATALOG = {
         "The starting position is blocked",
         lambda c: (f"The player appears here when the map opens and cannot "
                    f"move: this square is {_terrain_phrase(c)}."),
-        PAINT, "collision", CELL, ("spawn", "collision", "metatile")),
+        "Paint this square with a walkable tile such as path or grass, or "
+        "press S for Set Starting Position and move the start somewhere the "
+        "player can stand.",
+        "spawn", CELL, ("spawn", "collision", "metatile", "start")),
     "SPAWN_MISSING": _E(
-        "This map has no starting position",
-        "The engine would not know where to put the player.",
-        "A starting position has to be added to the map file; Studio cannot "
-        "add one in this build. Save a Draft to keep your work.",
-        "collision", MAP, ("spawn",)),
+        "This map has no starting position yet",
+        "The engine would not know where to put the player, so this cannot "
+        "be exported as playable. It saves as a project perfectly well.",
+        "Press S for Set Starting Position and click a walkable square. "
+        "Nothing is chosen for you -- an unassigned start stays unassigned "
+        "until you place it.",
+        "spawn", MAP, ("spawn", "start", "starting position")),
     "SPAWN_OUTSIDE": _E(
         "The starting position is off the map",
         lambda c: f"{c['cell_text']} is outside this map's edges.",
-        "Move the starting position inside the map. Studio cannot move it in "
-        "this build; save a Draft to keep your work.",
-        "collision", CELL, ("spawn",)),
+        "Press S for Set Starting Position and click a square inside the map.",
+        "spawn", CELL, ("spawn", "start", "starting position")),
+    "ROUTE_START_UNASSIGNED": _E(
+        "A required path starts where the player would, and there is no "
+        "starting position yet",
+        "This path cannot be checked until the player has somewhere to start "
+        "from. The path itself is fine.",
+        "Press S for Set Starting Position and click a walkable square; the "
+        "path is re-checked as soon as you do.",
+        "spawn", MAP, ("spawn", "start", "route", "starting position")),
     "SPAWN_SHAPE": _E(
         "The starting position is not a pair of coordinates",
         "The engine cannot read it.", NOT_REPAIRABLE_HERE,

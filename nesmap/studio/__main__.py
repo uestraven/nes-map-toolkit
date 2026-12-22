@@ -145,6 +145,12 @@ def main(argv=None) -> int:
                 load(path)
             except Exception as exc:
                 print(f"  note: {what} at {path} could not be loaded: {exc}")
+        # REMEMBERED FOR THE NEXT PROJECT, because a project created or opened
+        # from the browser must get the same automation the launcher chose --
+        # and must still never be able to name a rule file itself.
+        studio.rules_path = args.rules if args.rules.is_file() else None
+        studio.presets_path = (args.buildings if args.buildings.is_file()
+                               else None)
 
     rules = studio.session.rules_summary()
     if rules.get("loaded"):

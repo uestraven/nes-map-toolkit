@@ -703,6 +703,102 @@ const GUIDE = [
   ]
 },
 {
+  id: 'projects',
+  title: 'Projects, maps, saving and exporting — which is which',
+  keys: ['project', 'new project', 'workspace', 'difference', 'what is a',
+         'create', 'export', 'save', 'confused'],
+  body: [
+    {purpose: 'Four words that sound similar and mean different things.'},
+    {h: 'A PROJECT is a workspace'},
+    {p: 'Its own artwork, its own maps, its own stamps, its own export. ' +
+        '<b>New Project…</b> makes one, with a copy of the starter artwork ' +
+        'and the engine files a project needs — and <b>nothing else</b>. No ' +
+        'maps, characters, doorways, landmarks, routes, pins or history come ' +
+        'with it. Projects live in <code>projects/</code>.'},
+    {h: 'A MAP is one place inside a project'},
+    {p: '<b>+ New Map</b> adds a blank one to the project you have open. ' +
+        'Every map in a project shares the project\'s single tileset, ' +
+        'because the engine compiles exactly one.'},
+    {h: 'SAVE PROJECT keeps your work'},
+    {p: 'Ctrl+S. Unfinished, conflicted, with no starting position — it ' +
+        'saves anyway, offline, with no compiler. This is the one you press ' +
+        'at the end of an afternoon.'},
+    {h: 'EXPORT PLAYABLE writes engine resources'},
+    {p: 'It validates and compiles, and refuses if anything would not work. ' +
+        'A refused export changes nothing: not your project, not the last ' +
+        'good export. It does <b>not</b> build a ROM — that is a separate ' +
+        'step in the engine\'s own Makefile.'},
+    {undo: 'Creating a project or a map cannot be undone with Ctrl+Z; ' +
+           'nothing is written until you save, so closing without saving ' +
+           'leaves things as they were.'}
+  ]
+},
+{
+  id: 'spawn',
+  title: 'The starting position — where the player arrives',
+  keys: ['start', 'starting position', 'spawn', 'player', 'arrive',
+         'unassigned', 'where does the player', 'begin', 's key'],
+  tool: 'spawn',
+  body: [
+    {purpose: 'The one square the player is standing on when the map opens.'},
+    {h: 'A new map has none, on purpose'},
+    {p: 'It reads <b>Unassigned</b>, and nothing is chosen for you. Studio ' +
+        'used to drop one at the top-left corner, which sounds helpful and ' +
+        'is a lie: on a water map that is underwater, and the designer never ' +
+        'picked it. An unassigned start saves perfectly well and <b>stops an ' +
+        'export</b>, which is the honest consequence.'},
+    {steps: [
+      'Press <b>S</b>, or <b>Set Starting Position</b> in the panel.',
+      'Move the pointer over the map. The square under it is <b>named</b> ' +
+      'and says whether the player could stand there, <i>before</i> you click.',
+      'Click a <b>walkable</b> square. The marker is a green ring.',
+      'Press <b>S</b> again and click elsewhere to move it. <b>Clear</b> ' +
+      'unassigns it again.'
+    ]},
+    {example: 'On a water map, clicking the water is refused and says why: ' +
+              'the player would start inside it and be unable to move. ' +
+              'Nothing changes — the previous start, assigned or not, is ' +
+              'exactly as it was. Paint an island first, then place the start ' +
+              'on the grass.'},
+    {h: 'What it does NOT do'},
+    {p: 'It never erases a character, alters terrain, moves a landmark or ' +
+        'rewrites a route. Paths that depend on where the player starts are ' +
+        're-checked after every change, and a path that is broken for its ' +
+        'own reasons stays broken and stays visible.'},
+    {undo: '<b>Ctrl+Z</b> — setting, moving and clearing the start are each ' +
+           'one step.'}
+  ]
+},
+{
+  id: 'modes-quiet',
+  title: 'Why Design Mode is quiet',
+  keys: ['quiet', 'design mode', 'summary', 'collapsed', 'issues', 'noise',
+         'review issues', 'gameplay issues'],
+  body: [
+    {purpose: 'Building a map means it is unfinished. Unfinished is not an ' +
+              'emergency.'},
+    {h: 'One line, collapsed'},
+    {p: 'Design Mode shows something like <i>"4 gameplay issues to review · ' +
+        'Project can be saved"</i> and leaves it alone. It counts <b>grouped ' +
+        'issues</b>, not raw checks, and it never expands by itself, moves ' +
+        'the canvas, steals focus or pretends a save failed.'},
+    {p: 'Press <b>Review issues</b> to open the full list whenever you want ' +
+        'it. <b>Nothing is dropped by being summarised</b> — every finding is ' +
+        'still there, errors and warnings are still told apart, and the ' +
+        'export still enforces every one of them.'},
+    {h: 'What is never quiet'},
+    {p: 'A save that actually failed, a corrupt project record, an unsafe ' +
+        'write, a recovery problem. Those are not gameplay readiness — they ' +
+        'are the project being in trouble, and they are reported ' +
+        'immediately and in full.'},
+    {h: 'Playable Mode is the readiness review'},
+    {p: 'The same project, with every finding, its severity, what to do ' +
+        'about it, <b>Show on map</b>, <b>Learn more</b> and the technical ' +
+        'checks underneath. Switching modes changes no data, no period, no ' +
+        'zoom, no selection and no undo history.'}
+  ]
+},
+{
   id: 'newmap',
   title: 'Starting a new map',
   keys: ['new', 'new map', 'create', 'blank', 'start screen', 'open', 'recent',
@@ -834,13 +930,13 @@ const GUIDE = [
       ['P', 'pin or release the cell under the cursor'],
       ['0', 'characters: select, move, add, remove'],
       ['Delete', 'remove the selected character (references checked first)'],
+      ['S', "player start: click a walkable square to set where the player arrives"],
       ['Ctrl+S', 'save the project -- conflicts and all'],
       ['drag', 'paint (one change per drag)'],
       ['right-click', 'pick up the terrain under the cursor'],
       ['Ctrl+Z / Ctrl+Y', 'undo / redo'],
       ['Ctrl+C / Ctrl+V', 'copy selection / paste with a preview'],
       ['Escape', 'cancel a preview or a selection'],
-      ['Ctrl+S', 'save'],
       ['Ctrl+wheel', 'zoom at the pointer'],
       ['F', 'fit the whole map'],
       ['N', 'native scale (one screen pixel per NES pixel)'],

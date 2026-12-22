@@ -119,8 +119,20 @@ class Studio:
         # `python3 -m nesmap.studio` does it -- never by the page.
         if rules and pathlib.Path(rules).is_file():
             self.studio.session.load_rules(rules)
+            self.studio.rules_path = rules
         if presets and pathlib.Path(presets).is_file():
             self.studio.session.load_presets(presets)
+            self.studio.presets_path = presets
+        # NEW PROJECTS GO UNDER build/, NOT projects/. A qualification run
+        # must not leave authored work where authored work lives; run_all.py
+        # verifies both directories are byte-identical after every run.
+        # CLEARED EVERY RUN. It is disposable by construction, and a project
+        # left behind by the last run would collide with this one by name --
+        # which is correct behaviour and a useless way to fail a check.
+        self.studio.projects_root = WORK / "newprojects"
+        shutil.rmtree(self.studio.projects_root, ignore_errors=True)
+        (self.studio.projects_root / "projects").mkdir(parents=True,
+                                                       exist_ok=True)
         self.thread = threading.Thread(target=self.srv.serve_forever,
                                        daemon=True)
 
@@ -207,7 +219,8 @@ def pick_brush(b, char):
     """Click the palette entry for `char` -- a real click on a real button."""
     r = b.script("""
       var want = arguments[0];
-      var items = document.querySelectorAll('#paletteList .pal-item');
+      var items = document.querySelectorAll(
+          '#paletteList .pal-item:not(.spare)');
       for (var i = 0; i < items.length; i++) {
         if (items[i].querySelector('.nm').textContent.indexOf("'" + want + "'") === 0) {
           var q = items[i].getBoundingClientRect();
@@ -223,6 +236,65 @@ def pick_brush(b, char):
     b.pointer([move(r["x"], r["y"]), down(), pause(30), up()])
     b.wait_for(f"window.__studio.S.state.brush === {json.dumps(char)}",
                what=f"brush {char}")
+
+
+def open_issue_review(b):
+    """Open the full issue list the way a designer does.
+
+    MAP-4-R3 made Design Mode quiet: the grouped issues are behind one
+    collapsed line and a `Review issues` button. Checks that read the cards
+    have to press it -- which is also worth exercising, since it is the route
+    the designer takes.
+    """
+    if not b.script("document.getElementById('issues').hidden"):
+        return
+    b.script("""
+      var bs = document.getElementById('readyBody').querySelectorAll('button');
+      for (var i = 0; i < bs.length; i++) {
+        if (bs[i].textContent === 'Review issues') { bs[i].click(); return 1; }
+      }
+      return 0;
+    """)
+    b.wait_for("document.getElementById('issues').hidden === false",
+               timeout=15, what="the full issue list")
+
+
+def pick_brush_named(b, metatile):
+    """Select a terrain BY NAME, adding it to the map's legend if needed.
+
+    A blank map carries one legend entry, so "paint grass on a water map"
+    means "add grass, then paint" -- which is exactly what a designer does.
+    """
+    have = b.script("""
+      var want = arguments[0];
+      var m = window.__studio.S.state.map;
+      for (var ch in m.legend) if (m.legend[ch] === want) return ch;
+      return null;
+    """, [metatile])
+    if have:
+        pick_brush(b, have)
+        return have
+    r = b.script("""
+      var want = arguments[0];
+      var items = document.querySelectorAll('#paletteList .pal-item.spare');
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].querySelector('.nm').textContent.indexOf(want) >= 0) {
+          items[i].scrollIntoView({block: 'center'});
+          var q = items[i].getBoundingClientRect();
+          return {x: q.left + q.width / 2, y: q.top + q.height / 2};
+        }
+      }
+      return null;
+    """, [metatile])
+    if not r:
+        raise AssertionError(f"no palette entry, spare or otherwise, for "
+                             f"{metatile!r}")
+    b.pointer([move(r["x"], r["y"]), down(), pause(30), up()])
+    b.wait_for(f"""
+      var m = window.__studio.S.state.map;
+      return m.legend[window.__studio.S.state.brush] === {json.dumps(metatile)};
+    """, timeout=20, what=f"{metatile} added and selected")
+    return b.script("window.__studio.S.state.brush")
 
 
 def click_button(b, element_id):
@@ -389,7 +461,10 @@ def check_a_startup(rep, b, url, studio, log):
                   px["grass"]["rgb"][1] > px["grass"]["rgb"][2] + 30,
                   json.dumps(px["grass"]))
 
-    listed = b.script("document.querySelectorAll('#paletteList .pal-item')"
+    # `.spare` entries are terrain the project HAS and the map does not --
+    # offers, not legend entries. MAP-4-R3 added them below the palette.
+    listed = b.script("document.querySelectorAll("
+                      "'#paletteList .pal-item:not(.spare)')"
                       ".length")
     rep.eq("the palette lists the map's legend", listed, len(st["palette"]))
     rep.check("capacity is shown with the engine's real cap",
@@ -1555,7 +1630,9 @@ def check_i_issues(rep, b, project):
               "character" in warn and "(6,10)" in warn, warn)
     time.sleep(0.8)
 
-    # Two primary issues, five checks.
+    # Two primary issues, five checks. THE LIST IS OPENED FIRST, because
+    # Design Mode keeps it collapsed -- see `open_issue_review`.
+    open_issue_review(b)
     blk = blocking(b)
     rep.eq("two primary issues", len(blk), 2,
            json.dumps([i["headline"] for i in blk]))
@@ -1636,8 +1713,15 @@ def check_i_issues(rep, b, project):
     press_issue_button(b, 0, "Learn more")
     rep.eq("Learn more opened the guide", b.script("window.__studio.S.panel"),
            "guide")
+    # MAP-4-R3 RETARGETED THIS. A blocked start used to point at the
+    # collision page, which explains what solid terrain is; it now points at
+    # the Set Starting Position page, which explains what to DO about it.
     rep.eq("on the page for this kind of problem",
-           b.script("window.__studio.S.guideTopic"), "collision")
+           b.script("window.__studio.S.guideTopic"), "spawn")
+    rep.check("and that page names the tool that fixes it",
+              "Set Starting Position" in b.script(
+                  "document.getElementById('panelGuide').textContent"),
+              b.script("document.getElementById('panelGuide').textContent")[:200])
     rep.check("and the map is still beside it", visible(b, 3, 12))
     showPanelWork(b)
 
@@ -2875,132 +2959,447 @@ def check_p_characters(rep, b, project):
 
 
 def check_q_start(rep, b, project):
-    """MAP-4-R2 section 4: a clean starting point that is actually wired."""
-    rep.section("Q", "A clean starting point")
+    """MAP-4-R3 sections 2 and 3: both creation actions, and the New Map
+    dialog's every control."""
+    rep.section("Q", "Creating a map")
     before = export.tree_hashes(project)
 
-    click_button(b, "btnStart")
-    b.wait_for("document.getElementById('startDialog').open", timeout=10,
-               what="the start screen")
-    rep.check("the start screen opens from a toolbar button", True)
-    rep.check("it says the Watermill maps are a demonstration",
-              "demonstration" in b.script(
-                  "document.getElementById('startRecents').textContent"
-                  ".toLowerCase()"),
-              b.script("document.getElementById('startRecents').textContent"))
-    rep.check("the fill list is offered from this project's own metatiles",
-              b.script("document.getElementById('newTerrain').options.length")
-              > 0)
+    # BOTH ACTIONS ON THE MAIN TOOLBAR. Neither needs a terminal.
+    for ident, label in (("btnNewMap", "+ New Map"),
+                         ("btnNewProject", "New Project")):
+        rep.check(f"{label} is on the main toolbar",
+                  b.script(f"!!document.getElementById('{ident}')"
+                           f" && !document.getElementById('{ident}').hidden"))
+    rep.check("and both are reachable without the Open dialog",
+              b.script("document.getElementById('btnNewMap')"
+                       ".closest('dialog') === null"))
 
-    # THE GUIDANCE IS LIVE AND IT IS THE SERVICE'S, not the page's arithmetic.
-    set_value(b, "newW", "8")
-    set_value(b, "newH", "8")
-    b.wait_for("document.getElementById('newGuidance').textContent"
-               ".indexOf('WILL NOT DO') >= 0", timeout=10,
-               what="guidance on a map smaller than a screen")
-    g = b.script("document.getElementById('newGuidance').textContent")
-    rep.check("a map smaller than one screen is called out before it exists",
-              "one screen" in g, g)
-    set_value(b, "newW", "32")
-    set_value(b, "newH", "24")
-    b.wait_for("document.getElementById('newGuidance').textContent"
-               ".indexOf('This size is fine') >= 0", timeout=10,
-               what="guidance on a size that fits")
-    g = b.script("document.getElementById('newGuidance').textContent")
-    rep.check("a size that fits says what it costs and what is left",
-              "bytes of the" in g and "leaving" in g, g)
-    b.screenshot(SHOTS / "Q-start.png")
+    click_button(b, "btnNewMap")
+    b.wait_for("document.getElementById('mapDialog').open", timeout=15,
+               what="the New Map dialog")
+    time.sleep(0.8)
 
-    # CREATE IT. For real, from the browser.
+    # ---- every control section 3 asks for ---------------------------
+    opts = b.script("return window.__studio.options;")
+    rep.eq("the six map types are offered", len(opts["kinds"]), 6,
+           json.dumps(opts["kinds"]))
+    rep.check("including custom", "custom" in opts["kinds"])
+    rep.eq("Independent and three periods", opts["periods"],
+           ["independent", 1, 2, 3])
+    rep.eq("Period defaults to Independent",
+           b.script("document.getElementById('newPeriod').value"),
+           "independent")
+    presets = b.script("""
+      return Array.prototype.map.call(
+        document.getElementById('newPreset').options,
+        function (o) { return o.textContent; });
+    """)
+    for want in ("16×15", "24×20", "32×24", "48×40", "64×48", "Custom"):
+        rep.check(f"the {want} preset is offered",
+                  any(want in p for p in presets), json.dumps(presets))
+    rep.check("the NES screen footprint is shown",
+              "NES screens" in b.script(
+                  "document.getElementById('newScreens').textContent"),
+              b.script("document.getElementById('newScreens').textContent"))
+    terr = b.script("""
+      return Array.prototype.map.call(
+        document.getElementById('newTerrain').options,
+        function (o) { return o.textContent; });
+    """)
+    rep.check("the terrain choices say what each one MEANS",
+              any("cannot be walked on" in x for x in terr)
+              and any("open" in x for x in terr), json.dumps(terr[:4]))
+    rep.check("including a non-walkable one, which is allowed",
+              any(x.startswith("water") for x in terr), json.dumps(terr))
+    rep.check("the active tileset is named",
+              "watermill" in b.script(
+                  "document.getElementById('newTileset').textContent"))
+    note = b.script("document.getElementById('newTilesetNote').textContent")
+    rep.check("with the single-tileset contract explained",
+              "one active tileset" in note, note[:160])
+    rep.check("and the way out named, rather than a silent substitution",
+              "own project" in note and "not substitute" in note, note[:200])
+    rep.check("characters start at none and the start is Unassigned",
+              "Unassigned" in b.script(
+                  "document.getElementById('mapDialog').textContent"))
+
+    # ---- the friendly name, and the identifier shown BEFORE creation --
+    set_value(b, "newName", "Watermill Village")
+    b.wait_for("document.getElementById('newIdent').textContent"
+               ".indexOf('watermill_village') >= 0", timeout=15,
+               what="the derived identifier")
+    rep.check("a friendly name shows its safe identifier before creation",
+              "watermill_village" in b.script(
+                  "document.getElementById('newIdent').textContent"))
+
+    # ---- capacity, RECONCILED ----------------------------------------
+    b.script("""
+      var s = document.getElementById('newPreset');
+      s.value = 'small_village'; s.dispatchEvent(new Event('change'));
+      return 1;
+    """)
+    b.wait_for("document.getElementById('newGuidance').textContent"
+               ".indexOf('projected total') >= 0", timeout=15,
+               what="reconciled capacity")
+    g = b.script("document.getElementById('newGuidance').textContent")
+    for want in ("this map", "map-table entry", "already used",
+                 "projected total", "remaining"):
+        rep.check(f"the guidance states {want!r}", want in g, g)
+    rep.check("and says the size is fine", "This size is fine" in g, g)
+
+    # A preset that fits an empty project and not this one.
+    b.script("""
+      var s = document.getElementById('newPreset');
+      s.value = 'wilderness'; s.dispatchEvent(new Event('change'));
+      return 1;
+    """)
+    time.sleep(1.2)
+    g2 = b.script("document.getElementById('newGuidance').textContent")
+    if "WILL NOT DO" in g2:
+        rep.check("a preset too big for THIS project explains why",
+                  "WOULD fit an empty project" in g2, g2)
+        rep.check("and Create is disabled",
+                  b.script("document.getElementById('newCreate').disabled"))
+    else:
+        rep.check("the wilderness preset fits this project and says so",
+                  "This size is fine" in g2, g2)
+
+    # A custom size past the per-map budget: HQ-001, in the dialog.
+    b.script("""
+      var s = document.getElementById('newPreset');
+      s.value = 'custom'; s.dispatchEvent(new Event('change'));
+      return 1;
+    """)
+    set_value(b, "newW", "61")
+    set_value(b, "newH", "128")
+    b.wait_for("document.getElementById('newGuidance').textContent"
+               ".indexOf('WILL NOT DO') >= 0", timeout=15,
+               what="the per-map refusal")
+    g3 = b.script("document.getElementById('newGuidance').textContent")
+    rep.check("61x128 is refused by the PER-MAP budget, not the bank",
+              "one map may not exceed" in g3, g3)
+    rep.check("and Create is disabled for it",
+              b.script("document.getElementById('newCreate').disabled"))
+    b.screenshot(SHOTS / "Q-new-map.png")
+
+    # ---- create it ----------------------------------------------------
     maps_before = b.script("window.__studio.S.state.maps.length")
-    set_value(b, "newName", "north_field")
+    b.script("""
+      var s = document.getElementById('newPreset');
+      s.value = 'large_interior'; s.dispatchEvent(new Event('change'));
+      var k = document.getElementById('newKind');
+      k.value = 'dungeon'; k.dispatchEvent(new Event('change'));
+      var pp = document.getElementById('newPeriod');
+      pp.value = '2'; pp.dispatchEvent(new Event('change'));
+      return 1;
+    """)
+    time.sleep(1.0)
+    set_value(b, "newName", "Thorn Hollow")
+    time.sleep(0.8)
     click_button(b, "newCreate")
-    b.wait_for("document.getElementById('askDialog').open", timeout=20,
+    b.wait_for("document.getElementById('askDialog').open", timeout=25,
                what="the offer to save the new map")
     title, body = answer_dialog(b, yes=False)
     rep.check("creating a map offers to save it and says why",
               "save" in title.lower() and "until the project is saved" in body,
-              f"{title} / {body[:200]}")
-    rep.eq("the new map is open", b.script(
-        "window.__studio.S.state.map.name"), "north_field")
-    rep.eq("the project now has one more map", b.script(
-        "window.__studio.S.state.maps.length"), maps_before + 1)
-    rep.eq("it is the size that was asked for",
+              f"{title} / {body[:160]}")
+    rep.eq("the new map is open",
+           b.script("window.__studio.S.state.map.name"), "thorn_hollow")
+    rep.eq("one more map", b.script("window.__studio.S.state.maps.length"),
+           maps_before + 1)
+    rep.eq("the size asked for",
            [b.script("window.__studio.S.state.map.width"),
-            b.script("window.__studio.S.state.map.height")], [32, 24])
-    rep.eq("with NO characters copied from the demonstration",
+            b.script("window.__studio.S.state.map.height")], [24, 20])
+    rep.eq("with NO characters",
            len(b.script("window.__studio.S.state.characters.npcs")), 0)
-    rep.eq("and no doorways", len(b.script(
-        "window.__studio.S.state.map.transitions || []")), 0)
-    rep.check("it does have a start, so it is playable",
-              bool(b.script("window.__studio.S.state.map.spawn")))
+    rep.eq("and NO starting position",
+           b.script("window.__studio.S.state.map.spawn"), None)
+    rep.check("the panel says it is unassigned",
+              "unassigned" in b.script(
+                  "document.getElementById('spawnChip').textContent").lower())
     rep.check("the project on disk is untouched by creating it",
               export.tree_hashes(project) == before)
-    rep.check("Studio says plainly that it is not saved yet",
-              "not saved" in b.script(
-                  "document.getElementById('message').textContent").lower(),
-              b.script("document.getElementById('message').textContent"))
-    b.screenshot(SHOTS / "Q-new-map.png")
 
-    # Now keep it, and prove it comes back.
-    click_button(b, "btnSave")
-    try:
-        answer_dialog(b, yes=True, timeout=6)
-    except browser.BrowserError:
-        pass
-    b.wait_for("window.__studio.S.state.project.project_saved === true",
-               timeout=30, what="the project save")
-    saved = (project / ".nesmap-studio" / "project" / "maps"
-             / "north_field.json")
-    rep.check("the new map is in the PROJECT save, not the export",
-              saved.is_file(), str(saved))
-    rep.check("and still not in the live export",
-              not (project / "maps" / "north_field.json").exists())
-
-    # A name that is already taken is refused, and refuses nothing else.
-    click_button(b, "btnStart")
-    b.wait_for("document.getElementById('startDialog').open", timeout=10,
-               what="the start screen again")
-    set_value(b, "newName", "north_field")
-    set_value(b, "newW", "32")
-    set_value(b, "newH", "24")
+    # ---- a duplicate name, and a cancel --------------------------------
+    click_button(b, "btnNewMap")
+    b.wait_for("document.getElementById('mapDialog').open", timeout=15,
+               what="the dialog again")
+    set_value(b, "newName", "watermill_i")
+    time.sleep(0.8)
     click_button(b, "newCreate")
-    b.wait_for("document.getElementById('newGuidance').textContent"
-               ".indexOf('already has a map') >= 0", timeout=15,
-               what="the duplicate-name refusal")
-    rep.check("a name already in the project is refused by name",
-              "north_field" in b.script(
-                  "document.getElementById('newGuidance').textContent"))
-    rep.eq("and nothing was added", b.script(
-        "window.__studio.S.state.maps.length"), maps_before + 1)
-    b.script("document.getElementById('startDialog').close(); return 1;")
+    b.wait_for("document.getElementById('newWarn').hidden === false",
+               timeout=15, what="the duplicate refusal")
+    rep.check("an existing name is refused by name",
+              "already has a map" in b.script(
+                  "document.getElementById('newWarn').textContent"),
+              b.script("document.getElementById('newWarn').textContent"))
+    rep.eq("and nothing was added",
+           b.script("window.__studio.S.state.maps.length"), maps_before + 1)
+    click_button(b, "mapDlgCancel")
+    time.sleep(0.5)
+    rep.check("Cancel closes it and changes nothing",
+              not b.script("document.getElementById('mapDialog').open"))
+    rep.eq("still one more map, not two",
+           b.script("window.__studio.S.state.maps.length"), maps_before + 1)
 
     # Back to the demonstration map the later groups expect.
     b.script("window.__studio.api('open_map', {map: 'watermill_i'})"
              ".then(function(){}); return 1;")
     b.wait_for("window.__studio.S.state.map.name === 'watermill_i'",
                timeout=20, what="the demonstration map again")
-    # The guide covers it, and it no longer tells anyone that a single Save
-    # does both jobs.
-    hits = b.script("""
-      return window.__studio.GUIDE.filter(function (t) {
-        return (t.keys || []).indexOf('new map') >= 0; }).map(function (t) {
-        return t.id; });
-    """)
-    rep.check("the guide has a page for starting a new map",
-              "newmap" in hits, str(hits))
-    body = b.script("""
-      var t = window.__studio.GUIDE.filter(function (t) {
-        return t.id === 'newmap'; })[0] || {body: []};
-      return t.body.map(function (b) {
-        return b.p || b.h || b.purpose || b.undo || ''; }).join(' ');
-    """).lower()
-    for phrase in ("one screen", "255", "not saved", "demonstration",
-                   "no characters"):
-        rep.check(f"the new-map page states {phrase!r}", phrase in body,
-                  body[:400])
-    rep.check("no console error through the start-screen group",
+    rep.check("no console error through the new-map group",
               b.console_errors() == [], str(b.console_errors()))
+
+
+def check_r_project(rep, b, project):
+    """MAP-4-R3 section 2 and check A: an independent project, in the browser."""
+    rep.section("R", "Creating a project")
+    before = export.tree_hashes(project)
+
+    click_button(b, "btnNewProject")
+    b.wait_for("document.getElementById('projDialog').open", timeout=15,
+               what="the New Project dialog")
+    time.sleep(0.8)
+    rep.check("it says nothing is inherited",
+              "Nothing is inherited" in b.script(
+                  "document.getElementById('projDialog').textContent"))
+    rep.check("and offers its first map in the same act",
+              b.script("!!document.getElementById('projMapName')"))
+
+    set_value(b, "projName", "Island Demo")
+    set_value(b, "projMapName", "Blue Water")
+    b.script("""
+      var t = document.getElementById('projMapTerrain');
+      t.value = 'water'; t.dispatchEvent(new Event('change'));
+      var s = document.getElementById('projMapPreset');
+      s.value = 'small_village'; s.dispatchEvent(new Event('change'));
+      return 1;
+    """)
+    time.sleep(1.0)
+    guide = b.script("document.getElementById('projGuidance').textContent")
+    rep.check("the first map is described before creation",
+              "32×24" in guide and "water" in guide, guide)
+    rep.check("including that the terrain cannot be walked on",
+              "cannot be walked on" in guide, guide)
+    rep.check("and that it starts with no characters and no start",
+              "characters: none" in guide and "Unassigned" in guide, guide)
+    b.screenshot(SHOTS / "R-new-project.png")
+
+    click_button(b, "projCreate")
+    # SWITCHING AWAY FROM DIRTY WORK OFFERS A SAFE CHOICE. Group Q left an
+    # unsaved map behind on purpose, so this is the prompt the assignment
+    # asks for -- and answering it is how the designer says yes.
+    title, body = answer_dialog(b, yes=True, timeout=30)
+    if "unsaved" in (title + body).lower():
+        rep.check("unsaved work is named before switching away",
+                  "Save" in body or "save" in body, body[:200])
+        rep.check("and it says this project is not written or removed",
+                  "written or removed" in body or "touch" in body, body[:200])
+        # Then the offer to save the NEW project.
+        try:
+            answer_dialog(b, yes=False, timeout=30)
+        except browser.BrowserError:
+            pass
+    b.wait_for("window.__studio.S.state.map.name === 'blue_water'",
+               timeout=60, what="the new project to open")
+
+    rep.eq("the new project's map is open",
+           b.script("window.__studio.S.state.map.name"), "blue_water")
+    rep.eq("it is the only map",
+           b.script("window.__studio.S.state.maps.length"), 1)
+    rep.eq("the size asked for",
+           [b.script("window.__studio.S.state.map.width"),
+            b.script("window.__studio.S.state.map.height")], [32, 24])
+    rep.eq("ZERO characters",
+           len(b.script("window.__studio.S.state.characters.npcs")), 0)
+    rep.eq("and no starting position",
+           b.script("window.__studio.S.state.map.spawn"), None)
+    rows = b.script("window.__studio.S.state.map.rows")
+    legend = b.script("window.__studio.S.state.map.legend")
+    rep.check("every square is the terrain that was chosen",
+              {legend[c] for row in rows for c in row} == {"water"},
+              json.dumps(legend))
+    rep.check("the project panel names the new project",
+              "island_demo" in b.script(
+                  "document.getElementById('projectPanel').textContent"),
+              b.script("document.getElementById('projectPanel').textContent")[:120])
+    rep.check("its tileset is its own starter, not the fixture's",
+              b.script("window.__studio.S.ts.name") == "starter",
+              b.script("window.__studio.S.ts.name"))
+    rep.check("THE PROJECT STUDIO WAS LAUNCHED WITH IS BYTE-IDENTICAL",
+              export.tree_hashes(project) == before)
+    b.screenshot(SHOTS / "R-fresh-project.png")
+    rep.check("no console error through the project group",
+              b.console_errors() == [], str(b.console_errors()))
+    return b.script("window.__studio.S.state.project_root")
+
+
+def check_s_spawn(rep, b, project):
+    """MAP-4-R3 sections 4 and 5: the start tool, and a quiet Design Mode.
+
+    Runs on whatever project is open -- group R leaves the new island project
+    open, which is exactly the one this needs.
+    """
+    rep.section("S", "The starting position")
+
+    rep.eq("Design is the mode", b.script("window.__studio.S.state.mode"),
+           "design")
+    rep.check("the start reads Unassigned",
+              "unassigned" in b.script(
+                  "document.getElementById('spawnChip').textContent").lower())
+    rep.check("and the panel says nothing was chosen for you",
+              "Nothing is chosen for you" in b.script(
+                  "document.getElementById('startPanel').textContent"),
+              b.script("document.getElementById('startPanel').textContent")[:160])
+
+    # ---- Design Mode is quiet ----------------------------------------
+    summary = b.script("document.getElementById('readySummary').textContent")
+    rep.check("one collapsed line, counting grouped issues",
+              "gameplay issue" in summary and "Project can be saved" in summary,
+              summary)
+    rep.check("and it is COLLAPSED",
+              not b.script("document.getElementById('readyBox').open"))
+    rep.check("the expanded issue list is not shown in Design Mode",
+              b.script("document.getElementById('issues').hidden") is True)
+    rep.check("the chip does not claim a failed save",
+              "FAILED" not in b.script(
+                  "document.getElementById('stateChip').textContent").upper(),
+              b.script("document.getElementById('stateChip').textContent"))
+    b.screenshot(SHOTS / "S-quiet.png")
+
+    # Opening it is the designer's choice, and it stays open.
+    b.script("""
+      var bs = document.getElementById('readyBody')
+        .querySelectorAll('button');
+      for (var i = 0; i < bs.length; i++) {
+        if (bs[i].textContent === 'Review issues') { bs[i].click(); break; }
+      }
+      return 1;
+    """)
+    time.sleep(0.8)
+    rep.check("Review issues opens the full list",
+              not b.script("document.getElementById('issues').hidden"))
+    rep.check("and the summary is expanded",
+              b.script("document.getElementById('readyBox').open"))
+    cards = b.script("document.querySelectorAll('#issues .issue').length")
+    rep.check("with a card for the missing start", cards >= 1, str(cards))
+
+    # ---- the start tool ------------------------------------------------
+    set_tool(b, "spawn")
+    msg = b.script("document.getElementById('message').textContent")
+    rep.check("choosing the tool explains what to do",
+              "walkable" in msg.lower() and "click" in msg.lower(), msg)
+    rep.check("and turns its own overlay on",
+              b.script("window.__studio.S.overlays.spawn") is True)
+
+    # Hovering names the square BEFORE the click.
+    wx, wy = cell_xy(b, 2, 2)
+    b.pointer([move(wx, wy), pause(300)])
+    b.wait_for("document.getElementById('message').textContent"
+               ".indexOf('water') >= 0", timeout=15,
+               what="the water square named")
+    hov = b.script("document.getElementById('message').textContent")
+    rep.check("hovering open water says it cannot be started on",
+              "cannot start there" in hov or "NOT walkable" in hov, hov)
+
+    # And clicking it is refused, with nothing changed.
+    b.pointer([down(), pause(60), up()])
+    time.sleep(1.2)
+    rep.eq("clicking the water leaves the start unassigned",
+           b.script("window.__studio.S.state.map.spawn"), None)
+    rep.check("and says why",
+              "refused" in b.script(
+                  "document.getElementById('message').textContent").lower()
+              or "cannot start" in b.script(
+                  "document.getElementById('message').textContent").lower(),
+              b.script("document.getElementById('message').textContent"))
+
+    # ---- draw an island, then place the start --------------------------
+    set_tool(b, "pencil")
+    pick_brush_named(b, "grass")
+    drag_cells(b, [(x, 12) for x in range(11, 21)])
+    drag_cells(b, [(x, 11) for x in range(11, 21)])
+    rep.check("an island of grass is drawn",
+              b.script("""
+                var m = window.__studio.S.state.map;
+                return m.legend[m.rows[12][16]];
+              """) == "grass",
+              b.script("""
+                var m = window.__studio.S.state.map;
+                return m.legend[m.rows[12][16]];
+              """))
+
+    set_tool(b, "spawn")
+    gx, gy = cell_xy(b, 16, 12)
+    b.pointer([move(gx, gy), pause(250)])
+    time.sleep(0.6)
+    rep.check("hovering the island says it IS walkable",
+              "walkable" in b.script(
+                  "document.getElementById('message').textContent")
+              and "NOT walkable" not in b.script(
+                  "document.getElementById('message').textContent"),
+              b.script("document.getElementById('message').textContent"))
+    b.pointer([down(), pause(60), up()])
+    b.wait_for("return !!(window.__studio.S.state.map.spawn);", timeout=20,
+               what="the start to be placed")
+    rep.eq("clicking it sets the start",
+           b.script("window.__studio.S.state.map.spawn"), [16, 12])
+    rep.check("the chip says so",
+              "(16,12)" in b.script(
+                  "document.getElementById('spawnChip').textContent"),
+              b.script("document.getElementById('spawnChip').textContent"))
+    b.screenshot(SHOTS / "S-start-placed.png")
+
+    # Move, undo, redo.
+    mx, my = cell_xy(b, 13, 11)
+    b.pointer([move(mx, my), pause(200), down(), pause(60), up()])
+    b.wait_for("return window.__studio.S.state.map.spawn[0] === 13;",
+               timeout=20, what="the start to move")
+    rep.eq("it moves", b.script("window.__studio.S.state.map.spawn"), [13, 11])
+    click_button(b, "btnUndo")
+    time.sleep(1.0)
+    rep.eq("undo puts it back",
+           b.script("window.__studio.S.state.map.spawn"), [16, 12])
+    click_button(b, "btnRedo")
+    time.sleep(1.0)
+    rep.eq("and redo moves it again",
+           b.script("window.__studio.S.state.map.spawn"), [13, 11])
+
+    # Clearing it.
+    click_button(b, "btnClearSpawn")
+    answer_dialog(b, yes=True, timeout=20)
+    b.wait_for("window.__studio.S.state.map.spawn === null", timeout=20,
+               what="the start to be cleared")
+    rep.eq("Clear unassigns it",
+           b.script("window.__studio.S.state.map.spawn"), None)
+    click_button(b, "btnUndo")
+    time.sleep(1.0)
+    rep.eq("and undo brings it back",
+           b.script("window.__studio.S.state.map.spawn"), [13, 11])
+
+    # ---- Playable Mode shows the lot ------------------------------------
+    click_button(b, "modePlayable")
+    time.sleep(1.0)
+    rep.eq("Playable Mode is reachable",
+           b.script("window.__studio.S.state.mode"), "playable")
+    rep.check("and shows the full readiness panel",
+              not b.script("document.getElementById('issues').hidden"))
+    b.screenshot(SHOTS / "S-playable.png")
+    click_button(b, "modeDesign")
+    time.sleep(0.8)
+    rep.eq("and back", b.script("window.__studio.S.state.mode"), "design")
+
+    # ---- and it exports, for real ---------------------------------------
+    export_now(b)
+    b.wait_for("window.__studio.S.state.project.last_export "
+               "&& window.__studio.S.state.project.last_export.at",
+               timeout=300, what="the export")
+    st = project_state(b)
+    rep.eq("the island project EXPORTS", st["export_blockers"], 0,
+           json.dumps(st["export_blocker_codes"]))
+    rep.check("no console error through the start group",
+              b.console_errors() == [], str(b.console_errors()))
+
 
 
 # ---------------------------------------------------------------- main ---
@@ -3022,7 +3421,7 @@ def main(argv=None) -> int:
 
     project = build_project(engine_path, "project")
     rep = Report(a.verbose)
-    want = a.only.upper() or "ABCDEFGHIJKLMNOPQ"
+    want = a.only.upper() or "ABCDEFGHIJKLMNOPQRS"
 
     print(f"NES Map Toolkit Studio -- MAP-3 Rev 2 browser checks")
     print(f"  project {project}")
@@ -3078,6 +3477,10 @@ def main(argv=None) -> int:
                 check_p_characters(rep, b, project)
             if "Q" in want:
                 check_q_start(rep, b, project)
+            if "R" in want:
+                check_r_project(rep, b, project)
+            if "S" in want:
+                check_s_spawn(rep, b, project)
         finally:
             try:
                 b.screenshot(SHOTS / "Z-final.png")

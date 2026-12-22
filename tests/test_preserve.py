@@ -201,11 +201,19 @@ def a_map_studio_creates_actually_exports(ctx):
                     if mt["name"] == "grass")
         eq(record["palette"], int(fill.get("palette", 0)),
            "and it is the fill terrain's own palette, not a guess")
+        # A NEW MAP HAS NO START (MAP-4-R3), so the only thing standing
+        # between it and an export is the one decision Studio refuses to make
+        # for the designer.
+        before = [str(f) for f in s.validate(force=True)["errors"]]
+        eq(before, ["[ERROR SPAWN_MISSING] north_field: no spawn. A map must "
+                    "declare \"spawn\": [x, y]"],
+           f"the only complaint is the missing start: {before}")
+        s.set_spawn([2, 2])
         eq([str(f) for f in s.validate(force=True)["errors"]], [],
-           "the project validates with the new map in it")
+           "and once a start is placed, nothing is left")
         done = s.export_playable()
         eq(done.get("ok"), True,
-           f"and EXPORTS: {'; '.join(done.get('errors') or [])}")
+           f"and it EXPORTS: {'; '.join(done.get('errors') or [])}")
 
 
 @test
@@ -235,6 +243,9 @@ def every_lone_map_fixture_the_measurement_uses_is_exportable(ctx):
             s.open_map(f"{tag}_plain")
             eq([str(f) for f in s.validate(force=True)["errors"]], [],
                f"the {w}x{h} fixture validates")
+            ok(s.doc.map.get("spawn"),
+               "the measurement fixture carries a start, because it is put "
+               "through the real compiler")
             done = s.export_playable()
             eq(done.get("ok"), True,
                f"the {w}x{h} fixture EXPORTS: "
@@ -370,6 +381,7 @@ def every_tool_that_clears_a_target_goes_through_the_guard(ctx):
         "run_map2_r2.py", "run_map2_watermill.py", "run_map1_integration.py",
         "run_map3_acceptance.py", "run_map4r2_runtime.py",
         "run_map4_runtime.py", "run_map4_responsiveness.py",
+        "run_map4r3_runtime.py",
         "studio_shots.py", "studio_checks.py", "run_step5_period_edit.py",
         "gui_smoke.py", "gui_map2.py", "gui_map3.py", "browser.py",
         # The suite itself clears only its own build/ scratch directory, and
@@ -492,9 +504,11 @@ def the_review_safeguard_reports_a_change_when_there_is_one(ctx):
         review = tmp / "review"
         (review / "p1" / "maps").mkdir(parents=True)
         (review / "p1" / "maps" / "a.json").write_text('{"a": 1}\n')
-        runall.REVIEW = review
+        # BOTH authored roots are guarded since MAP-4-R3: `review/` holds the
+        # Executive's samples and `projects/` holds work made in Studio.
+        runall.AUTHORED = (review,)
         before = runall.snapshot_review()
-        eq(sorted(before), ["p1"], "it finds the project")
+        eq(sorted(before), ["review/p1"], "it finds the project")
         eq(runall.verify_review(before)["returncode"], 0, "unchanged passes")
 
         (review / "p1" / "maps" / "a.json").write_text('{"a": 2}\n')
@@ -507,6 +521,8 @@ def the_review_safeguard_reports_a_change_when_there_is_one(ctx):
         eq(gone["returncode"], 1, "a removed project FAILS")
         ok(any("REMOVED" in p for p in gone["problems"]),
            str(gone["problems"]))
+        ok(any("p1" in p for p in gone["problems"]),
+           "and names which project: " + str(gone["problems"]))
 
 
 def main() -> int:

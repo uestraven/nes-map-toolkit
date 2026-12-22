@@ -57,8 +57,12 @@ window.addEventListener('unhandledrejection', (e) =>
               title="What still has to be true before this can be exported.">Playable</button>
     </span>
 
+    <button id="btnNewMap" type="button"
+            title="Add a blank map to this project">+ New Map</button>
+    <button id="btnNewProject" type="button"
+            title="Start an independent project with its own artwork and export">New Project…</button>
     <button id="btnStart" type="button"
-            title="A blank map, a recent project, or the demonstration">New / Open…</button>
+            title="Open a project, or start something new">Open…</button>
     <button id="btnUndo" type="button" title="Ctrl+Z">Undo</button>
     <button id="btnRedo" type="button" title="Ctrl+Y">Redo</button>
     <button id="btnSave" type="button" class="primary"
@@ -118,6 +122,16 @@ window.addEventListener('unhandledrejection', (e) =>
         <input type="checkbox" id="charsHidden"> show</label>
       <label title="Locks character editing. The scenery beneath them stays editable.">
         <input type="checkbox" id="charsLocked"> lock</label>
+    </span>
+    <span class="sep"></span>
+    <!-- WHERE THE PLAYER ARRIVES. Its own tool, because it is the one thing a
+         new map deliberately does NOT have, and nothing chooses it for you. -->
+    <span class="group" aria-label="Starting position">
+      <button class="tool" data-tool="spawn" type="button"
+              title="S — click a walkable square to set where the player starts">Player start <kbd>S</kbd></button>
+      <span id="spawnChip" class="chip" title="The player's starting position">—</span>
+      <button id="btnClearSpawn" type="button"
+              title="Unassign the starting position. The project still saves; it cannot be exported.">Clear</button>
     </span>
     <span class="sep"></span>
     <button id="btnCopy"   type="button" title="Ctrl+C">Copy</button>
@@ -212,9 +226,22 @@ window.addEventListener('unhandledrejection', (e) =>
         </div>
       </div>
 
-      <h2>Issues <span id="diagCount" class="chip">—</span></h2>
+      <!-- DESIGN MODE IS QUIET. One collapsed line that counts GROUPED
+           issues, openable on purpose. Playable Mode shows the full panel.
+           Nothing is dropped either way: `findings` and `issues` are
+           unchanged and every detail is inside. -->
+      <h2>Readiness <span id="diagCount" class="chip">—</span></h2>
+      <div id="readiness" class="panel small">
+        <details id="readyBox">
+          <summary id="readySummary">—</summary>
+          <div id="readyBody" class="small"></div>
+        </details>
+      </div>
       <div id="issues" class="panel" aria-live="polite"
            aria-label="Problems to fix"></div>
+
+      <h2>Starting position <span id="startChip" class="chip">—</span></h2>
+      <div id="startPanel" class="panel small"></div>
 
       <h2>Project <span id="projectChip" class="chip">—</span></h2>
       <div id="projectPanel" class="panel small"></div>
@@ -351,35 +378,105 @@ window.addEventListener('unhandledrejection', (e) =>
   </div>
 </dialog>
 
+<!-- THE OPENING SCREEN. Two creation actions, both reachable without a
+     terminal once Studio is running, plus whatever already exists. -->
 <dialog id="startDialog" aria-labelledby="startTitle">
   <div class="dlg-head"><h2 id="startTitle">Studio</h2>
     <span class="spacer"></span>
     <button id="startClose" type="button">Close</button></div>
   <div class="dlg-body">
     <div class="art-col grow">
+      <div class="row tight">
+        <button id="startNewProject" type="button" class="primary big">
+          + New Project</button>
+        <button id="startNewMap" type="button" class="big">
+          + New Map in this project</button>
+      </div>
+      <p class="muted small">A <b>project</b> is its own workspace: its own
+         artwork, maps, stamps and export. A <b>map</b> is one place inside
+         the project you already have open.</p>
       <h3>Open</h3>
-      <div id="startRecents" class="panel small"></div>
-      <p class="muted small">Projects are opened from the command line in this
-         build: <code>./studio --project &lt;path&gt;</code>. The list above is
-         what has been opened before.</p>
-      <h3>New map in this project</h3>
+      <div id="startProjects" class="panel small"></div>
+      <p class="muted small">You can also launch Studio straight at a project:
+         <code>./studio --project &lt;path&gt; --engine &lt;engine&gt;</code>.</p>
+    </div>
+  </div>
+</dialog>
+
+<!-- NEW PROJECT: identity, then its first map, created as one act. -->
+<dialog id="projDialog" aria-labelledby="projTitle">
+  <div class="dlg-head"><h2 id="projTitle">New project</h2>
+    <span class="spacer"></span>
+    <button id="projClose" type="button">Cancel</button></div>
+  <div class="dlg-body">
+    <div class="art-col grow">
+      <div class="row tight">
+        <label for="projName">Project name</label>
+        <input id="projName" size="22" placeholder="Thornbury Marsh">
+        <span id="projIdent" class="muted small mono"></span>
+      </div>
+      <p class="muted small">It gets its own copy of the starter artwork and
+         the engine files a project needs. <b>Nothing is inherited</b> — no
+         maps, characters, doorways, landmarks, routes, pins or history.</p>
+      <h3>Its first map</h3>
+      <div id="projFirstMap" class="panel small"></div>
+      <pre id="projGuidance" class="mono small"></pre>
+      <p id="projWarn" class="warn small" hidden></p>
+    </div>
+  </div>
+  <div class="dlg-foot">
+    <button id="projCancel" type="button">Cancel</button>
+    <button id="projCreate" type="button" class="primary">Create project</button>
+  </div>
+</dialog>
+
+<!-- NEW MAP: every control section 3 asks for, in one place. -->
+<dialog id="mapDialog" aria-labelledby="mapDlgTitle">
+  <div class="dlg-head"><h2 id="mapDlgTitle">New map</h2>
+    <span class="spacer"></span>
+    <button id="mapDlgClose" type="button">Cancel</button></div>
+  <div class="dlg-body">
+    <div class="art-col grow">
       <div class="row tight">
         <label for="newName">Name</label>
-        <input id="newName" size="14" placeholder="north_field">
-        <label for="newW">Size</label>
+        <input id="newName" size="22" placeholder="Watermill Village">
+        <span id="newIdent" class="muted small mono"></span>
+      </div>
+      <div class="row tight">
+        <label for="newKind">Type</label>
+        <select id="newKind"></select>
+        <label for="newPeriod">Period</label>
+        <select id="newPeriod"></select>
+      </div>
+      <div class="row tight">
+        <label for="newPreset">Size</label>
+        <select id="newPreset"></select>
         <input id="newW" type="number" value="32" min="1" max="255" size="4">
         <span>&times;</span>
         <input id="newH" type="number" value="24" min="1" max="128" size="4">
-        <label for="newTerrain">Filled with</label>
-        <select id="newTerrain"></select>
+        <span id="newScreens" class="muted small"></span>
       </div>
       <div class="row tight">
-        <label for="newPeriod">Period (optional)</label>
-        <input id="newPeriod" size="4" placeholder="">
-        <button id="newCreate" type="button" class="primary">Create</button>
+        <label for="newTerrain">Filled with</label>
+        <select id="newTerrain"></select>
+        <span id="newTerrainNote" class="muted small"></span>
+      </div>
+      <div class="row tight">
+        <label>Tileset</label>
+        <span id="newTileset" class="mono small"></span>
+      </div>
+      <p id="newTilesetNote" class="muted small"></p>
+      <div class="row tight">
+        <span class="muted small">Characters: <b>none</b> · Starting position:
+          <b>Unassigned</b> — place it after creating the map.</span>
       </div>
       <pre id="newGuidance" class="mono small"></pre>
+      <p id="newWarn" class="warn small" hidden></p>
     </div>
+  </div>
+  <div class="dlg-foot">
+    <button id="mapDlgCancel" type="button">Cancel</button>
+    <button id="newCreate" type="button" class="primary">Create map</button>
   </div>
 </dialog>
 
