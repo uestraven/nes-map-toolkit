@@ -41,7 +41,7 @@ import time
 import traceback
 import urllib.parse
 
-from .. import (compiler, plans as plans_mod,
+from .. import (compiler, plans as plans_mod, proposal as proposal_mod,
                 project as project_mod, session as session_mod,
                 validate as validate_mod)
 
@@ -119,6 +119,83 @@ def check_cell(value, what="cell") -> list:
             or not all(isinstance(v, int) for v in value)):
         raise ApiError(f"{what} {value!r} must be [x, y] integers")
     return [int(value[0]), int(value[1])]
+
+
+def check_rect(value, what="selection") -> list:
+    """A rectangle as [x0, y0, x1, y1], whole numbers, bounded.
+
+    The bound is the one the map format can express at all; the session checks
+    it against the real map, because that is the thing that knows how big it
+    is.
+    """
+    if (not isinstance(value, (list, tuple)) or len(value) != 4
+            or not all(isinstance(v, int) and not isinstance(v, bool)
+                       for v in value)):
+        raise ApiError(f"{what} {value!r} must be [x0, y0, x1, y1] integers")
+    if any(v < 0 or v > 1024 for v in value):
+        raise ApiError(f"{what} {value!r} is out of range")
+    return [int(v) for v in value]
+
+
+def _free_text(value, what="text") -> str:
+    """The designer's OWN words, carried into a prompt and nowhere else.
+
+    Bounded and stripped of control characters. It is never interpreted, never
+    executed, and never used to build a path -- it goes into a text block the
+    designer reads before copying it anywhere.
+    """
+    if value in (None, ""):
+        return ""
+    if not isinstance(value, str):
+        raise ApiError(f"{what} must be text")
+    if len(value) > 4000:
+        raise ApiError(f"{what} is {len(value)} characters; the limit is 4000")
+    return "".join(ch for ch in value if ch == "\n" or ch >= " ")
+
+
+def _revision(value) -> str:
+    """A revision the page read back from Studio: 16 hex characters, or none."""
+    if value in (None, ""):
+        return None
+    if not isinstance(value, str) or not re.match(r"^[0-9a-f]{16}$", value):
+        raise ApiError(f"{value!r} is not a revision this build issues")
+    return value
+
+
+def _proposal_text(value) -> str:
+    """Pasted JSON. Bounded HERE, before the parser sees it."""
+    if not isinstance(value, str) or not value.strip():
+        raise ApiError("paste the proposal JSON into the box first")
+    if len(value) > proposal_mod.LIMITS["max_bytes"]:
+        raise ApiError(
+            f"that is {len(value)} characters; the limit is "
+            f"{proposal_mod.LIMITS['max_bytes']}")
+    return value
+
+
+def _proposal_path(project, value) -> pathlib.Path:
+    """A proposal file, from inside the open project and nowhere else.
+
+    THE SAME CONFINEMENT THE PREVIEW AUDIO ROUTE USES, for the same reason: a
+    path from the page is a path from outside, and the project directory is the
+    only place Studio may read one from.
+    """
+    if not isinstance(value, str) or not value:
+        raise ApiError("which file?")
+    if not re.match(r"^[A-Za-z0-9_][A-Za-z0-9_./ -]{0,119}$", value) \
+            or ".." in value:
+        raise ApiError(
+            f"{value!r} is not a usable local path. Use a relative path inside "
+            f"the project, such as proposals/village.json")
+    root = pathlib.Path(project).resolve()
+    target = (root / value).resolve()
+    try:
+        target.relative_to(root)
+    except ValueError:
+        raise ApiError("that path is outside the open project") from None
+    if target.suffix.lower() != ".json":
+        raise ApiError("a proposal is a .json file")
+    return target
 
 
 class Studio:
@@ -353,9 +430,50 @@ class Studio:
                     self._span(body.get("height"), allow_zero=True) or 0)
             if route == "info":
                 return self.info()
+            # ---- MAP-6: proposals. READERS -- these write NOTHING -------
+            if route == "proposal_brief":
+                return s.proposal_brief(
+                    selection=(check_rect(body["selection"])
+                               if body.get("selection") else None),
+                    ask=_free_text(body.get("ask"), "your instructions"))
+            if route == "proposal_schema":
+                return proposal_mod.schema()
+            if route == "proposal_plan":
+                return {"plan": s.proposal_plan()}
 
             # ---- mutations, all of which need the token ----------------
             rev = body.get("revision")
+
+            # ---- MAP-6: importing, choosing and applying a proposal -----
+            # IMPORT IS A MUTATION OF THE SESSION, NOT OF THE DOCUMENT. It
+            # needs the token because it changes what Apply would do; it
+            # writes nothing to the map, the history or any file.
+            if route == "proposal_import":
+                if body.get("path") is not None:
+                    return s.import_proposal(
+                        path=_proposal_path(self.project, body.get("path")),
+                        selection=(check_rect(body["selection"])
+                                   if body.get("selection") else None))
+                return s.import_proposal(
+                    text=_proposal_text(body.get("text")),
+                    selection=(check_rect(body["selection"])
+                               if body.get("selection") else None))
+            if route == "proposal_choose":
+                return s.proposal_choose(
+                    enabled=(self._ids(body["enabled"])
+                             if body.get("enabled") is not None else None),
+                    excluded=(self._cells(body["excluded"])
+                              if body.get("excluded") is not None else None))
+            if route == "proposal_discard":
+                return s.proposal_discard()
+            if route == "proposal_apply":
+                return s.apply_proposal_plan(
+                    enabled=(self._ids(body["enabled"])
+                             if body.get("enabled") is not None else None),
+                    excluded=(self._cells(body["excluded"])
+                              if body.get("excluded") is not None else None),
+                    expect_revision=_revision(body.get("expect_revision")),
+                    revision=rev)
 
             # ---- MAP-4-R2: modes, the project save, characters -----------
             if route == "mode":
@@ -784,6 +902,29 @@ class Studio:
             raise ApiError(f"door_side must be north, south, east or west, "
                            f"not {value!r}")
         return value
+
+    @staticmethod
+    def _ids(value):
+        """A list of operation ids, bounded and shaped."""
+        if not isinstance(value, list):
+            raise ApiError("enabled must be a list of operation ids")
+        if len(value) > proposal_mod.LIMITS["max_operations"]:
+            raise ApiError("too many operation ids")
+        out = []
+        for v in value:
+            if not isinstance(v, str) or not proposal_mod._ID_OK.match(v):
+                raise ApiError(f"{v!r} is not an operation id")
+            out.append(v)
+        return out
+
+    @staticmethod
+    def _cells(value):
+        """A list of [x, y], bounded. Used for excluded squares."""
+        if not isinstance(value, list):
+            raise ApiError("excluded must be a list of [x, y] squares")
+        if len(value) > proposal_mod.LIMITS["max_planned_cells"]:
+            raise ApiError("too many excluded squares")
+        return [check_cell(v) for v in value]
 
     @staticmethod
     def _span(value, allow_zero=False):

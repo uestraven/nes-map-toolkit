@@ -423,6 +423,67 @@ one from arithmetic, so there is no third-party audio anywhere in this repo.
 
 ---
 
+## 2h. Five minutes: ask an assistant for a village
+
+**Studio does not talk to anyone.** There is no account, no key, no upload and
+no network call in this workflow. Studio writes a *brief*; **you** copy or
+download it and give it to whatever assistant you like; you bring the reply
+back by paste or as a file in the project. Everything after that happens here,
+offline.
+
+1. Press **5** for **Select** and drag a box over some open ground.
+2. In the **Proposals** panel choose **my selection**, type what you want —
+   *"a village street leading to the existing bridge, two cottages facing a
+   small square, a grove to the north"* — and press **Make a brief…**.
+3. **Read it.** The dialog shows the prompt and **every byte that will leave
+   Studio**: the map, its size, the coordinate convention, your selection, the
+   terrain in it, the squares that must not be touched, and the brushes and
+   buildings *this* project has. It names no file, no folder, no account and
+   no other map. Then **Download the brief** or **Copy the prompt** — that is
+   the whole of the sharing mechanism.
+4. When the reply comes back, press **Paste a reply…**. **Importing changes
+   nothing.** If Studio cannot read it, it says why, in the dialog, beside the
+   text.
+5. The map redraws **as the proposal would leave it**, at the same zoom and
+   scroll position, with every changed square outlined. **Showing: after /
+   before** toggles between them.
+6. Untick the grove. Untick one cottage. The plan is **computed again from
+   your map as it is now**, so the shaping that cottage caused goes away with
+   it — and the path to its front door is **held back as orphaned**, because
+   its reason for existing is gone. A building is one unit: the smallest thing
+   you can reject is the whole cottage, and the panel says so. For a road or a
+   wood, **Show the squares…** lets you untick them one at a time.
+7. **Accept all**, then **Apply**. One undo step. Nothing is saved or
+   exported.
+8. Press **▶ Playtest** and walk across the bridge to the front door.
+   **Escape**, then **Ctrl+Z** once: all of it goes back.
+
+**What it will not do.** It will not write over a **pin**, a **character**,
+your **starting position**, a **door**, the square players **arrive** on, a
+**landmark**, a **planning marker** or terrain the rule set **protects** —
+including a bridge. An operation that asks for one is **refused and the square
+named**. It will not write **outside your selection**, including the squares an
+automatic edge repair would want: Studio shows you where the work wanted to go
+and asks you to expand the selection, rather than widening it silently. If the
+map moves between the preview and Apply — another tab, your own stroke — Apply
+**refuses** and offers a fresh preview.
+
+**A reply names your project's own brushes and buildings**, never a metatile or
+a legend character. That is what lets the same reply work on a project with
+different artwork, and it is why Studio can refuse an operation *by name*
+instead of writing a broken square.
+
+> **A sample, if you would rather not build one.**
+> `python3 tools/make_map6_sample.py --engine build/engine-m2f6` builds a
+> disposable meadow under `build/` — a river with one **pinned** crossing, a
+> resident, a starting position and a selection ready — and writes the brief,
+> the prompt and **a reply of the right shape, written by hand**: no assistant
+> was called, because what the sample demonstrates is Studio's side of the
+> exchange. Its own README numbers the same walk, and
+> `tools/run_map6_walkthrough.py` presses every button in it.
+
+---
+
 ## 3. Paint something
 
 1. Click **`'#' path`** in the brush list.
@@ -570,6 +631,11 @@ Stated so you are not surprised:
   at export what it left behind. It invents no opcode, no saved flag and no
   reward.
 * It will not invent a return door. A one-way door is a thing you may mean.
+* **A proposal is reviewed before it is applied, never after.** Importing,
+  previewing and rejecting change nothing at all — no square, no history, no
+  file. Apply writes exactly the subset you ticked, as one undo step, and
+  refuses outright if the map moved while you were reading it. Studio sends
+  nothing to anybody: it writes a brief and you hand it over yourself.
 * **A playtest will not save, export, or change anything you authored.** It
   cannot touch a file on disk, your save or export status, the undo history,
   or another project. It is not a second opinion on the budgets either: a map

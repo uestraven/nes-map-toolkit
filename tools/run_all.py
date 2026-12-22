@@ -203,6 +203,12 @@ def main() -> int:
                          [py, "tests/test_map5.py", "--engine", engine]))
         steps.append(run("MAP-5-R1: the playtest snapshot, starts and audio",
                          [py, "tests/test_map5r1.py", "--engine", engine]))
+        steps.append(run("MAP-6: briefs, proposals, subsets and the "
+                         "transaction",
+                         [py, "tests/test_map6.py", "--engine", engine]))
+        steps.append(run("MAP-6: planning and re-planning, measured",
+                         [py, "tools/run_map6_timing.py",
+                          "--engine", engine, "--repeats", "7"]))
         steps.append(run("MAP-4: regenerate the starter terrain rules",
                          [py, "tools/make_rules.py",
                           "--tileset",
@@ -385,8 +391,8 @@ def main() -> int:
                   "The session and HTTP tests above still cover the logic; what "
                   "is skipped is the front end being wired to it.")
         else:
-            steps.append(run("MAP-3/R1/MAP-4/R2/R3/MAP-5/R1: checks A-W in a "
-                             "real browser",
+            steps.append(run("MAP-3/R1/MAP-4/R2/R3/MAP-5/R1/MAP-6: checks A-X in "
+                             "a real browser",
                              [py, "tools/studio_checks.py", "--engine", engine]))
             # THE SAMPLE'S OWN WALKTHROUGH, pressed key by key. A numbered
             # walkthrough is a promise about what a designer will see, and the
@@ -398,6 +404,11 @@ def main() -> int:
                              "measured",
                              [py, "tools/run_map5r1_timing.py",
                               "--engine", engine, "--repeats", "12"]))
+            # MAP-6's acceptance scenario, button by button, on its own
+            # disposable sample.
+            steps.append(run("MAP-6: the proposals walkthrough, on the sample",
+                             [py, "tools/run_map6_walkthrough.py",
+                              "--engine", engine]))
             # MEASURED, NOT FELT. Separate from the checks above because a check
             # wants a fixed scenario and a timing wants repetition, and one run
             # cannot serve both well.

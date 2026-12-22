@@ -211,6 +211,25 @@ def state(b, path="state"):
     return b.script(f"window.__studio.S.{path}")
 
 
+def close_any_dialog(b):
+    """Close whatever modal is open, and say which it was.
+
+    A GROUP THAT OPENS A MODAL MUST CLOSE IT. A left-open `<dialog>` covers the
+    whole page, so every pointer click in the next group lands on the backdrop
+    -- which looks exactly like a button that does not work. Group W's export
+    verdict was doing this to group X.
+    """
+    return b.script("""
+      var open = document.querySelectorAll('dialog[open]');
+      var names = [];
+      for (var i = 0; i < open.length; i++) {
+        names.push(open[i].id);
+        open[i].close();
+      }
+      return names;
+    """)
+
+
 def eventually(b, expr, timeout=15, poll=0.2):
     """Poll until `expr` is truthy; return the last value either way.
 
@@ -262,9 +281,27 @@ def pick_brush(b, char):
     """, [char])
     if not r:
         raise AssertionError(f"no palette entry for {char!r}")
-    b.pointer([move(r["x"], r["y"]), down(), pause(30), up()])
-    b.wait_for(f"window.__studio.S.state.brush === {json.dumps(char)}",
-               what=f"brush {char}")
+    # THE INPUT STATE IS RESET, AND THE PRESS IS CONFIRMED. A modal left open
+    # by an earlier group, or a button still held from a mid-gesture drag,
+    # swallows the click -- and a swallowed click looks exactly like a palette
+    # that does not respond.
+    b.release()
+    for attempt in range(3):
+        b.pointer([move(r["x"], r["y"]), down(), pause(30), up()])
+        if eventually(b, f"return window.__studio.S.state.brush === "
+                         f"{json.dumps(char)};", timeout=8):
+            return
+        left = close_any_dialog(b)
+        if left:
+            continue
+    raise AssertionError(
+        f"the palette would not take {char!r}: brush is "
+        + str(b.script("window.__studio.S.state.brush"))
+        + ", under the pointer is "
+        + str(b.script(f"""
+            var e = document.elementFromPoint({r['x']}, {r['y']});
+            return e ? (e.id || e.className || e.tagName) : null;
+          """)))
 
 
 def open_issue_review(b):
@@ -4888,6 +4925,507 @@ def check_over_budget(rep, b, project, engine):
               any(c in ("OVERSIZED_MAP", "BANK_OVERFLOW")
                   for c in st["export_blocker_codes"]),
               json.dumps(st["export_blocker_codes"]))
+    # THE VERDICT DIALOG IS THE CALLER'S TO READ, and therefore the caller's to
+    # close: a modal left open covers the page for every group after this one.
+    close_any_dialog(b)
+
+
+# ============================== MAP-6: the proposals workflow =============
+
+def prop_api(b, route, body, rev=True):
+    """One proposals call through Studio's own client."""
+    opts = "" if rev else ", {noRevision: true}"
+    return b.async_script(f"""
+      var done = arguments[arguments.length - 1];
+      window.__studio.api({json.dumps(route)}, {json.dumps(body)}{opts})
+        .then(function (d) {{ done({{ok: true, data: d}}); }},
+              function (e) {{ done({{ok: false, error: String(e.message)}}); }});
+    """)
+
+
+def prop_plan(b):
+    return b.script("return window.__studio.proposal;")
+
+
+def prop_import(rep, b, reply, expect_ok=True):
+    """Paste a reply through the real dialog and the real button."""
+    click_button(b, "propPaste")
+    b.wait_for("document.getElementById('propImportDialog').open", timeout=20,
+               what="the import dialog")
+    set_value(b, "propImportText", json.dumps(reply))
+    click_button(b, "propImportGo")
+    if expect_ok:
+        b.wait_for("return !!window.__studio.proposal;", timeout=30,
+                   what="the plan")
+        time.sleep(0.4)
+        return prop_plan(b)
+    # A refusal stays in the dialog, beside the text that caused it.
+    time.sleep(1.0)
+    why = b.script("document.getElementById('propImportWhy').textContent")
+    shown = not b.script(
+        "document.getElementById('propImportWhy').hidden")
+    click_button(b, "propImportCancel")
+    time.sleep(0.3)
+    return {"refused": shown, "why": why}
+
+
+def clear_geometry(brief, run=10) -> dict:
+    """Somewhere inside the selection with room for a street and two cottages.
+
+    Read from the brief itself -- the terrain it reports and the squares it
+    says are protected -- because that is the same information the assistant
+    is given, and a reply has to be writable from the brief alone.
+
+    IT LOOKS FOR A RUN, NOT THE FULL WIDTH. The fixture has a river down the
+    middle: no row crosses it, and a check that asked for one would be asking
+    the feature to pave a river.
+    """
+    x0, y0, x1, y1 = brief["selection"]["rect"]
+    rows = brief["terrain_in_selection"]["rows"]
+    walkable = {b2["paints"] for b2 in brief["brushes"]
+                if b2["ready"] and b2["walkable"]}
+    blocked = set()
+    for key, entries in brief["protected"].items():
+        if key == "note":
+            continue
+        for e in entries:
+            blocked.add(tuple(e["at"]))
+    # Plus anything a player could not stand on, read from the ring the brief
+    # gives for the squares it covers.
+    for e in brief["context_outside_selection"]:
+        if e.get("walkable") is False:
+            blocked.add(tuple(e["at"]))
+
+    def plain(x, y):
+        if (x, y) in blocked:
+            return False
+        ix, iy = x - x0, y - y0
+        if not (0 <= iy < len(rows) and 0 <= ix < len(rows[iy])):
+            return False
+        name = rows[iy][ix]
+        return name in ("grass", "grass_tuft", "path", "stone") \
+            or name in walkable
+
+    def band(y, a, b2):
+        return all(plain(x, y) for x in range(a, b2 + 1))
+
+    def box(ax, ay, w, h):
+        return all(plain(ax + dx, ay + dy)
+                   for dy in range(h) for dx in range(w))
+
+    mid = (y0 + y1) // 2
+    for y in sorted(range(y0 + 5, y1), key=lambda v: abs(v - mid)):
+        for ax in range(x0, x1 - run + 2):
+            bx = ax + run - 1
+            if bx > x1 or not band(y, ax, bx):
+                continue
+            west = [ax, y - 4]
+            east = [ax + run - 4, y - 4]
+            if not (box(*west, 3, 3) and box(*east, 3, 3)):
+                continue
+            for gy in range(y0, y - 4):
+                if box(ax, gy, 4, 2):
+                    return {"x0": ax, "x1": bx, "street_y": y,
+                            "west": west, "east": east,
+                            "grove": [ax, gy, ax + 3, gy + 1]}
+    return {}
+
+
+def check_x_proposals(rep, b, project, engine):
+    """MAP-6: the brief, the reply, the review and the transaction, in a
+    real browser and entirely offline."""
+    rep.section("X", "Proposals: brief, review, apply")
+    left = close_any_dialog(b)
+    if left:
+        rep.check(f"a dialog was left open by an earlier group: {left}", True,
+                  "closed before starting")
+    back_to_launch_project(b, project)
+    open_map_in_browser(b, "watermill_i")
+    provision_if_needed(b)
+    click_button(b, "btnFit")
+    before = export.tree_hashes(project)
+
+    # ---- 1. the brief --------------------------------------------------
+    b.script("""
+      window.__studio.api('select', {a: [1, 1], b: [30, 22]})
+        .then(function () {});
+      return 1;
+    """)
+    settle(b)
+    b.script("""
+      var s = document.getElementById('propRegion');
+      s.value = 'selection'; s.dispatchEvent(new Event('change'));
+      return 1;
+    """)
+    time.sleep(0.3)
+    rep.check("the panel says what region the brief will describe",
+              "30×22" in b.script(
+                  "document.getElementById('propRegionNote').textContent"),
+              b.script("document.getElementById('propRegionNote').textContent"))
+    set_value(b, "propAsk", "a village street with two cottages and a grove")
+    click_button(b, "propBrief")
+    if not eventually(b, "return document.getElementById('propBriefDialog')"
+                         ".open;", timeout=20):
+        where = b.script('''
+          var e = document.getElementById('propBrief');
+          e.scrollIntoView({block: 'center'});
+          var r = e.getBoundingClientRect();
+          var at = document.elementFromPoint(r.left + r.width / 2,
+                                             r.top + r.height / 2);
+          return {rect: [r.left, r.top, r.width, r.height],
+                  inner: [innerWidth, innerHeight],
+                  under: at ? (at.id || at.tagName) : null,
+                  open: !!document.querySelector('dialog[open]'),
+                  openId: (document.querySelector('dialog[open]') || {}).id};
+        ''')
+        raise AssertionError(
+            f"Make a brief did not open the dialog. {json.dumps(where)}. "
+            "The page said: "
+            + b.script("document.getElementById('message').textContent")
+            + " | errors: " + str(b.console_errors())
+            + " | selection: "
+            + b.script("JSON.stringify(window.__studio.S.state.selection)")
+            + " | region: "
+            + b.script("document.getElementById('propRegion').value"))
+    time.sleep(0.5)
+    where = b.script("document.getElementById('propBriefWhere').textContent")
+    rep.check("the dialog names the map, the revision and the region",
+              "watermill_i" in where and "brief-" in where, where)
+    prompt = b.script("document.getElementById('propPromptText').value")
+    rep.check("the prompt carries the designer's own words",
+              "two cottages and a grove" in prompt, prompt[:160])
+    rep.check("and tells the assistant the exact format to reply in",
+              "nesmap-proposal/2" in prompt, prompt[-300:])
+    brief_text = b.script(
+        "document.getElementById('propBriefText').value")
+    brief = json.loads(brief_text)
+    rep.check("EVERYTHING THAT WILL LEAVE STUDIO IS ON SCREEN FIRST",
+              len(brief_text) > 2000, f"{len(brief_text)} characters")
+    for private in (str(project), "/home", "token", "watermill_ii"):
+        rep.check(f"and it carries no {private!r}",
+                  private not in brief_text, "")
+    rep.check("it lists this project's own brushes",
+              any(x["ready"] for x in brief["brushes"]),
+              json.dumps([x["brush"] for x in brief["brushes"]]))
+    rep.check("and its own buildings",
+              any(x["ready"] for x in brief["buildings"]),
+              json.dumps([x["preset"] for x in brief["buildings"]]))
+    rep.check("the squares that must not be touched are in it, with reasons",
+              bool(brief["protected"]["npcs"]),
+              json.dumps(brief["protected"]["npcs"])[:200])
+    rep.check("and a valid example built from this project's brushes",
+              bool(brief["example"]["operations"]),
+              json.dumps(brief["example"])[:200])
+    b.screenshot(SHOTS / "X-brief.png")
+    rep.check("nothing was sent and nothing was saved to get it",
+              export.tree_hashes(project) == before)
+    click_button(b, "propBriefDone")
+    time.sleep(0.3)
+
+    # The schema is offered too, for an assistant that takes one.
+    click_button(b, "propSchema")
+    b.wait_for("document.getElementById('propSchemaDialog').open", timeout=20,
+               what="the schema dialog")
+    time.sleep(0.4)
+    sch = json.loads(b.script(
+        "document.getElementById('propSchemaText').value"))
+    rep.eq("the published schema is for the format Studio parses",
+           sch["properties"]["format"]["const"], "nesmap-proposal/2")
+    click_button(b, "propSchemaDone")
+    time.sleep(0.3)
+
+    # ---- 2. a reply that is refused, in the dialog ----------------------
+    bad = prop_import(rep, b, {"format": "nesmap-proposal/2",
+                               "map": "watermill_i",
+                               "base_revision": "nope",
+                               "operations": []}, expect_ok=False)
+    rep.check("a reply Studio cannot read is refused IN THE DIALOG",
+              bad["refused"], json.dumps(bad))
+    rep.check("and says what is wrong with it",
+              "revision" in bad["why"], bad["why"][:160])
+    rep.check("nothing was imported", prop_plan(b) is None)
+
+    # ---- 3. the real reply ----------------------------------------------
+    # THE GEOMETRY COMES FROM THE BRIEF, not from this file. Earlier groups
+    # leave their own work on this map -- a planning marker, an unsaved wall --
+    # and those are protected, correctly. A check with hard-coded coordinates
+    # would fail because the feature worked.
+    echo = brief["echo_these_verbatim"]
+    where = clear_geometry(brief)
+    if not where:
+        raise AssertionError(
+            "no room on this map for a street and two cottages inside "
+            f"{brief['selection']['rect']}: every earlier group's work is "
+            "protected, which is correct -- widen the selection")
+    rep.check("the map has room for a street and two cottages",
+              bool(where), json.dumps(where))
+    street_y = where["street_y"]
+    reply = {
+        "format": "nesmap-proposal/2",
+        "map": echo["map"], "base_revision": echo["base_revision"],
+        "brief_id": echo["brief_id"],
+        "summary": "a street, two cottages, a square and a grove",
+        "operations": [
+            {"id": "street", "action": "route", "label": "the street",
+             "brush": "road_dirt",
+             "points": [[where["x0"], street_y], [where["x1"], street_y]],
+             "depends_on": []},
+            {"id": "cottage-west", "action": "building",
+             "label": "the west cottage", "preset": "cottage",
+             "at": where["west"], "size": [3, 3], "door_side": "south",
+             "depends_on": []},
+            {"id": "cottage-east", "action": "building",
+             "label": "the east cottage", "preset": "cottage",
+             "at": where["east"], "size": [3, 3], "door_side": "south",
+             "depends_on": []},
+            {"id": "cottage-west-path", "action": "approach",
+             "label": "the west path", "brush": "road_dirt",
+             "from_building": "cottage-west",
+             "to": [where["west"][0] + 1, street_y],
+             "depends_on": ["cottage-west", "street"]},
+            {"id": "grove", "action": "area", "label": "a grove",
+             "brush": "forest", "rect": where["grove"], "depends_on": []},
+        ],
+    }
+    plan = prop_import(rep, b, reply)
+    rep.check("a reply imports and plans", bool(plan), json.dumps(plan)[:200])
+    rep.eq("every operation resolved",
+           sorted(op["id"] for op in plan["operations"]
+                  if op["state"] == "enabled"),
+           sorted(op["id"] for op in reply["operations"]),
+           json.dumps(plan["blocked"]))
+    rep.check("and it says how many squares would change",
+              plan["changed"] > 20, str(plan["changed"]))
+    rep.check("IMPORTING WROTE NOTHING TO DISK",
+              export.tree_hashes(project) == before)
+    hist_before = b.script(
+        "JSON.stringify(window.__studio.S.state.history)")
+    rep.check("and made no history entry",
+              "proposal" not in hist_before, hist_before[:120])
+    b.screenshot(SHOTS / "X-review.png")
+
+    # ---- 4. before and after, at the same zoom and position -------------
+    at = b.script("""
+      var w = document.getElementById('canvasWrap');
+      return [w.scrollLeft, w.scrollTop, window.__studio.S.zoom];
+    """)
+    click_button(b, "propToggle")
+    time.sleep(0.5)
+    rep.check("the before/after toggle swaps what is drawn",
+              "before" in b.script(
+                  "document.getElementById('propToggle').textContent"),
+              b.script("document.getElementById('propToggle').textContent"))
+    rep.eq("without moving the zoom or the scroll position", b.script("""
+      var w = document.getElementById('canvasWrap');
+      return [w.scrollLeft, w.scrollTop, window.__studio.S.zoom];
+    """), at)
+    b.screenshot(SHOTS / "X-before.png")
+    click_button(b, "propToggle")
+    time.sleep(0.4)
+
+    # ---- 5. rejecting one thing, and the orphan it leaves ---------------
+    b.script("""
+      var box = document.getElementById('propOp-cottage-west');
+      box.checked = false;
+      box.dispatchEvent(new Event('change'));
+      return 1;
+    """)
+    b.wait_for("return window.__studio.proposal.operations.filter("
+               "function (o) { return o.id === 'cottage-west'; })[0]"
+               ".state === 'rejected';", timeout=25, what="the rejection")
+    time.sleep(0.4)
+    after = prop_plan(b)
+    west = next(o for o in after["operations"] if o["id"] == "cottage-west")
+    path = next(o for o in after["operations"]
+                if o["id"] == "cottage-west-path")
+    rep.eq("rejecting a cottage rejects it", west["state"], "rejected")
+    rep.eq("and holds back the path that led to its door",
+           path["state"], "orphaned")
+    rep.check("saying why", bool(path["orphan_because"]),
+              json.dumps(path["orphan_because"]))
+    rep.check("the whole plan was recomputed, not filtered",
+              after["changed"] < plan["changed"],
+              f"{after['changed']} < {plan['changed']}")
+    rep.check("and the review panel explains the orphan",
+              "held back" in b.script(
+                  "document.getElementById('propReview').textContent"),
+              "")
+    b.screenshot(SHOTS / "X-rejected.png")
+
+    # A building is one unit, and the panel says so.
+    rep.check("a building says it is the smallest thing you can reject",
+              "whole or not at all" in b.script(
+                  "document.getElementById('propReview').textContent"))
+
+    # ---- 6. excluding individual squares --------------------------------
+    b.script("""
+      var btns = document.querySelectorAll('#propReview button');
+      for (var i = 0; i < btns.length; i++) {
+        if (btns[i].textContent === 'Show the squares\u2026') {
+          btns[i].click(); return 1;
+        }
+      }
+      return 0;
+    """)
+    time.sleep(0.6)
+    rep.check("the squares of a divisible operation can be listed",
+              "shaped again around the gap" in b.script(
+                  "document.getElementById('propReview').textContent"))
+
+    # ---- 7. accept all, and apply ---------------------------------------
+    click_button(b, "propAcceptAll")
+    b.wait_for("return window.__studio.proposal.operations.every("
+               "function (o) { return o.state === 'enabled'; });",
+               timeout=25, what="accept all")
+    time.sleep(0.4)
+    final = prop_plan(b)
+    rep.eq("Accept all puts everything back exactly as it was planned",
+           final["changed"], plan["changed"])
+    rows_promised = final["rows_after"]
+    rev_before = b.script("window.__studio.S.state.map.revision")
+    click_button(b, "propApply")
+    answer_dialog(b, yes=True, timeout=10)
+    b.wait_for("return !window.__studio.proposal;", timeout=40,
+               what="the apply")
+    time.sleep(0.8)
+    rep.eq("THE APPLIED MAP IS THE PREVIEWED MAP, square for square",
+           b.script("return window.__studio.S.state.map.rows;"),
+           rows_promised)
+    rep.check("the revision moved", b.script(
+        "window.__studio.S.state.map.revision") != rev_before)
+    hist = b.script("JSON.stringify(window.__studio.S.state.history)")
+    rep.check("it arrived as ONE history entry",
+              hist.count("proposal:") == 1, hist[:200])
+    rep.check("and nothing was saved or exported by applying",
+              export.tree_hashes(project) == before)
+    b.screenshot(SHOTS / "X-applied.png")
+
+    # ---- 8. walk it, then undo it ---------------------------------------
+    pt_launch(b, map="watermill_i", cell=[where["x0"], street_y],
+              startKind="picked")
+    rep.check("the result can be walked immediately, unsaved",
+              pt(b, "!!R") is True)
+    moved = pt_hold(b, "right", cells=1)
+    rep.check("the new street is walkable",
+              [moved["x"], moved["y"]] == [where["x0"] + 1, street_y],
+              json.dumps(moved))
+    b.screenshot(SHOTS / "X-playtest.png")
+    pt_exit(b)
+    rep.eq("and leaving the playtest comes back to the same map",
+           b.script("window.__studio.S.state.map.name"), "watermill_i")
+
+    click_button(b, "btnUndo")
+    time.sleep(1.2)
+    rep.eq("ONE undo takes the whole proposal back",
+           b.script("window.__studio.S.state.map.revision"), rev_before)
+    click_button(b, "btnRedo")
+    time.sleep(1.2)
+    rep.eq("and one redo puts all of it back",
+           b.script("return window.__studio.S.state.map.rows;"),
+           rows_promised)
+    click_button(b, "btnUndo")
+    time.sleep(1.2)
+
+    # ---- 9. what it will not do -----------------------------------------
+    npc = b.script("""
+      var ns = window.__studio.S.state.characters.npcs;
+      return ns.length ? ns[0].at : null;
+    """)
+    over = dict(reply)
+    over["operations"] = [
+        {"id": "over-npc", "action": "area", "label": "over a character",
+         "brush": "forest",
+         "rect": [npc[0], npc[1], npc[0], npc[1]], "depends_on": []}]
+    over["base_revision"] = b.script(
+        "window.__studio.S.state.map.revision")
+    got = prop_import(rep, b, over)
+    op = got["operations"][0]
+    rep.eq("writing over a character is refused", op["state"], "blocked")
+    rep.check("naming the square and what is on it",
+              bool(op["conflicts"]) and "stands here" in json.dumps(
+                  op["conflicts"]),
+              json.dumps(op["conflicts"])[:200])
+    rep.eq("and the plan cannot be applied", got["applicable"], False)
+    rep.check("Apply is disabled while it cannot be applied",
+              b.script("document.getElementById('propApply').disabled"))
+    b.screenshot(SHOTS / "X-refused.png")
+
+    # A SMALL SELECTION OF ITS OWN, so "outside" means outside something the
+    # designer really drew rather than outside the whole map.
+    b.script("""
+      window.__studio.api('select', {a: [2, 2], b: [8, 8]})
+        .then(function () {});
+      return 1;
+    """)
+    settle(b)
+    outside = dict(over)
+    outside["operations"] = [
+        {"id": "far", "action": "area", "label": "outside the selection",
+         "brush": "forest", "rect": [6, 6, 12, 12], "depends_on": []}]
+    got = prop_import(rep, b, outside)
+    rep.eq("and so is work outside the selection",
+           got["operations"][0]["state"], "outside")
+    rep.check("saying Studio will not widen it",
+              "will not widen" in json.dumps(
+                  got["operations"][0]["warnings"]),
+              json.dumps(got["operations"][0]["warnings"]))
+
+    # ---- 10. a stale plan ------------------------------------------------
+    b.script("""
+      window.__studio.api('select', {a: [1, 1], b: [30, 22]})
+        .then(function () {});
+      return 1;
+    """)
+    settle(b)
+    good = dict(reply)
+    good["base_revision"] = b.script(
+        "window.__studio.S.state.map.revision")
+    good["operations"] = [
+        {"id": "grove", "action": "area", "label": "a grove",
+         "brush": "forest", "rect": where["grove"], "depends_on": []}]
+    prop_import(rep, b, good)
+    # A HAND EDIT THAT REALLY CHANGES THE SQUARE. Painting a cell with what it
+    # already holds changes nothing, leaves the revision where it was, and
+    # would make this check pass for the wrong reason.
+    rev_was = b.script("window.__studio.S.state.map.revision")
+    target = walkable_cell(b, avoid=[[x, y] for y in range(
+        where["grove"][1], where["grove"][3] + 1)
+        for x in range(where["grove"][0], where["grove"][2] + 1)])
+    pick_brush_named(b, solid_metatile(b))
+    click_cell(b, *target)
+    settle(b)
+    rep.check("a hand edit after the preview really moved the map",
+              b.script("window.__studio.S.state.map.revision") != rev_was,
+              f"painted {target}")
+    fresh = b.async_script("""
+      var done = arguments[arguments.length - 1];
+      window.__studio.api('proposal_plan', {rows: false}, {noRevision: true})
+        .then(function (d) { done(d.plan); }, function () { done(null); });
+    """)
+    rep.eq("an edit after the preview makes the plan stale",
+           (fresh or {}).get("staleness", {}).get("state"), "stale")
+    rep.check("and Studio offers a fresh preview instead of forcing it",
+              "take a fresh brief" in
+              (fresh or {}).get("staleness", {}).get("message", ""),
+              json.dumps((fresh or {}).get("staleness"))[:240])
+    out = prop_api(b, "proposal_apply", {})
+    rep.check("applying a stale plan is REFUSED",
+              out["ok"] is False and "STALE" in out["error"],
+              json.dumps(out)[:200])
+    rep.check("and nothing was written",
+              "proposal" not in b.script(
+                  "JSON.stringify(window.__studio.S.state.history)")
+              or b.script("JSON.stringify(window.__studio.S.state.history)")
+                 .count("proposal:") == 0,
+              b.script("JSON.stringify(window.__studio.S.state.history)")[:200])
+    prop_api(b, "proposal_discard", {})
+    click_button(b, "btnUndo")
+    time.sleep(1.0)
+
+    rep.check("no console error through the proposals group",
+              b.console_errors() == [], str(b.console_errors()))
+    rep.check("AND THE PROJECT ON DISK IS UNTOUCHED BY ALL OF IT",
+              export.tree_hashes(project) == before)
 
 
 # ---------------------------------------------------------------- main ---
@@ -4909,7 +5447,7 @@ def main(argv=None) -> int:
 
     project = build_project(engine_path, "project")
     rep = Report(a.verbose)
-    want = a.only.upper() or "ABCDEFGHIJKLMNOPQRSTUVW"
+    want = a.only.upper() or "ABCDEFGHIJKLMNOPQRSTUVWX"
 
     print(f"NES Map Toolkit Studio -- MAP-3 Rev 2 browser checks")
     print(f"  project {project}")
@@ -4977,6 +5515,8 @@ def main(argv=None) -> int:
                 check_v_playtest(rep, b, project)
             if "W" in want:
                 check_w_preview(rep, b, project, engine)
+            if "X" in want:
+                check_x_proposals(rep, b, project, engine)
         finally:
             try:
                 b.screenshot(SHOTS / "Z-final.png")

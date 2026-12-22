@@ -899,6 +899,103 @@ const GUIDE = [
   ]
 },
 {
+  id: 'proposals',
+  title: 'Proposals — asking an assistant for a layout',
+  keys: ['proposal', 'proposals', 'ai', 'assistant', 'chatgpt', 'claude',
+         'llm', 'generate', 'layout', 'brief', 'prompt', 'schema', 'import',
+         'paste', 'json', 'village layout', 'lay out', 'ask an ai',
+         'nesmap-proposal'],
+  body: [
+    {purpose: 'Describe what you want built, hand the description to whatever '
+              + 'assistant you like, and bring the answer back — then review '
+              + 'every square of it before anything changes.'},
+    {h: 'Studio does not talk to anyone'},
+    {p: 'There is <b>no account, no key, no upload and no network call</b> in '
+        + 'this workflow. Studio writes a brief; <b>you</b> copy or download '
+        + 'it and paste it wherever you like; you bring the reply back by '
+        + 'paste or as a file inside the project. Everything after that '
+        + 'happens here, offline.'},
+    {h: 'Three steps'},
+    {steps: [
+      'Choose <b>the whole map</b> or <b>my selection</b> (press <b>5</b> for '
+      + 'Select and drag a box), write what you want in your own words, and '
+      + 'press <b>Make a brief…</b>.',
+      'Read it. The dialog shows the prompt and <b>every byte that will '
+      + 'leave Studio</b> — the map, its size, the coordinate convention, '
+      + 'your selection, the terrain in it, the squares that must not be '
+      + 'touched, and the brushes and buildings <i>this</i> project has. '
+      + 'Nothing names a file, a folder, an account or another map. Then '
+      + '<b>Download the brief</b> or <b>Copy the prompt</b>.',
+      'When the reply comes back, press <b>Paste a reply…</b> and paste it, '
+      + 'or put the file in the project and press <b>Import a file…</b>. '
+      + 'Importing changes nothing.'
+    ]},
+    {h: 'What a reply may ask for'},
+    {table: [
+      ['route', 'a connected line — a road, a river, a path, a fence — '
+                + 'through two or more points'],
+      ['area', 'a filled rectangle of one brush: a wood, a public square'],
+      ['clear', 'erase one brush from a rectangle, repairing the edges'],
+      ['building', 'one building from a preset, placed whole or not at all'],
+      ['approach', 'a walkable way from a building door to somewhere a '
+                   + 'player can already reach']
+    ]},
+    {p: 'A reply names <b>your project\'s own brushes and presets</b> — never '
+        + 'a metatile, never a legend character, never a colour or a file. '
+        + 'That is what lets the same reply work on a project with different '
+        + 'artwork, and it is why Studio can refuse an operation by name '
+        + 'instead of writing a broken square. Streets and settlements are '
+        + 'these five things combined.'},
+    {h: 'Reviewing it'},
+    {p: 'The map redraws <b>as the proposal would leave it</b>, at the same '
+        + 'zoom and the same scroll position, with every changed square '
+        + 'outlined. <b>Showing: after / before</b> toggles between them. '
+        + 'Each operation is a card with a tick: untick one and the whole '
+        + 'plan is <b>computed again from your map as it is now</b> — so the '
+        + 'automatic shaping an operation caused goes away with it, rather '
+        + 'than being left behind.'},
+    {p: 'An operation whose <b>reason for existing</b> you rejected is held '
+        + 'back as <b>orphaned</b> rather than applied or silently dropped: '
+        + 'reject a cottage and the path to its door waits for you to decide. '
+        + 'A <b>building is one unit</b> — the smallest thing you can reject '
+        + 'is the whole cottage. For a road or a wood you can press '
+        + '<b>Show the squares…</b> and untick them one at a time.'},
+    {h: 'What it will not do'},
+    {p: 'It will not write over a <b>pin</b>, a <b>character</b>, your '
+        + '<b>starting position</b>, a <b>door</b>, the square players '
+        + '<b>arrive</b> on, a <b>landmark</b>, a <b>planning marker</b> or '
+        + 'terrain the rule set <b>protects</b> — including a bridge. An '
+        + 'operation that asks for one is <b>refused and the square named</b>.'},
+    {p: 'It will not write <b>outside your selection</b>, and that includes '
+        + 'the squares an automatic edge repair would want. Studio will not '
+        + 'widen the selection for you: it shows you where the work wanted to '
+        + 'go and asks you to expand the selection or change the plan.'},
+    {p: 'It will not send anything anywhere, save, or export. <b>Save '
+        + 'project</b> and <b>Export playable…</b> stay yours, and the export '
+        + 'gates are unchanged — a proposal cannot smuggle anything past '
+        + 'them.'},
+    {h: 'Applying it'},
+    {p: 'Apply writes <b>exactly the subset you reviewed</b>, as <b>one undo '
+        + 'step</b>. If the map moved between the preview and Apply — '
+        + 'another tab, your own stroke — Studio <b>refuses</b> and offers a '
+        + 'fresh preview rather than forcing a plan nobody looked at. Then '
+        + 'press <b>▶ Playtest</b> and walk it.'},
+    {example: 'Ask for "a village street leading to the existing bridge, two '
+              + 'cottages facing a small square, a grove to the north". '
+              + 'Reject the grove and one cottage, accept the rest, apply, '
+              + 'and walk across the bridge to the remaining front door. One '
+              + 'Ctrl+Z takes all of it back.'},
+    {h: 'What the checks say'},
+    {p: 'The review panel runs the project\'s own validation over the '
+        + 'proposed map and tells <b>new</b> problems apart from the ones '
+        + 'that were already there. A proposal that breaks a required route '
+        + 'is reported as breaking it.'},
+    {undo: '<b>Ctrl+Z</b> — the whole proposal is one step. Importing, '
+           + 'previewing and rejecting make no step at all, because they '
+           + 'change nothing.'}
+  ]
+},
+{
   id: 'playtest',
   title: 'Playtest — walking your map, without the engine',
   keys: ['playtest', 'play', 'walk', 'test', 'try', 'preview', 'simulate',
@@ -1196,6 +1293,11 @@ const GUIDE = [
       ['?', 'open this guide'],
       ['Escape (in the guide)', 'back to the inspector']
     ]},
+    {h: 'Proposals'},
+    {p: 'The Proposals panel has no shortcuts of its own — every step is a '
+        + 'button, because each one is a decision rather than a gesture. '
+        + '<b>5</b> selects the region, <b>Ctrl+Z</b> takes an applied '
+        + 'proposal back, and <b>F5</b> walks the result.'},
     {h: 'While a playtest is running'},
     {p: 'A playtest takes the keyboard for itself, so none of the editing '
         + 'keys above do anything until you leave it. <b>Every one of these '

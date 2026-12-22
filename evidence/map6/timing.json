@@ -1,0 +1,133 @@
+{
+  "engine": {
+    "root": "/local/home/paulcoh/workplace/nes-map-toolkit/build/engine-m2f6",
+    "config": "/local/home/paulcoh/workplace/nes-map-toolkit/build/engine-m2f6/config/engine-demo.json",
+    "revision": "",
+    "describe": "(not a git checkout)",
+    "branch": "",
+    "dirty": false,
+    "ahead_of_origin_main": 0
+  },
+  "bank_bytes": 8192,
+  "budgets_ms": {
+    "comfortable": 250.0,
+    "noticeable": 1000.0,
+    "defect": 3000.0
+  },
+  "maps": [
+    {
+      "label": "a typical village",
+      "width": 28,
+      "height": 20,
+      "encoded_bytes": 623,
+      "operations": 6,
+      "planned_cells": 87,
+      "figures": {
+        "brief": {
+          "n": 7,
+          "min": 0.42,
+          "p50": 0.43,
+          "p95": 0.5,
+          "max": 0.5
+        },
+        "plan (read and resolve)": {
+          "n": 7,
+          "min": 2.44,
+          "p50": 2.51,
+          "p95": 2.77,
+          "max": 2.77
+        },
+        "recompute a subset": {
+          "n": 7,
+          "min": 3.95,
+          "p50": 4.16,
+          "p95": 4.99,
+          "max": 4.99
+        },
+        "apply (one transaction)": {
+          "n": 3,
+          "min": 2.44,
+          "p50": 2.48,
+          "p95": 2.54,
+          "max": 2.54
+        }
+      }
+    },
+    {
+      "label": "the widest legal map (255x31)",
+      "width": 255,
+      "height": 31,
+      "encoded_bytes": 7990,
+      "operations": 6,
+      "planned_cells": 314,
+      "figures": {
+        "brief": {
+          "n": 7,
+          "min": 1.94,
+          "p50": 2.4,
+          "p95": 4.13,
+          "max": 4.13
+        },
+        "plan (read and resolve)": {
+          "n": 7,
+          "min": 8.37,
+          "p50": 9.62,
+          "p95": 13.11,
+          "max": 13.11
+        },
+        "recompute a subset": {
+          "n": 7,
+          "min": 27.07,
+          "p50": 30.63,
+          "p95": 32.9,
+          "max": 32.9
+        },
+        "apply (one transaction)": {
+          "n": 3,
+          "min": 8.85,
+          "p50": 9.36,
+          "p95": 9.69,
+          "max": 9.69
+        }
+      }
+    },
+    {
+      "label": "the tallest legal map (60x128)",
+      "width": 60,
+      "height": 128,
+      "encoded_bytes": 7959,
+      "operations": 6,
+      "planned_cells": 119,
+      "figures": {
+        "brief": {
+          "n": 7,
+          "min": 1.87,
+          "p50": 1.93,
+          "p95": 2.41,
+          "max": 2.41
+        },
+        "plan (read and resolve)": {
+          "n": 7,
+          "min": 4.65,
+          "p50": 4.78,
+          "p95": 7.21,
+          "max": 7.21
+        },
+        "recompute a subset": {
+          "n": 7,
+          "min": 8.1,
+          "p50": 9.2,
+          "p95": 15.37,
+          "max": 15.37
+        },
+        "apply (one transaction)": {
+          "n": 3,
+          "min": 5.33,
+          "p50": 5.4,
+          "p95": 5.51,
+          "max": 5.51
+        }
+      }
+    }
+  ]
+}

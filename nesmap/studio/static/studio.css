@@ -513,3 +513,23 @@ body.playtesting { overflow: hidden; }
 .pt-note { border-color: var(--accent); }
 
 .playtest.primary { background: var(--ok); color: #05221a; font-weight: 600; }
+
+/* ---- MAP-6: the proposals workflow -------------------------------------
+   The review list is the feature. It is in the ordinary right-hand panel
+   rather than a modal, because a designer compares it against the map while
+   reading it, and a modal would cover the thing being reviewed. */
+#propPanel textarea { width: 100%; font: inherit; font-size: 11.5px;
+                      background: var(--panel); color: var(--ink);
+                      border: 1px solid var(--line); border-radius: 3px;
+                      padding: 4px 6px; resize: vertical; }
+#propPanel hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
+.prop-op label { cursor: pointer; }
+.prop-op .sub { margin-left: 20px; }
+.prop-op .warn, .prop-op .muted { margin-left: 20px; }
+#propBriefDialog textarea, #propImportDialog textarea,
+#propSchemaDialog textarea { width: 100%; font-size: 11.5px;
+    background: var(--panel); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 3px; padding: 6px; }
+#propImportDialog input[type=text] { width: 100%; }
+#propBriefDialog .dlg-body, #propImportDialog .dlg-body,
+#propSchemaDialog .dlg-body { max-width: 760px; }

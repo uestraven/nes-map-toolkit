@@ -2,11 +2,11 @@
   "qualification_result": "PASS",
   "failed_steps": [],
   "before": {
-    "review/watermill-map4": 46,
+    "review/watermill-map4": 44,
     "review/watermill-review": 21
   },
   "after": {
-    "review/watermill-map4": 46,
+    "review/watermill-map4": 44,
     "review/watermill-review": 21
   },
   "problems": [],

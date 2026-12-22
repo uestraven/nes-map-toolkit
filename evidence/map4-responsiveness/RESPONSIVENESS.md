@@ -14,19 +14,19 @@ Budgets: instant <= 100 ms, acceptable <= 250 ms, defect > 1000 ms.
 
 | | p50 ms | p95 ms | max ms | verdict | |
 |---|---:|---:|---:|---|---|
-| startup (navigate to ready) | 1166.38 | 1166.38 | 1166.38 | n/a -- once per session | wall clock |
-| redraw at 1x (drawMap) | 2.0 | 7.0 | 25.0 | instant |  |
-| redraw at 2x (drawMap) | 3.0 | 6.0 | 19.0 | instant |  |
-| pencil: one cell, press to answer | 91.0 | 171.0 | 174.0 | acceptable |  |
-| pencil: a 16-cell drag, press to answer | 155.0 | 198.0 | 273.0 | acceptable |  |
-| fill: a 12x8 region, press to answer | 160.5 | 368.0 | 500.0 | slow | the biggest manual gesture there is |
-| terrain preview: ONE pointer move | 139.5 | 235.0 | 282.0 | acceptable | the ghost keeping up with the pointer |
-| terrain gesture: a 12-cell drag, every preview | 2260.0 | 3217.0 | 3217.0 | slow | press, 12 previews, nothing committed; 12 moves, 268.08 ms each at p95 |
-| terrain apply: the same 12 cells | 148.0 | 275.0 | 275.0 | slow |  |
-| building preview: a 5x4 cottage | 147.0 | 246.0 | 262.0 | acceptable |  |
-| snapshot WITH rows | 210 | 242 | 242 | acceptable | 55,899 bytes |
-| snapshot without rows | 204 | 228 | 228 | acceptable | 54,179 bytes |
-| project save (Ctrl+S) | 216.0 | 259.0 | 259.0 | slow | not interactive: a deliberate act with a chip |
+| startup (navigate to ready) | 675.58 | 675.58 | 675.58 | n/a -- once per session | wall clock |
+| redraw at 1x (drawMap) | 1.0 | 3.0 | 5.0 | instant |  |
+| redraw at 2x (drawMap) | 3.0 | 5.0 | 6.0 | instant |  |
+| pencil: one cell, press to answer | 98.0 | 141.0 | 170.0 | acceptable |  |
+| pencil: a 16-cell drag, press to answer | 97.0 | 141.0 | 244.0 | acceptable |  |
+| fill: a 12x8 region, press to answer | 127.0 | 150.0 | 150.0 | acceptable | the biggest manual gesture there is |
+| terrain preview: ONE pointer move | 81.5 | 235.0 | 323.0 | acceptable | the ghost keeping up with the pointer |
+| terrain gesture: a 12-cell drag, every preview | 1187.0 | 1524.0 | 1524.0 | acceptable | press, 12 previews, nothing committed; 12 moves, 127.0 ms each at p95 |
+| terrain apply: the same 12 cells | 124.0 | 143.0 | 143.0 | acceptable |  |
+| building preview: a 5x4 cottage | 81.5 | 176.0 | 180.0 | acceptable |  |
+| snapshot WITH rows | 116 | 195 | 195 | acceptable | 55,899 bytes |
+| snapshot without rows | 99 | 196 | 196 | acceptable | 54,179 bytes |
+| project save (Ctrl+S) | 175.0 | 231.0 | 231.0 | acceptable | not interactive: a deliberate act with a chip |
 
 
 ## the widest LEGAL map, 255x31
@@ -35,19 +35,19 @@ Budgets: instant <= 100 ms, acceptable <= 250 ms, defect > 1000 ms.
 
 | | p50 ms | p95 ms | max ms | verdict | |
 |---|---:|---:|---:|---|---|
-| startup (navigate to ready) | 593.42 | 593.42 | 593.42 | n/a -- once per session | wall clock |
-| redraw at 1x (drawMap) | 26.0 | 52.0 | 112.0 | instant |  |
-| redraw at 2x (drawMap) | 45.0 | 82.0 | 216.0 | instant |  |
-| pencil: one cell, press to answer | 87.5 | 109.0 | 113.0 | acceptable |  |
-| pencil: a 16-cell drag, press to answer | 88.0 | 128.0 | 289.0 | acceptable |  |
-| fill: a 12x8 region, press to answer | 76.5 | 96.0 | 128.0 | instant | the biggest manual gesture there is |
-| terrain preview: ONE pointer move | 118.0 | 238.0 | 364.0 | acceptable | the ghost keeping up with the pointer |
-| terrain gesture: a 12-cell drag, every preview | 1689.0 | 2117.0 | 2117.0 | acceptable | press, 12 previews, nothing committed; 12 moves, 176.42 ms each at p95 |
-| terrain apply: the same 12 cells | 104.0 | 265.0 | 265.0 | slow |  |
-| building preview: a 5x4 cottage | 84.0 | 121.0 | 140.0 | acceptable |  |
-| snapshot WITH rows | 12 | 29 | 29 | instant | 56,719 bytes |
-| snapshot without rows | 11 | 12 | 12 | instant | 40,669 bytes |
-| project save (Ctrl+S) | 144.0 | 160.0 | 160.0 | acceptable | not interactive: a deliberate act with a chip |
+| startup (navigate to ready) | 511.49 | 511.49 | 511.49 | n/a -- once per session | wall clock |
+| redraw at 1x (drawMap) | 13.0 | 20.0 | 20.0 | instant |  |
+| redraw at 2x (drawMap) | 36.0 | 49.0 | 51.0 | instant |  |
+| pencil: one cell, press to answer | 60.5 | 67.0 | 77.0 | instant |  |
+| pencil: a 16-cell drag, press to answer | 61.5 | 128.0 | 165.0 | acceptable |  |
+| fill: a 12x8 region, press to answer | 60.0 | 71.0 | 78.0 | instant | the biggest manual gesture there is |
+| terrain preview: ONE pointer move | 92.5 | 103.0 | 108.0 | acceptable | the ghost keeping up with the pointer |
+| terrain gesture: a 12-cell drag, every preview | 1113.0 | 1280.0 | 1280.0 | acceptable | press, 12 previews, nothing committed; 12 moves, 106.67 ms each at p95 |
+| terrain apply: the same 12 cells | 54.0 | 171.0 | 171.0 | acceptable |  |
+| building preview: a 5x4 cottage | 53.0 | 68.0 | 73.0 | instant |  |
+| snapshot WITH rows | 8 | 11 | 11 | instant | 56,719 bytes |
+| snapshot without rows | 7 | 7 | 7 | instant | 40,669 bytes |
+| project save (Ctrl+S) | 94.0 | 128.0 | 128.0 | acceptable | not interactive: a deliberate act with a chip |
 
 
 ## the tallest LEGAL map, 60x128
@@ -56,19 +56,19 @@ Budgets: instant <= 100 ms, acceptable <= 250 ms, defect > 1000 ms.
 
 | | p50 ms | p95 ms | max ms | verdict | |
 |---|---:|---:|---:|---|---|
-| startup (navigate to ready) | 712.98 | 712.98 | 712.98 | n/a -- once per session | wall clock |
-| redraw at 1x (drawMap) | 16.5 | 40.0 | 46.0 | instant |  |
-| redraw at 2x (drawMap) | 36.0 | 53.0 | 54.0 | instant |  |
-| pencil: one cell, press to answer | 77.0 | 89.0 | 103.0 | instant |  |
-| pencil: a 16-cell drag, press to answer | 80.5 | 135.0 | 136.0 | acceptable |  |
-| fill: a 12x8 region, press to answer | 79.0 | 142.0 | 376.0 | acceptable | the biggest manual gesture there is |
-| terrain preview: ONE pointer move | 99.5 | 144.0 | 144.0 | acceptable | the ghost keeping up with the pointer |
-| terrain gesture: a 12-cell drag, every preview | 1353.0 | 1845.0 | 1845.0 | acceptable | press, 12 previews, nothing committed; 12 moves, 153.75 ms each at p95 |
-| terrain apply: the same 12 cells | 81.0 | 267.0 | 267.0 | slow |  |
-| building preview: a 5x4 cottage | 67.5 | 87.0 | 105.0 | instant |  |
-| snapshot WITH rows | 17 | 32 | 32 | instant | 57,063 bytes |
-| snapshot without rows | 19 | 23 | 23 | instant | 40,687 bytes |
-| project save (Ctrl+S) | 141.0 | 148.0 | 148.0 | acceptable | not interactive: a deliberate act with a chip |
+| startup (navigate to ready) | 424.1 | 424.1 | 424.1 | n/a -- once per session | wall clock |
+| redraw at 1x (drawMap) | 14.0 | 18.0 | 20.0 | instant |  |
+| redraw at 2x (drawMap) | 33.0 | 48.0 | 50.0 | instant |  |
+| pencil: one cell, press to answer | 53.5 | 69.0 | 165.0 | instant |  |
+| pencil: a 16-cell drag, press to answer | 53.5 | 76.0 | 90.0 | instant |  |
+| fill: a 12x8 region, press to answer | 50.0 | 55.0 | 67.0 | instant | the biggest manual gesture there is |
+| terrain preview: ONE pointer move | 73.5 | 90.0 | 93.0 | instant | the ghost keeping up with the pointer |
+| terrain gesture: a 12-cell drag, every preview | 1071.0 | 1113.0 | 1113.0 | instant | press, 12 previews, nothing committed; 12 moves, 92.75 ms each at p95 |
+| terrain apply: the same 12 cells | 56.0 | 139.0 | 139.0 | acceptable |  |
+| building preview: a 5x4 cottage | 56.5 | 63.0 | 66.0 | instant |  |
+| snapshot WITH rows | 8 | 15 | 15 | instant | 57,063 bytes |
+| snapshot without rows | 9 | 10 | 10 | instant | 40,687 bytes |
+| project save (Ctrl+S) | 97.0 | 111.0 | 111.0 | acceptable | not interactive: a deliberate act with a chip |
 
 
 ## STRESS, not a legal map: 61x128
@@ -77,17 +77,17 @@ Budgets: instant <= 100 ms, acceptable <= 250 ms, defect > 1000 ms.
 
 | | p50 ms | p95 ms | max ms | verdict | |
 |---|---:|---:|---:|---|---|
-| startup (navigate to ready) | 658.37 | 658.37 | 658.37 | n/a -- once per session | wall clock |
-| redraw at 1x (drawMap) | 15.0 | 56.0 | 61.0 | instant |  |
-| redraw at 2x (drawMap) | 37.5 | 57.0 | 93.0 | instant |  |
-| pencil: one cell, press to answer | 87.0 | 203.0 | 254.0 | acceptable |  |
-| pencil: a 16-cell drag, press to answer | 77.5 | 102.0 | 117.0 | acceptable |  |
-| fill: a 12x8 region, press to answer | 90.5 | 156.0 | 159.0 | acceptable | the biggest manual gesture there is |
-| terrain preview: ONE pointer move | 117.5 | 142.0 | 144.0 | acceptable | the ghost keeping up with the pointer |
-| terrain gesture: a 12-cell drag, every preview | 1430.0 | 1587.0 | 1587.0 | acceptable | press, 12 previews, nothing committed; 12 moves, 132.25 ms each at p95 |
-| terrain apply: the same 12 cells | 84.0 | 217.0 | 217.0 | acceptable |  |
-| building preview: a 5x4 cottage | 76.0 | 131.0 | 132.0 | acceptable |  |
-| snapshot WITH rows | 8 | 35 | 35 | instant | 59,383 bytes |
-| snapshot without rows | 6 | 7 | 7 | instant | 42,751 bytes |
-| project save (Ctrl+S) | 144.0 | 153.0 | 153.0 | acceptable | not interactive: a deliberate act with a chip |
+| startup (navigate to ready) | 513.64 | 513.64 | 513.64 | n/a -- once per session | wall clock |
+| redraw at 1x (drawMap) | 15.5 | 18.0 | 19.0 | instant |  |
+| redraw at 2x (drawMap) | 35.0 | 48.0 | 48.0 | instant |  |
+| pencil: one cell, press to answer | 55.5 | 65.0 | 193.0 | instant |  |
+| pencil: a 16-cell drag, press to answer | 57.5 | 74.0 | 76.0 | instant |  |
+| fill: a 12x8 region, press to answer | 58.5 | 74.0 | 78.0 | instant | the biggest manual gesture there is |
+| terrain preview: ONE pointer move | 87.5 | 147.0 | 234.0 | acceptable | the ghost keeping up with the pointer |
+| terrain gesture: a 12-cell drag, every preview | 1022.0 | 1080.0 | 1080.0 | instant | press, 12 previews, nothing committed; 12 moves, 90.0 ms each at p95 |
+| terrain apply: the same 12 cells | 71.0 | 255.0 | 255.0 | slow |  |
+| building preview: a 5x4 cottage | 55.5 | 70.0 | 80.0 | instant |  |
+| snapshot WITH rows | 10 | 10 | 10 | instant | 59,383 bytes |
+| snapshot without rows | 9 | 9 | 9 | instant | 42,751 bytes |
+| project save (Ctrl+S) | 92.0 | 148.0 | 148.0 | acceptable | not interactive: a deliberate act with a chip |
 

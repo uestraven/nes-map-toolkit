@@ -13,7 +13,7 @@
   "exit_meaning": "all assertions passed",
   "expected_exit": 0,
   "ok": true,
-  "wall_clock_seconds": 5.9,
+  "wall_clock_seconds": 8.2,
   "timeouts": {
     "mesen_seconds": 300,
     "shell_seconds": 360,

@@ -94,6 +94,11 @@ const S = {
   tileName: null,
   mtName: null,
   inflight: 0,          // see api(): outstanding answers, for the checks
+  //: MAP-6. `propShowBefore` swaps the canvas between the map as it is and
+  //: the map as the proposal would leave it; `propExcluded` is the squares the
+  //: designer has ticked off. Neither touches the document.
+  propShowBefore: false,
+  propExcluded: [],
 };
 
 const $ = (id) => document.getElementById(id);
@@ -263,10 +268,17 @@ function drawMap() {
   canvas.width = m.width * px;
   canvas.height = m.height * px;
   ctx.imageSmoothingEnabled = false;
+  /* MAP-6: THE PROPOSED MAP IS DRAWN IN PLACE, at the same zoom and the same
+   * scroll position, so before and after are compared without anything
+   * moving. The toggle swaps which rows are drawn; it changes nothing else,
+   * and the document itself is untouched either way. */
+  const showProposed = PROP && !S.propShowBefore && PROP.rows_after;
+  const rows = showProposed ? PROP.rows_after : m.rows;
+  const legend = showProposed ? PROP.legend_after : m.legend;
   for (let y = 0; y < m.height; y++) {
-    const row = m.rows[y];
+    const row = rows[y] || m.rows[y];
     for (let x = 0; x < m.width; x++) {
-      const name = m.legend[row[x]];
+      const name = legend[row[x]] || m.legend[row[x]];
       ctx.drawImage(metatileCanvas(name || '\u0000missing', S.zoom),
                     x * px, y * px);
     }
@@ -287,6 +299,38 @@ function drawMap() {
   drawPins();
   drawPending();
   drawAutoPreview();
+  drawProposal();
+}
+
+/* What a proposal would change, marked ON the map: the squares, the ones more
+ * than one operation writes, the ones that fall outside the selection, and the
+ * selection itself. */
+function drawProposal() {
+  if (!PROP) return;
+  const px = cellPx();
+  const sel = PROP.selection;
+  if (sel) {
+    ctx.save();
+    ctx.strokeStyle = '#6fd3ff';
+    ctx.setLineDash([6, 4]);
+    ctx.lineWidth = 2;
+    ctx.strokeRect(sel[0] * px + 1, sel[1] * px + 1,
+                   (sel[2] - sel[0] + 1) * px - 2,
+                   (sel[3] - sel[1] + 1) * px - 2);
+    ctx.restore();
+  }
+  (PROP.cells || []).forEach((c) => {
+    markCell(c.cell[0], c.cell[1],
+             c.overwrites ? '#ffc14d' : 'rgba(120,220,160,.95)', '', 2);
+  });
+  (PROP.outside_selection || []).forEach((cell) => {
+    markCell(cell[0], cell[1], '#ff7b7b', '!', 2);
+  });
+  (PROP.operations || []).forEach((op) => {
+    (op.conflicts || []).forEach((c) => {
+      markCell(c.cell[0], c.cell[1], '#ff5a5a', '×', 3);
+    });
+  });
 }
 
 function markCell(x, y, colour, label, width) {
@@ -1530,6 +1574,357 @@ async function refresh() {
   S.routes = routes.routes;
   S.mtCache.clear();
   applyState(state);     // sets S.state, the viewport size, and redraws
+}
+
+/* ===================================================== MAP-6: proposals ===
+ *
+ * THE WHOLE WORKFLOW IS LOCAL, and the shape of this code is the argument for
+ * it: there is no provider, no key, no upload and no fetch to anywhere but
+ * Studio's own loopback service. A brief is DOWNLOADED or COPIED by the
+ * designer; a reply is PASTED or read from a file inside the project. The
+ * review below is the point of the feature -- nothing is applied that the
+ * designer has not seen square by square.
+ */
+
+let PROP = null;        // the current plan, as the service computed it
+let PROP_BRIEF = null;  // the last brief made, for the dialog's buttons
+let PROP_BEFORE = null; // the rows as they were, for the before/after toggle
+
+function propRegion() {
+  if ($('propRegion').value !== 'selection') return null;
+  const sel = S.state && S.state.selection;
+  return sel ? sel.slice() : null;
+}
+
+function renderPropRegion() {
+  const sel = S.state && S.state.selection;
+  const note = $('propRegionNote');
+  if ($('propRegion').value !== 'selection') {
+    const m = S.state ? S.state.map : null;
+    note.textContent = m ? `${m.width}×${m.height} squares` : '';
+    note.className = 'muted small';
+    return;
+  }
+  if (!sel) {
+    note.textContent = 'nothing selected — press 5 and drag';
+    note.className = 'warn small';
+    return;
+  }
+  const w = Math.abs(sel[2] - sel[0]) + 1;
+  const h = Math.abs(sel[3] - sel[1]) + 1;
+  note.textContent = `(${Math.min(sel[0], sel[2])},${Math.min(sel[1], sel[3])})`
+                   + ` ${w}×${h}`;
+  note.className = 'muted small';
+}
+
+async function makeBrief() {
+  if ($('propRegion').value === 'selection' && !propRegion()) {
+    return say('select a region first: press 5 for Select and drag a box, or '
+               + 'choose "the whole map"');
+  }
+  try {
+    PROP_BRIEF = await api('proposal_brief', {
+      selection: propRegion(), ask: $('propAsk').value, rows: false,
+    }, {noRevision: true});
+  } catch (e) { return fail(e); }
+  const b = PROP_BRIEF;
+  $('propBriefWhere').textContent =
+    `${b.brief.map.name} · revision ${b.base_revision} · `
+    + (b.whole_map ? 'the whole map' : `the rectangle [${b.selection}]`)
+    + ` · brief ${b.brief_id}`;
+  $('propPromptText').value = b.prompt;
+  $('propBriefText').value = JSON.stringify(b.brief, null, 1);
+  $('propPrivacy').textContent = b.privacy_note;
+  $('propBriefDialog').showModal();
+}
+
+function downloadText(name, text, type) {
+  /* A LOCAL DOWNLOAD, through a blob. No request leaves the page: the file is
+   * built here out of text the page already has. */
+  const blob = new Blob([text], {type: type || 'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  say(`${name} saved to your downloads`);
+}
+
+async function copyText(text, what) {
+  /* Clipboard first, and a selected textarea as the fallback -- a browser
+   * that refuses the clipboard without a permission should not leave the
+   * designer with nothing to copy. */
+  try {
+    await navigator.clipboard.writeText(text);
+    say(`${what} copied`);
+  } catch (e) {
+    say(`${what} is selected below — press Ctrl+C`);
+  }
+}
+
+function openPropImport(kind) {
+  $('propImportPaste').hidden = kind !== 'paste';
+  $('propImportFile').hidden = kind !== 'file';
+  $('propImportWhy').hidden = true;
+  $('propImportDialog').dataset.kind = kind;
+  $('propImportDialog').showModal();
+}
+
+async function importProposal() {
+  const kind = $('propImportDialog').dataset.kind;
+  const body = {selection: propRegion()};
+  if (kind === 'file') body.path = $('propImportPath').value.trim();
+  else body.text = $('propImportText').value;
+  try {
+    PROP = await api('proposal_import', body);
+  } catch (e) {
+    /* A REFUSAL IS THE POINT, so it is shown IN the dialog beside the text
+     * that caused it rather than in a status line the designer has to go
+     * looking for. */
+    const why = $('propImportWhy');
+    why.textContent = String(e.message || e);
+    why.hidden = false;
+    return;
+  }
+  $('propImportDialog').close();
+  PROP_BEFORE = S.state.map.rows.slice();
+  renderProposal();
+  showPanel('work');
+  drawMap();
+}
+
+async function chooseProposal(enabled, excluded) {
+  const body = {};
+  if (enabled !== undefined) body.enabled = enabled;
+  if (excluded !== undefined) body.excluded = excluded;
+  try {
+    PROP = await api('proposal_choose', body);
+  } catch (e) { return fail(e); }
+  renderProposal();
+  drawMap();
+}
+
+async function discardProposal() {
+  try { await api('proposal_discard', {}); } catch (e) { /* gone anyway */ }
+  PROP = null;
+  PROP_BEFORE = null;
+  renderProposal();
+  drawMap();
+  say('proposal discarded — nothing was changed by looking at it');
+}
+
+async function applyProposal() {
+  if (!PROP) return;
+  const ok = await ask(
+    'Apply this proposal?',
+    `${PROP.enabled.length} operation(s), ${PROP.changed} square(s). It `
+    + 'arrives as ONE undo step. Nothing is saved or exported.');
+  if (!ok) return;
+  try {
+    const done = await api('proposal_apply', {
+      enabled: PROP.enabled,
+      excluded: (S.propExcluded || []),
+      expect_revision: PROP.expect_revision || S.state.map.revision,
+    });
+    PROP = null;
+    PROP_BEFORE = null;
+    S.propExcluded = [];
+    S.propShowBefore = false;
+    renderProposal();
+    await afterMapChange();
+    drawMap();
+    say(done.message || 'applied');
+  } catch (e) { fail(e); }
+}
+
+function renderProposal() {
+  const box = $('propReview');
+  const chip = $('propChip');
+  box.innerHTML = '';
+  if (!PROP) {
+    box.hidden = true;
+    chip.textContent = '—';
+    chip.className = 'chip';
+    return;
+  }
+  box.hidden = false;
+  chip.textContent = `${PROP.changed} square(s)`;
+  chip.className = 'chip ' + (PROP.applicable ? 'saved' : 'failed');
+
+  if (PROP.summary) box.append(el('p', 'small', PROP.summary));
+  box.append(el('p', 'muted small',
+    `${PROP.source === 'file' ? 'from a file' : 'pasted'} · `
+    + `${PROP.operations.length} operation(s) · `
+    + (PROP.whole_map ? 'the whole map' : `inside [${PROP.selection}]`)));
+  if (PROP.brief_mismatch) {
+    box.append(el('p', 'warn small', PROP.brief_mismatch));
+  }
+  if (PROP.staleness && PROP.staleness.stale) {
+    box.append(el('p', 'warn small', PROP.staleness.message));
+  }
+
+  /* ---- the before/after toggle ------------------------------------- */
+  const row = el('div', 'row tight');
+  const toggle = el('button', S.propShowBefore ? '' : 'active',
+                    S.propShowBefore ? 'Showing: before' : 'Showing: after');
+  toggle.type = 'button';
+  toggle.id = 'propToggle';
+  toggle.title = 'show the map as it is, or as it would be';
+  toggle.onclick = () => {
+    S.propShowBefore = !S.propShowBefore;
+    renderProposal();
+    drawMap();
+  };
+  row.append(toggle);
+  const all = el('button', '', 'Accept all');
+  all.type = 'button';
+  all.id = 'propAcceptAll';
+  all.onclick = () => chooseProposal(PROP.operations.map((o) => o.id), []);
+  const none = el('button', '', 'Reject all');
+  none.type = 'button';
+  none.id = 'propRejectAll';
+  none.onclick = () => chooseProposal([], []);
+  row.append(all, none);
+  box.append(row);
+
+  /* ---- one card per operation -------------------------------------- */
+  PROP.operations.forEach((op) => {
+    const card = el('div', 'conn prop-op'
+      + (op.state === 'blocked' || op.state === 'outside' ? ' broken' : ''));
+    const head = el('div', 'row tight');
+    const tick = document.createElement('input');
+    tick.type = 'checkbox';
+    tick.id = `propOp-${op.id}`;
+    tick.checked = op.state === 'enabled';
+    tick.disabled = op.state === 'blocked' || op.state === 'outside';
+    tick.onchange = () => {
+      const want = new Set(PROP.operations
+        .filter((o) => o.state === 'enabled').map((o) => o.id));
+      if (tick.checked) want.add(op.id); else want.delete(op.id);
+      chooseProposal([...want], S.propExcluded || []);
+    };
+    const lab = document.createElement('label');
+    lab.htmlFor = tick.id;
+    lab.textContent = op.label;
+    head.append(tick, lab);
+    card.append(head);
+    card.append(el('div', 'sub muted',
+      `${op.action}${op.brush ? ' · ' + op.brush : ''}`
+      + `${op.preset ? ' · ' + op.preset : ''} · ${op.changed} square(s)`
+      + (op.excluded ? ` · ${op.excluded} excluded` : '')));
+    if (op.state === 'orphaned') {
+      card.append(el('div', 'warn small',
+        'held back: ' + op.orphan_because.join('; ')
+        + '. Accept what it needs, or reject it.'));
+    }
+    (op.blocked || []).forEach((why) =>
+      card.append(el('div', 'warn small', why)));
+    (op.warnings || []).forEach((why) =>
+      card.append(el('div', 'muted small', why)));
+    if (op.unit_note) card.append(el('div', 'muted small', op.unit_note));
+    if (op.state === 'enabled' && op.divisible && op.changed) {
+      const show = el('button', '', 'Show the squares…');
+      show.type = 'button';
+      show.onclick = () => showOpCells(op);
+      card.append(show);
+    }
+    if (op.door_note) card.append(el('div', 'muted small', op.door_note));
+    if (op.approach_note) {
+      card.append(el('div', 'warn small', op.approach_note));
+    }
+    box.append(card);
+  });
+
+  /* ---- what it does to the project's own checks --------------------- */
+  const f = PROP.findings || {};
+  const fbox = el('div', 'panel small');
+  fbox.append(el('h3', '', 'What the checks say'));
+  fbox.append(el('p', 'muted small',
+    `${f.unchanged_count || 0} problem(s) were already there and still are`));
+  (f.new || []).forEach((n) => fbox.append(el('p', 'warn small',
+    `NEW: ${n.code}${n.cell ? ' at (' + n.cell + ')' : ''} — ${n.message}`)));
+  (f.fixed || []).forEach((n) => fbox.append(el('p', 'small',
+    `fixed: ${n.code}${n.cell ? ' at (' + n.cell + ')' : ''}`)));
+  if (!(f.new || []).length) {
+    fbox.append(el('p', 'small', 'this proposal adds no new problems'));
+  }
+  box.append(fbox);
+
+  if (PROP.outside_selection && PROP.outside_selection.length) {
+    box.append(el('p', 'warn small',
+      `${PROP.outside_selection.length} square(s) fall outside your `
+      + 'selection. Studio will not widen it: expand the selection and make a '
+      + 'fresh brief, or ask for the work to move.'));
+  }
+  if (PROP.overlaps && PROP.overlaps.length) {
+    box.append(el('p', 'muted small',
+      `${PROP.overlaps.length} square(s) are written by more than one `
+      + 'operation; the later one wins and both are named on the map.'));
+  }
+
+  const foot = el('div', 'row tight');
+  const apply = el('button', 'primary', `Apply ${PROP.changed} square(s)`);
+  apply.type = 'button';
+  apply.id = 'propApply';
+  apply.disabled = !PROP.applicable
+                || (PROP.staleness && PROP.staleness.stale);
+  apply.onclick = applyProposal;
+  const drop = el('button', '', 'Discard');
+  drop.type = 'button';
+  drop.id = 'propDiscard';
+  drop.onclick = discardProposal;
+  foot.append(apply, drop);
+  box.append(foot);
+  box.append(el('p', 'muted small', PROP.note));
+}
+
+function showOpCells(op) {
+  /* EXCLUDING ONE SQUARE AT A TIME. The list is the operation's own squares;
+   * ticking one off re-plans the whole proposal, because the shaping around
+   * the gap has to be recomputed rather than trimmed. */
+  const box = $('propReview');
+  const list = el('div', 'panel small');
+  list.append(el('h3', '', `${op.label}: ${op.cells.length} square(s)`));
+  list.append(el('p', 'muted small',
+    'Untick a square to leave it out. The rest is shaped again around the '
+    + 'gap.'));
+  op.cells.slice(0, 200).forEach((c) => {
+    const rowEl = el('div', 'row tight');
+    const tick = document.createElement('input');
+    tick.type = 'checkbox';
+    tick.checked = !(S.propExcluded || [])
+      .some((e) => e[0] === c.cell[0] && e[1] === c.cell[1]);
+    tick.onchange = () => {
+      const out = (S.propExcluded || []).filter(
+        (e) => !(e[0] === c.cell[0] && e[1] === c.cell[1]));
+      if (!tick.checked) out.push(c.cell.slice());
+      S.propExcluded = out;
+      chooseProposal(undefined, out);
+    };
+    const lab = el('span', 'small mono',
+      `(${c.cell[0]},${c.cell[1]}) ${c.before || '—'} → ${c.after}`
+      + (c.reason === 'shaped' ? '  (shaped by the rule)' : ''));
+    rowEl.append(tick, lab);
+    list.append(rowEl);
+  });
+  if (op.cells.length > 200) {
+    list.append(el('p', 'muted small',
+      `${op.cells.length - 200} more not listed`));
+  }
+  box.append(list);
+  list.scrollIntoView({block: 'nearest'});
+}
+
+async function showSchema() {
+  let sch;
+  try {
+    sch = await api('proposal_schema', {rows: false}, {noRevision: true});
+  } catch (e) { return fail(e); }
+  $('propSchemaText').value = JSON.stringify(sch, null, 1);
+  $('propSchemaDialog').showModal();
 }
 
 async function afterMapChange() {
@@ -3888,6 +4283,36 @@ function wireMap4R2() {
   $('planCancel').onclick = () => $('planDialog').close();
   $('planCreate').onclick = createPlan;
   $('planKind').onchange = showPlanDependency;
+
+  /* ---- MAP-6: the proposals workflow -------------------------------- */
+  $('propRegion').onchange = renderPropRegion;
+  $('propBrief').onclick = makeBrief;
+  $('propSchema').onclick = showSchema;
+  $('propPaste').onclick = () => openPropImport('paste');
+  $('propFile').onclick = () => openPropImport('file');
+  $('propBriefClose').onclick = () => $('propBriefDialog').close();
+  $('propBriefDone').onclick = () => $('propBriefDialog').close();
+  $('propDownload').onclick = () => PROP_BRIEF && downloadText(
+    PROP_BRIEF.filename, JSON.stringify(PROP_BRIEF.brief, null, 1));
+  $('propCopyPrompt').onclick = () => {
+    $('propPromptText').select();
+    copyText($('propPromptText').value, 'the prompt');
+  };
+  $('propCopyBrief').onclick = () => {
+    $('propBriefText').select();
+    copyText($('propBriefText').value, 'the brief');
+  };
+  $('propImportClose').onclick = () => $('propImportDialog').close();
+  $('propImportCancel').onclick = () => $('propImportDialog').close();
+  $('propImportGo').onclick = importProposal;
+  $('propSchemaClose').onclick = () => $('propSchemaDialog').close();
+  $('propSchemaDone').onclick = () => $('propSchemaDialog').close();
+  $('propSchemaCopy').onclick = () => {
+    $('propSchemaText').select();
+    copyText($('propSchemaText').value, 'the schema');
+  };
+  $('propSchemaSave').onclick = () => downloadText(
+    'nesmap-proposal-2.schema.json', $('propSchemaText').value);
 }
 
 /* ======================================== MAP-4: terrain, buildings, stamps ==
@@ -4678,6 +5103,10 @@ window.__studio = {
   setMode, saveProject, exportPlayable, selectNpc, moveNpcTo, removeNpcFlow,
   showNotice, hideNotice, renderDeferred, openStart, findNpcIndexAt,
   startPlaytest, playtestFrom, openStartPicker,
+  makeBrief, importProposal, chooseProposal, applyProposal, discardProposal,
+  renderProposal, showSchema, openPropImport, renderPropRegion,
+  get proposal() { return PROP; },
+  get proposalBrief() { return PROP_BRIEF; },
   refreshConnections, renderConnections, startDoorAt, previewDoor,
   createDoor, removeDoor, followLink, revealCell, pickArrivalOnMap,
   refreshPlanning, renderPlanning, openPlanAt, createPlan, draftDialogueFor,

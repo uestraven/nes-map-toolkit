@@ -284,8 +284,36 @@ window.addEventListener('unhandledrejection', (e) =>
       <h2>Stamps</h2>
       <div id="stampPanel" class="panel small"></div>
 
-      <h2>Proposal</h2>
-      <div id="proposal" class="panel small">no proposal loaded</div>
+      <!-- MAP-6. THE WHOLE WORKFLOW IS LOCAL. Studio writes a brief, the
+           designer hands it to whatever assistant they like, and the reply
+           comes back by file or paste. There is no account, no key, no
+           upload and no network call anywhere in this panel. -->
+      <h2>Proposals <span id="propChip" class="chip">—</span></h2>
+      <div id="propPanel" class="panel small">
+        <p class="muted small">Ask an assistant for a layout, then review every
+          square of it before anything changes.</p>
+        <div class="row tight">
+          <label for="propRegion">Region</label>
+          <select id="propRegion">
+            <option value="map">the whole map</option>
+            <option value="selection">my selection</option>
+          </select>
+          <span id="propRegionNote" class="muted small"></span>
+        </div>
+        <label for="propAsk" class="small">What do you want built here?</label>
+        <textarea id="propAsk" rows="3" spellcheck="false"
+          placeholder="Lay out a village street leading to the existing bridge…"></textarea>
+        <div class="row tight">
+          <button id="propBrief" type="button" class="primary">Make a brief…</button>
+          <button id="propSchema" type="button">Schema…</button>
+        </div>
+        <hr>
+        <div class="row tight">
+          <button id="propPaste" type="button">Paste a reply…</button>
+          <button id="propFile" type="button">Import a file…</button>
+        </div>
+        <div id="propReview" class="small" hidden></div>
+      </div>
 
       <h2>History</h2>
       <ul id="history" class="panel list small" aria-label="Undo history"></ul>
@@ -655,6 +683,78 @@ window.addEventListener('unhandledrejection', (e) =>
 
 <!-- WHERE TO START. Offered rather than assumed, and picking a square never
      assigns an authored starting position. -->
+<!-- WHAT WILL LEAVE STUDIO, shown before it leaves. The designer reads the
+     exact bytes; nothing here is sent anywhere by Studio. -->
+<dialog id="propBriefDialog" aria-labelledby="propBriefTitle">
+  <div class="dlg-head"><h2 id="propBriefTitle">Hand this to an assistant</h2>
+    <span class="spacer"></span>
+    <button id="propBriefClose" type="button">Close</button></div>
+  <div class="dlg-body">
+    <p class="muted small" id="propBriefWhere">—</p>
+    <div class="row tight">
+      <button id="propDownload" type="button" class="primary">Download the brief (JSON)</button>
+      <button id="propCopyPrompt" type="button">Copy the prompt</button>
+      <button id="propCopyBrief" type="button">Copy the brief</button>
+    </div>
+    <h3 class="small">The prompt</h3>
+    <textarea id="propPromptText" rows="12" readonly spellcheck="false"></textarea>
+    <h3 class="small">Everything that will leave Studio</h3>
+    <p class="muted small" id="propPrivacy">—</p>
+    <textarea id="propBriefText" rows="14" readonly spellcheck="false"
+              class="mono"></textarea>
+  </div>
+  <div class="dlg-foot">
+    <span class="muted small">Studio sends nothing. Copying or downloading is
+      something you do by hand.</span>
+    <span class="spacer"></span>
+    <button id="propBriefDone" type="button">Close</button></div>
+</dialog>
+
+<dialog id="propImportDialog" aria-labelledby="propImportTitle">
+  <div class="dlg-head"><h2 id="propImportTitle">Bring a reply back</h2>
+    <span class="spacer"></span>
+    <button id="propImportClose" type="button">Cancel</button></div>
+  <div class="dlg-body">
+    <div id="propImportPaste">
+      <label for="propImportText" class="small">Paste the assistant's JSON</label>
+      <textarea id="propImportText" rows="14" spellcheck="false"
+                class="mono" placeholder='{ "format": "nesmap-proposal/2", … }'></textarea>
+    </div>
+    <div id="propImportFile" hidden>
+      <label for="propImportPath" class="small">A .json file inside this project</label>
+      <input id="propImportPath" type="text" spellcheck="false"
+             placeholder="proposals/village.json">
+      <p class="muted small">Studio reads proposals from inside the open
+        project only. Put the file there first.</p>
+    </div>
+    <p id="propImportWhy" class="warn small" hidden></p>
+  </div>
+  <div class="dlg-foot">
+    <span class="muted small">Nothing is changed by importing. You review every
+      square first.</span>
+    <span class="spacer"></span>
+    <button id="propImportCancel" type="button">Cancel</button>
+    <button id="propImportGo" type="button" class="primary">Read it</button></div>
+</dialog>
+
+<dialog id="propSchemaDialog" aria-labelledby="propSchemaTitle">
+  <div class="dlg-head"><h2 id="propSchemaTitle">The reply format</h2>
+    <span class="spacer"></span>
+    <button id="propSchemaClose" type="button">Close</button></div>
+  <div class="dlg-body">
+    <p class="muted small">JSON Schema for <code>nesmap-proposal/2</code>.
+      Hand it to an assistant that accepts one.</p>
+    <div class="row tight">
+      <button id="propSchemaCopy" type="button">Copy</button>
+      <button id="propSchemaSave" type="button">Download</button>
+    </div>
+    <textarea id="propSchemaText" rows="20" readonly spellcheck="false"
+              class="mono"></textarea>
+  </div>
+  <div class="dlg-foot"><span class="spacer"></span>
+    <button id="propSchemaDone" type="button">Close</button></div>
+</dialog>
+
 <dialog id="ptStartDialog" aria-labelledby="ptStartTitle">
   <div class="dlg-head"><h2 id="ptStartTitle">Playtest from where?</h2>
     <span class="spacer"></span>

@@ -663,6 +663,113 @@ def main() -> int:
         b.screenshot(OUT / "38-playtest-draft.png")
         C.pt_tap(b, "escape")
         C.pt_exit(b)
+
+        # ---- MAP-6: the proposals workflow ---------------------------
+        # THE TERRAIN BRUSHES HAVE TO BE READY. An earlier shot undoes the
+        # provisioning it demonstrates, and a brush whose map tiles are
+        # missing is correctly refused -- which is a true screenshot of the
+        # wrong thing.
+        C.open_map_in_browser(b, "watermill_i")
+        C.provision_if_needed(b)
+        b.script("""
+          window.__studio.api('select', {a: [2, 2], b: [12, 18]})
+            .then(function () {});
+          return 1;
+        """)
+        C.settle(b)
+        b.script("""
+          var s = document.getElementById('propRegion');
+          s.value = 'selection'; s.dispatchEvent(new Event('change'));
+          return 1;
+        """)
+        C.set_value(b, "propAsk",
+                    "a village street with two cottages and a grove")
+        C.click_button(b, "propBrief")
+        b.wait_for("document.getElementById('propBriefDialog').open",
+                   timeout=25, what="the brief dialog")
+        time.sleep(0.6)
+        shots.append((
+            "39-proposal-brief",
+            "WHAT WILL LEAVE STUDIO, BEFORE IT LEAVES: the prompt and the "
+            "whole brief, on screen to read first. It carries the map, its "
+            "size, the coordinate convention, the selected region, the "
+            "terrain in it, the squares that must not be touched -- and no "
+            "file path, no folder, no account and no other map. Studio sends "
+            "nothing: copying or downloading it is something the designer "
+            "does by hand"))
+        b.screenshot(OUT / "39-proposal-brief.png")
+        brief = json.loads(b.script(
+            "document.getElementById('propBriefText').value"))
+        C.click_button(b, "propBriefDone")
+        time.sleep(0.3)
+
+        echo = brief["echo_these_verbatim"]
+        reply = {
+            "format": "nesmap-proposal/2",
+            "map": echo["map"], "base_revision": echo["base_revision"],
+            "brief_id": echo["brief_id"],
+            "summary": "a street, two cottages, a square and a grove",
+            "operations": [
+                {"id": "street", "action": "route", "label": "the street",
+                 "brush": "road_dirt", "points": [[3, 15], [11, 15]]},
+                {"id": "square", "action": "area",
+                 "label": "the public square", "brush": "path_stone",
+                 "rect": [6, 11, 8, 13], "depends_on": ["street"]},
+                {"id": "cottage-west", "action": "building",
+                 "label": "the west cottage", "preset": "cottage",
+                 "at": [3, 8], "size": [3, 3], "door_side": "south"},
+                {"id": "cottage-east", "action": "building",
+                 "label": "the east cottage", "preset": "cottage",
+                 "at": [9, 8], "size": [3, 3], "door_side": "south"},
+                {"id": "cottage-west-path", "action": "approach",
+                 "label": "the west path", "brush": "road_dirt",
+                 "from_building": "cottage-west", "to": [4, 15],
+                 "depends_on": ["cottage-west", "street"]},
+                {"id": "grove", "action": "area", "label": "a grove",
+                 "brush": "forest", "rect": [3, 3, 6, 5]},
+            ],
+        }
+        C.click_button(b, "propPaste")
+        b.wait_for("document.getElementById('propImportDialog').open",
+                   timeout=20, what="the import dialog")
+        C.set_value(b, "propImportText", json.dumps(reply))
+        C.click_button(b, "propImportGo")
+        b.wait_for("return !!window.__studio.proposal;", timeout=30,
+                   what="the plan")
+        time.sleep(0.8)
+        shots.append((
+            "40-proposal-review",
+            "THE PROPOSAL, DRAWN IN PLACE: the map as it would be, at the "
+            "same zoom and scroll position, with every changed square "
+            "outlined and the authorized region dashed. One card per "
+            "operation, each with a tick -- and the project's own validation "
+            "run over the proposed map, telling NEW problems apart from the "
+            "ones that were already there. Nothing has been written"))
+        b.screenshot(OUT / "40-proposal-review.png")
+
+        b.script("""
+          var box = document.getElementById('propOp-cottage-west');
+          box.checked = false;
+          box.dispatchEvent(new Event('change'));
+          return 1;
+        """)
+        b.wait_for("return window.__studio.proposal.operations.filter("
+                   "function (o) { return o.id === 'cottage-west'; })[0]"
+                   ".state === 'rejected';", timeout=25,
+                   what="the rejection")
+        time.sleep(0.8)
+        shots.append((
+            "41-proposal-rejected",
+            "REJECTING ONE THING RE-PLANS THE WHOLE PROPOSAL from the map as "
+            "it is now, so the automatic shaping that cottage caused goes "
+            "with it. The path that led to its door is HELD BACK as orphaned "
+            "rather than applied or silently dropped -- its reason for "
+            "existing is gone, and the designer decides. A building is one "
+            "unit: the smallest thing that can be rejected is the whole "
+            "cottage, and the panel says so"))
+        b.screenshot(OUT / "41-proposal-rejected.png")
+        C.prop_api(b, "proposal_discard", {})
+        time.sleep(0.4)
     finally:
         b.stop()
         srv.shutdown()

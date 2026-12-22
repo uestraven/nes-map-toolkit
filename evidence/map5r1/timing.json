@@ -22,24 +22,24 @@
   "figures": {
     "launch (snapshot + first frame)": {
       "n": 12,
-      "min": 115.0,
-      "p50": 120.5,
-      "p95": 161.0,
-      "max": 171.0
+      "min": 62.0,
+      "p50": 109.0,
+      "p95": 116.0,
+      "max": 128.0
     },
     "exit (editor restored)": {
       "n": 12,
-      "min": 8.0,
-      "p50": 21.0,
-      "p95": 35.0,
-      "max": 45.0
+      "min": 6.0,
+      "p50": 7.0,
+      "p95": 12.0,
+      "max": 12.0
     },
     "transition (one step onto a door)": {
       "n": 12,
-      "min": 29.0,
-      "p50": 40.5,
-      "p95": 58.0,
-      "max": 143.0
+      "min": 20.0,
+      "p50": 24.5,
+      "p95": 38.0,
+      "max": 40.0
     },
     "movement rate (simulated clock)": {
       "walk": {

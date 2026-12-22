@@ -83,6 +83,9 @@ class Session:
         self.selection = None
         self.brush = None
         self.pending_proposal = None
+        #: MAP-6: the imported semantic proposal and the designer's choices
+        #: about it. In memory only -- importing and previewing write nothing.
+        self.pending_semantic = None
         self.ts_dirty = False
         self.art_dirty = False
         self.legend_dirty = set()
@@ -165,6 +168,9 @@ class Session:
         self.doc = self.document_for(name)
         self.selection = None
         self.pending_proposal = None
+        # A PROPOSAL IS ABOUT ONE MAP. Switching maps drops it rather than
+        # carrying a plan computed for somewhere else.
+        self.pending_semantic = None
         if self.brush not in (self.doc.map.get("legend") or {}):
             legend = sorted(self.doc.map.get("legend") or {})
             self.brush = legend[0] if legend else None
@@ -406,9 +412,10 @@ class Session:
                 "cells": [[int(x), int(y)] for x, y, _v in plan["cells"]]}
 
     def cancel(self):
-        had = bool(self.selection)
+        had = bool(self.selection) or bool(self.pending_semantic)
         self.selection = None
         self.pending_proposal = None
+        self.pending_semantic = None
         return {"cancelled": had}
 
     def eyedropper(self, at):
@@ -2970,6 +2977,376 @@ class Session:
             "note": ("None of this is exported or runnable. It is kept so the "
                      "intent survives, and reported at export so it is never "
                      "dropped silently."),
+        }
+
+    # ================================================ MAP-6: proposals ======
+    #
+    # THE WORKFLOW, AND WHY IT IS SHAPED LIKE THIS. A designer selects part of
+    # a map, Studio writes a BRIEF describing it, the designer gives that to
+    # whatever assistant they like, and the reply comes back as a file or a
+    # paste. Nothing in Studio talks to a provider: there is no account, no
+    # key, no upload and no network call anywhere in this path, and sharing the
+    # brief is something the designer does by hand.
+    #
+    # WHAT ARRIVES IS DATA, AND IT IS RESOLVED HERE. The reply names this
+    # project's own brushes and building presets -- never a metatile, never a
+    # legend character -- and `proposal.plan` runs each operation through the
+    # same terrain and building code a designer's own gesture goes through.
+    # Everything the plan says is computed against the live document, including
+    # unsaved work, and it is recomputed from that baseline every time the
+    # designer changes their mind about one operation.
+    #
+    # NOTHING IS WRITTEN UNTIL APPLY, and apply re-checks everything the
+    # preview was computed from -- inside the mutation, under the same lock --
+    # because a plan the designer approved five minutes ago is a plan about a
+    # map that may have moved.
+
+    PROPOSAL_KEY = "proposal"
+
+    def proposal_context(self, selection=None, brief_salt=""):
+        """Everything a proposal is resolved against, for the OPEN map."""
+        authored = copy.deepcopy(self.doc.map)
+        sel = selection if selection is not None else self.selection
+        if sel is not None:
+            sel = tuple(int(v) for v in sel)
+            x0, y0, x1, y1 = sel
+            for v, hi, what in ((min(x0, x1), self.doc.width, "x"),
+                                (min(y0, y1), self.doc.height, "y")):
+                if v < 0:
+                    raise SessionError(
+                        f"a selection cannot start at {v} on {what}")
+            if max(x0, x1) >= self.doc.width or max(y0, y1) >= self.doc.height:
+                raise SessionError(
+                    f"that selection runs past the edge of a "
+                    f"{self.doc.width}x{self.doc.height} map")
+        region = (0, 0, max(0, self.doc.width - 1), max(0, self.doc.height - 1))
+        if sel:
+            region = (min(sel[0], sel[2]), min(sel[1], sel[3]),
+                      max(sel[0], sel[2]), max(sel[1], sel[3]))
+        ctx = proposal.Context(
+            authored=authored,
+            tileset=self.tileset,
+            rules=self.rules,
+            presets=self.presets,
+            pins=self.pins(),
+            selection=sel,
+            protections=self._proposal_protections(),
+            brief_id=proposal.brief_id(self.doc.name, self.doc.revision,
+                                       region, brief_salt),
+            map_names=tuple(self.by_name),
+            limits=self.limits,
+            bank_bytes=self.bank_bytes,
+        )
+        return ctx
+
+    def _proposal_protections(self) -> dict:
+        """Every square a proposal must leave alone, with its reason.
+
+        Gathered from the live project rather than from a list kept here, so a
+        character moved a moment ago is protected where they are now.
+        """
+        m = self.doc.map
+        out = {"spawn": [], "npcs": [], "doors": [], "arrivals": [],
+               "landmarks": [], "markers": [],
+               "protected_names": sorted(self.rules.protected)
+                                  if self.rules else []}
+        if m.get("spawn"):
+            out["spawn"].append({"at": list(m["spawn"]),
+                                 "what": "the player's starting position"})
+        for n in m.get("npcs") or []:
+            if n.get("at"):
+                out["npcs"].append({
+                    "at": list(n["at"]),
+                    "what": f"{n.get('name') or 'a character'} stands here"})
+        for tr in m.get("transitions") or []:
+            if tr.get("at"):
+                out["doors"].append({
+                    "at": list(tr["at"]),
+                    "what": f"a door to {tr.get('to')!r} is on this square"})
+        for e in routes.entrances(self.doc.name, self._authored_maps()):
+            out["arrivals"].append({
+                "at": list(e["cell"]),
+                "what": f"players arrive here from {e['from_map']}"})
+        for lid, at in sorted(periods.landmarks(m).items()):
+            out["landmarks"].append({"at": list(at),
+                                     "what": f"the landmark {lid!r}"})
+        for mk in plans_mod.plans_of(m):
+            if mk.get("at"):
+                out["markers"].append({
+                    "at": list(mk["at"]),
+                    "what": f"a planned {mk.get('kind')} is here"})
+        return out
+
+    def proposal_brief(self, selection=None, ask="") -> dict:
+        """The brief, the prompt and the schema -- everything to hand over.
+
+        READ BEFORE IT LEAVES. The designer sees exactly this, and nothing
+        sends it anywhere: the browser offers it as a download and as text to
+        copy, and that is the whole of the sharing mechanism.
+        """
+        ctx = self.proposal_context(selection)
+        the_brief = proposal.brief(ctx, ask=ask)
+        return {
+            "brief": the_brief,
+            "prompt": proposal.prompt(the_brief, ask),
+            "schema": proposal.schema(),
+            "filename": f"{self.doc.name}-brief.json",
+            "brief_id": ctx.brief_id,
+            "base_revision": ctx.revision,
+            "selection": list(ctx.region()),
+            "whole_map": ctx.selection is None,
+            "privacy_note": (
+                "Nothing here names a file, a folder, an account or another "
+                "map. Studio does not send it anywhere -- you do, by hand, to "
+                "whichever assistant you like."),
+        }
+
+    def import_proposal(self, text=None, path=None, selection=None) -> dict:
+        """Read a version-2 proposal from pasted text or a local file.
+
+        ONE VALIDATION PATH for both, because two would eventually disagree and
+        the file one is the one an attacker would reach for.
+        """
+        if (text is None) == (path is None):
+            raise SessionError("give either pasted text or a file, not both")
+        if path is not None:
+            p = pathlib.Path(path)
+            if not p.is_file():
+                raise SessionError(f"there is no file at {p}")
+            size = p.stat().st_size
+            if size > proposal.LIMITS["max_bytes"]:
+                raise SessionError(
+                    f"that file is {size} bytes; the limit is "
+                    f"{proposal.LIMITS['max_bytes']}")
+            raw = p.read_bytes()
+        else:
+            raw = text
+        try:
+            prop = proposal.parse(raw)
+        except proposal.ProposalError as exc:
+            raise SessionError(str(exc)) from None
+        if prop["map"] != self.doc.name:
+            raise SessionError(
+                f"that proposal is for the map {prop['map']!r}; the open map "
+                f"is {self.doc.name!r}. Open that map and import it there")
+        ctx = self.proposal_context(selection)
+        if prop["brief_id"] and prop["brief_id"] != ctx.brief_id:
+            # NOT FATAL, and said rather than ignored: the brief was issued for
+            # a particular revision and region, and the map has moved since.
+            prop["_brief_mismatch"] = (
+                f"this reply echoes brief {prop['brief_id']}, and the current "
+                f"selection and revision would issue {ctx.brief_id}. The map "
+                f"or the selection has changed since the brief was made")
+        self.pending_semantic = {
+            "proposal": prop,
+            "selection": list(ctx.selection) if ctx.selection else None,
+            "enabled": [op["id"] for op in prop["operations"]],
+            "excluded": [],
+            "source": "file" if path is not None else "paste",
+            "imported_against": ctx.revision,
+        }
+        return self.proposal_plan()
+
+    def proposal_choose(self, enabled=None, excluded=None) -> dict:
+        """Change which operations and squares are in, and replan.
+
+        The whole plan is recomputed from the baseline -- see `proposal.plan`.
+        """
+        if not self.pending_semantic:
+            raise SessionError("no proposal has been imported")
+        if enabled is not None:
+            known = {op["id"] for op in
+                     self.pending_semantic["proposal"]["operations"]}
+            unknown = sorted(set(map(str, enabled)) - known)
+            if unknown:
+                raise SessionError(
+                    f"this proposal has no operation(s) {', '.join(unknown)}")
+            self.pending_semantic["enabled"] = sorted(set(map(str, enabled)))
+        if excluded is not None:
+            self.pending_semantic["excluded"] = [
+                [int(x), int(y)] for x, y in excluded]
+        return self.proposal_plan()
+
+    def proposal_discard(self) -> dict:
+        had = bool(self.pending_semantic)
+        self.pending_semantic = None
+        return {"discarded": had,
+                "note": ("Nothing was written at any point: importing and "
+                         "previewing a proposal does not touch the document, "
+                         "its history or any file.")}
+
+    def proposal_plan(self) -> dict:
+        """The current plan, with findings before and after.
+
+        PURE. It is called after every change of mind, and it may not leave a
+        trace in the document, the history or the saved files.
+        """
+        if not self.pending_semantic:
+            return None
+        state = self.pending_semantic
+        ctx = self.proposal_context(state["selection"])
+        out = proposal.plan(ctx, state["proposal"],
+                            enabled=state["enabled"],
+                            excluded=state["excluded"])
+        out["source"] = state["source"]
+        #: THE REVISION THIS PREVIEW IS ABOUT. The page sends it back with
+        #: Apply, so "the map moved between the preview and Apply" is a thing
+        #: the service can check rather than a thing the page has to remember.
+        out["expect_revision"] = self.doc.revision
+        out["brief_mismatch"] = state["proposal"].get("_brief_mismatch", "")
+        out["staleness"] = self._proposal_staleness(state)
+        out["findings"] = self._proposal_findings(out)
+        out["capacity"] = self._proposal_capacity(out)
+        out["selection_note"] = (
+            "every square below is inside the selection"
+            if not out["outside_selection"] else
+            "some squares fall OUTSIDE the selection and were held back")
+        return out
+
+    def _proposal_staleness(self, state) -> dict:
+        """Is this plan still about the map in front of us?"""
+        prop = state["proposal"]
+        if prop["map"] != self.doc.name:
+            return {"state": "wrong_map", "stale": True,
+                    "message": (f"the proposal is for {prop['map']!r}; the "
+                                f"open map is {self.doc.name!r}")}
+        if prop["base_revision"] != self.doc.revision:
+            return {
+                "state": "stale", "stale": True,
+                "base_revision": prop["base_revision"],
+                "current_revision": self.doc.revision,
+                "message": (
+                    f"STALE. This proposal was written against revision "
+                    f"{prop['base_revision']} of {self.doc.name!r}, and the "
+                    f"map is now at {self.doc.revision}. Something has been "
+                    f"edited since -- possibly in another tab. Studio will "
+                    f"not apply it: take a fresh brief, or re-import the "
+                    f"reply against the map as it is now and look at the "
+                    f"differences"),
+            }
+        return {"state": "current", "stale": False,
+                "message": f"current against revision {self.doc.revision}"}
+
+    def _proposal_findings(self, plan_out) -> dict:
+        """What the project's own checks say before and after, told apart.
+
+        THE SAME VALIDATOR, over the same map set, with the proposed rows
+        substituted in. An existing problem must not be reported as something
+        the proposal caused, and a problem the proposal causes must not hide
+        among the existing ones.
+        """
+        before = {f["code"]: f for f in self.findings()}
+        merged = []
+        for m in self.merged_maps():
+            if m.get("name") == self.doc.name:
+                m = dict(m)
+                m["rows"] = list(plan_out["rows_after"])
+                m["legend"] = dict(plan_out["legend_after"])
+            merged.append(m)
+        after_result = validate.validate_set(
+            merged, self.tileset, self.limits, self.bank_bytes,
+            tiles=self.tiles)
+        after = [f.as_dict() for f in after_result["findings"]]
+        key = lambda f: (f["code"], f.get("map"), str(f.get("cell")))   # noqa
+        before_keys = {key(f) for f in self.findings()}
+        after_keys = {key(f) for f in after}
+        return {
+            "before_count": len(before_keys),
+            "after_count": len(after_keys),
+            "new": [f for f in after if key(f) not in before_keys],
+            "fixed": [f for f in self.findings() if key(f) not in after_keys],
+            "unchanged_count": len(before_keys & after_keys),
+            "note": ("The same validator, over the same set, with the proposed "
+                     "squares substituted in. Problems that were already there "
+                     "are listed as unchanged, not as something this proposal "
+                     "did."),
+        }
+
+    def _proposal_capacity(self, plan_out) -> dict:
+        """What it costs. A repaint costs nothing; a new legend entry does."""
+        after = dict(self.doc.map)
+        after["rows"] = list(plan_out["rows_after"])
+        after["legend"] = dict(plan_out["legend_after"])
+        return {
+            "before": capacity.map_encoded_bytes(self.doc.map),
+            "after": capacity.map_encoded_bytes(after),
+            "legend_added": plan_out.get("legend_added") or {},
+            "note": ("Tile data is width x height whatever is painted, so a "
+                     "repaint costs nothing. A map tile this project had not "
+                     "used before costs artwork, which the capacity panel "
+                     "accounts for separately."),
+        }
+
+    def apply_proposal_plan(self, enabled=None, excluded=None,
+                            expect_revision=None, revision=None) -> dict:
+        """Apply exactly the reviewed subset, as ONE undoable transaction.
+
+        EVERYTHING IS RE-CHECKED HERE, inside the mutation. The preview the
+        designer approved was computed against a map, a rule set, a tileset and
+        a selection; if any of those has moved, this refuses and offers a fresh
+        preview rather than forcing a plan nobody reviewed through.
+        """
+        self.require_revision(revision)
+        if not self.pending_semantic:
+            raise SessionError("no proposal has been imported")
+        state = self.pending_semantic
+        if enabled is not None or excluded is not None:
+            self.proposal_choose(enabled, excluded)
+            state = self.pending_semantic
+        if expect_revision and expect_revision != self.doc.revision:
+            raise SessionError(
+                f"the map moved between the preview and Apply: you reviewed "
+                f"revision {expect_revision} and it is now "
+                f"{self.doc.revision}. Nothing was changed -- look at the "
+                f"fresh preview before applying")
+        st = self._proposal_staleness(state)
+        if st["stale"]:
+            raise SessionError(st["message"])
+
+        plan_out = self.proposal_plan()
+        if not plan_out["applicable"]:
+            if plan_out["blocked"]:
+                raise SessionError(
+                    "this proposal cannot be applied: "
+                    + "; ".join(f"{b['id']}: {'; '.join(b['why'])}"
+                                for b in plan_out["blocked"][:3]))
+            raise SessionError(
+                "nothing in this proposal would change anything on this map")
+        if not plan_out["changed"]:
+            return {"applied": False, "changed": 0,
+                    "message": "nothing to change"}
+
+        before_revision = self.doc.revision
+        label = (f"proposal: {len(plan_out['enabled'])} operation(s), "
+                 f"{plan_out['changed']} cell(s)")
+        applied = self.doc.apply_result(
+            rows=list(plan_out["rows_after"]),
+            legend=dict(plan_out["legend_after"]),
+            label=label, source="proposal")
+        if not applied:
+            # EMPTY CHANGES CREATE NO HISTORY, which is `apply_result`'s own
+            # contract: it returns False when the result equals the original.
+            return {"applied": False, "changed": 0,
+                    "message": "nothing to change"}
+        if plan_out.get("legend_added"):
+            self.legend_dirty.add(self.doc.name)
+        self.pending_semantic = None
+        self._result = None
+        self._touch()
+        self.last_message = (
+            f"{label}; one undo takes all of it back. Nothing was saved or "
+            f"exported.")
+        return {
+            "applied": True,
+            "changed": plan_out["changed"],
+            "operations": plan_out["enabled"],
+            "revision_before": before_revision,
+            "revision_after": self.doc.revision,
+            "message": self.last_message,
+            "cells": plan_out["cells"],
+            "note": ("Applied as one transaction. Save Project and Export "
+                     "playable are still explicit, and the export gates are "
+                     "unchanged."),
         }
 
     def _write_editor(self, mutate, label):
