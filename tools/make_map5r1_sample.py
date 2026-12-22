@@ -182,11 +182,11 @@ authored work: delete it, edit it, break it.
 **Launch it:**
 
 ```
-python3 -m nesmap.studio --project {root} \\
-    --engine {engine.root} \\
-    --rules rules/watermill-starter.json \\
-    --presets rules/watermill-buildings.json
+./studio --project {root} --engine {engine.root}
 ```
+
+The terrain rules and the building presets are the launcher's own defaults, so
+there is nothing else to pass.
 
 **Then, in five minutes:**
 
@@ -233,10 +233,7 @@ ROM**.
           f"({track.stat().st_size} bytes, synthesised)")
     print(f"  walkthrough: {note.relative_to(root)}")
     print("\nlaunch it with:")
-    print(f"  python3 -m nesmap.studio --project {root} "
-          f"--engine {engine.root} \\\n"
-          f"      --rules rules/watermill-starter.json "
-          f"--presets rules/watermill-buildings.json")
+    print(f"  ./studio --project {root} --engine {engine.root}")
     return 0
 
 

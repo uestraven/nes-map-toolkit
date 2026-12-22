@@ -403,7 +403,15 @@ python3 tools/make_map5r1_sample.py --engine build/engine-m2f6
 builds a **disposable** village under `build/map5r1/sample` — a street, a
 cottage with its door linked both ways, a resident with a two-page drafted line,
 a chest to open once, and a synthesised preview track on both maps — and prints
-the one command that launches Studio on it. The sample carries its own numbered
+the one command that launches Studio on it:
+
+```
+./studio --project build/map5r1/sample/projects/thornbury \
+         --engine build/engine-m2f6
+```
+
+The terrain rules and building presets are the launcher's own defaults, so
+there is nothing else to pass. The sample carries its own numbered
 **five-minute walkthrough** (`README-MAP5R1-SAMPLE.md`), and
 `tools/run_map5r1_walkthrough.py` presses every key in it and asserts every
 coordinate it states, so the walkthrough and the build cannot drift apart.
