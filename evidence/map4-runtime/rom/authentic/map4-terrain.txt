@@ -1,0 +1,19 @@
+PASS terrain: the first scene became ready
+PASS terrain: the shaped map is the scene the ROM boots into (got 0, want 0)
+PASS terrain: the scene settled after the load
+INFO starting at (3,12)
+INFO terrain: walked to the road's west end step 1 (r) was absorbed at (3,12); pressing again
+PASS terrain: walked to the road's west end
+PASS terrain: walked to the road's west end: expected to be standing at (4,20) but am at (4,20)
+PASS terrain: walked ALONG THE ROAD the rule drew
+PASS terrain: walked ALONG THE ROAD the rule drew: expected to be standing at (12,20) but am at (12,20)
+PASS terrain: walked to the bank beside the new water
+PASS terrain: walked to the bank beside the new water: expected to be standing at (23,18) but am at (23,18)
+PASS terrain: stepping into the water the river rule painted is REFUSED
+PASS terrain: walked to the square below the cottage wall
+PASS terrain: walked to the square below the cottage wall: expected to be standing at (6,19) but am at (6,19)
+PASS terrain: stepping into the cottage wall is REFUSED
+PASS terrain: walked to the bridge's west end
+PASS terrain: walked to the bridge's west end: expected to be standing at (13,12) but am at (13,12)
+PASS terrain: walked ACROSS THE BRIDGE
+PASS terrain: walked ACROSS THE BRIDGE: expected to be standing at (18,12) but am at (18,12)

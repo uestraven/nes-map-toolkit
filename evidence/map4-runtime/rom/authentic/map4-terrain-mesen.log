@@ -1,0 +1,45 @@
+------------------------------------------------------
+Loading rom: rom.nes
+File CRC32: 0xCB672EE7
+PRG CRC32: 0x30130E20
+PRG+CHR CRC32: 0x533ED443
+[iNes] NES 2.0 file: Yes
+[iNes] Mapper: 4 Sub: 0
+[iNes] PRG ROM: 512 KB
+[iNes] CHR ROM: 256 KB
+[iNes] CHR RAM: 0 KB
+[iNes] Work RAM: 0 KB
+[iNes] Save RAM: 8 KB
+[iNes] Mirroring: Horizontal
+[iNes] Battery: Yes
+[Input] 2 NES controllers connected
+@@M mode=authentic
+@@M frame_budget=90000
+@@L PASS terrain: the first scene became ready
+@@L PASS terrain: the shaped map is the scene the ROM boots into (got 0, want 0)
+@@L PASS terrain: the scene settled after the load
+@@L INFO starting at (3,12)
+@@M spawn=3,12
+@@L INFO terrain: walked to the road's west end step 1 (r) was absorbed at (3,12); pressing again
+@@L PASS terrain: walked to the road's west end
+@@L PASS terrain: walked to the road's west end: expected to be standing at (4,20) but am at (4,20)
+@@L PASS terrain: walked ALONG THE ROAD the rule drew
+@@L PASS terrain: walked ALONG THE ROAD the rule drew: expected to be standing at (12,20) but am at (12,20)
+@@L PASS terrain: walked to the bank beside the new water
+@@L PASS terrain: walked to the bank beside the new water: expected to be standing at (23,18) but am at (23,18)
+@@L PASS terrain: stepping into the water the river rule painted is REFUSED
+@@L PASS terrain: walked to the square below the cottage wall
+@@L PASS terrain: walked to the square below the cottage wall: expected to be standing at (6,19) but am at (6,19)
+@@L PASS terrain: stepping into the cottage wall is REFUSED
+@@L PASS terrain: walked to the bridge's west end
+@@L PASS terrain: walked to the bridge's west end: expected to be standing at (13,12) but am at (13,12)
+@@L PASS terrain: walked ACROSS THE BRIDGE
+@@L PASS terrain: walked ACROSS THE BRIDGE: expected to be standing at (18,12) but am at (18,12)
+@@M finished_at=18,12
+@@M failures=0
+@@M mode_final=authentic
+@@M mutating_calls=0
+@@M frames=1773
+@@M checks=19
+@@M failures=0
+@@X 0

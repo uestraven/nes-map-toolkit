@@ -13,7 +13,9 @@ fence, drag out a cottage, save it as a reusable stamp, and pin a hand-made
 corner so the rules leave it alone — all from the browser, without editing a
 rule file or writing a line of code.
 
-**Browser checks A–L: 338 of 338 pass.** 60 of them are new (groups J, K, L);
+**Browser checks A–L: 338 of 338 pass** when this was written; the suite has
+since grown to A–Q and 459 of 459 under MAP-4-R2. 60 of the original ones were
+new (groups J, K, L);
 12 more were added to the guide group because every new tool has its own page.
 **`tests/test_map4.py`: 35 of 35**, headless, which is where determinism and
 repeated application are proved rather than from screenshots.
@@ -252,8 +254,8 @@ Screenshots: `evidence/studio/` plus `J-river-preview`, `J-river-applied`,
 | **C Buildings** — resize, door, presets, stamp saved and reused, clipping, missing references, blocked approaches | group L for the browser path; `test_map4.py` for clipping, missing references, incompatible tilesets and obstructed approaches |
 | **D Isolation** — Period II only, other periods unchanged, fixtures and originals intact | `automation_touches_only_the_active_map`, `the_shared_artwork_is_unchanged_by_ordinary_placement`, plus group D |
 | **E Safety** — obstructed crossing, grouped guidance, refusal, retained work, unchanged export; over-budget rule set; stale edits; interrupted save | group E and group I unchanged; `an_over_budget_rule_set_is_refused_before_it_is_applied`; the stale-write tests; `run_map2_r2.py` |
-| **F Runtime** — compile, graphics, traversal, collision, entrance, ledger | `an_automated_map_compiles_and_the_ledger_agrees`, plus the four retained Mesen qualifications. **See §8 — the emulator walk of an automated map is not yet written.** |
-| **G Usability** — offline launch, help, search, manual tools alongside automation, responsiveness | groups A, H and K. **Responsiveness is not instrumented — see §8.** |
+| **F Runtime** — compile, graphics, traversal, collision, entrance, ledger | `an_automated_map_compiles_and_the_ledger_agrees`, the four retained Mesen qualifications, and — **closed under MAP-4-R2's authorization** — `tools/run_map4_runtime.py`, which walks a rule-shaped map in Mesen: **17 of 17**. See §8.1. |
+| **G Usability** — offline launch, help, search, manual tools alongside automation, responsiveness | groups A, H and K, and — **closed under MAP-4-R2's authorization** — `tools/run_map4_responsiveness.py`, measured in the browser on three map sizes. See §8.2. |
 
 ---
 
@@ -292,18 +294,62 @@ scrolled view pressed on the toolbar — silently doing nothing, which reads as
 
 Stated plainly.
 
-1. **The emulator walk of an automated map is not written.** `test_map4.py`
-   compiles a browser-edited, rule-shaped map and reconciles the ledger with
-   the compiler and `ld65`, and the four retained Mesen qualifications still
-   pass — but **check F's in-emulator verification of a river's blocked water,
-   a building's collision and a bridge traversal on a MAP-4 sample is
-   outstanding.** The harness pattern exists (`harness/qualify_map3_accept.lua`)
-   and this is the clearest next piece of work.
-2. **Responsiveness is not instrumented.** No stroke felt slow in use at 1× to
-   8× on a 32×24 map, and a terrain stroke is one request on press plus one per
-   pointer move, debounced by sequence number so a later gesture discards an
-   earlier reply. But **no measurement was taken and no figure is claimed**.
-   A 255×128 map has not been tried.
+1. ~~The emulator walk of an automated map is not written.~~ **CLOSED**, under
+   the authorization given with MAP-4-R2's review.
+   `tools/run_map4_runtime.py` + `harness/qualify_map4_terrain.lua` draw a
+   road, a river and a cottage through the real `Session`, export through the
+   three gates, compile and link a ROM, and walk it in Mesen 2.1.1 against an
+   itinerary computed from the toolkit's own reachability grid:
+
+   | | |
+   |---|---|
+   | the road the rule shaped | **carries the player**, all nine squares of it |
+   | the water the river rule painted | **refuses** a step |
+   | the cottage wall | **refuses** a step |
+   | the hand-authored bridge | **still crosses** after automation ran |
+   | the bank the rule shaped | is **standable** — the probe beside the water is made from it |
+
+   **17 of 17 checks pass.** Execution mode is authentic: no injected state, no
+   memory write, no cheat, and every leg starts where the last one ended
+   because there is no teleport in the game. Evidence in
+   `evidence/map4-runtime/`.
+2. ~~Responsiveness is not instrumented.~~ **CLOSED**, under the same
+   authorization. `tools/run_map4_responsiveness.py` measures it in a real
+   Firefox with every clock **inside the page**, so none of the harness's own
+   round trip is counted as the editor's. Budgets are stated before the
+   numbers: p95 ≤ 100 ms is instant, ≤ 250 ms acceptable, > 1000 ms a defect.
+
+   **Nothing exceeds budget on any map size.** The worst interactive figure is
+   a terrain preview on the widest map that fits the bank, at **93 ms p95**.
+
+   | | 32×24 fixture | 255×31 widest | 61×128 tallest |
+   |---|---:|---:|---:|
+   | redraw at 1× | 2 | 17 | 16 |
+   | redraw at 2× | 5 | 45 | 40 |
+   | pencil, one cell | 47 | 80 | 43 |
+   | fill, a 12×8 region | 56 | 51 | 46 |
+   | **terrain preview, one pointer move** | **40** | **93** | **79** |
+   | terrain apply, 12 cells | 40 | 49 | 47 |
+   | building preview, 5×4 | 38 | 50 | 48 |
+   | project save | 123 | 125 | 133 |
+
+   *(p95 milliseconds, 12 repeats each. Full table, including a 12-move drag
+   amortised per move, in `evidence/map4-responsiveness/RESPONSIVENESS.md`.)*
+
+   **A 255×128 map cannot be tried, because it cannot exist.** It encodes to
+   **32,919 bytes** against an **8,192-byte** bank — four times the whole bank.
+   The widest and tallest single maps that *do* fit are measured instead, and
+   they are computed from the engine's own limits by the same
+   `capacity.hypothetical` the capacity panel uses, not guessed: **255×31**
+   (7,990 bytes) and **61×128** (8,087 bytes). A map that big has to be alone
+   in the project, so each is measured in a project containing only itself.
+
+   One thing the measurement found that no amount of use would have: on the
+   four-map fixture, asking for a snapshot **without** rows saves almost
+   nothing (37,685 against 39,405 bytes), because the payload is dominated by
+   the validation findings for four maps rather than by the rows. On a lone big
+   map the saving is real — 25,207 against 41,257 bytes, 39% — which is where
+   it was designed to matter and where it works.
 3. **Every starter shape is binary** — a quadrant is either the terrain or the
    background — because the Watermill artwork has no *shaped* shoreline or
    road-edge tiles. The result is readable and blocky at NES resolution and
@@ -343,8 +389,10 @@ Stated plainly.
 3. **Linking a door to a transition** is the obvious next thing a designer will
    ask for after placing a building, and it is currently MAP-5. Worth
    confirming that is where you want it.
-4. **Check F's emulator walk** (§8.1) — whether to complete it as a MAP-4
-   follow-up or fold it into the next milestone's qualification.
+4. ~~**Check F's emulator walk** (§8.1) — whether to complete it as a MAP-4
+   follow-up or fold it into the next milestone's qualification.~~
+   **Answered: complete both, under existing authorization.** §8.1 and §8.2 are
+   closed; both now run inside `tools/run_all.py`.
 
 ---
 

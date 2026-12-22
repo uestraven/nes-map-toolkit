@@ -191,6 +191,16 @@ def main() -> int:
             [py, "tools/run_map2_rom.py", "--engine", engine]))
 
     if a.skip_mesen or a.skip_rom:
+        print("\nSKIPPED: the MAP-4 runtime check (--skip-mesen/--skip-rom)")
+    elif not shutil.which("docker") or not (
+            pathlib.Path.home() / ".local/cc65-2.19/bin/ca65").is_file():
+        print("\nSKIPPED: the MAP-4 runtime check -- needs cc65 and docker")
+    else:
+        steps.append(run(
+            "MAP-4 check F: a rule-shaped map walked in Mesen",
+            [py, "tools/run_map4_runtime.py", "--engine", engine]))
+
+    if a.skip_mesen or a.skip_rom:
         print("\nSKIPPED: the MAP-4-R2 runtime check (--skip-mesen/--skip-rom)")
     elif not shutil.which("docker") or not (
             pathlib.Path.home() / ".local/cc65-2.19/bin/ca65").is_file():
@@ -254,6 +264,13 @@ def main() -> int:
     else:
         steps.append(run("MAP-3/R1/MAP-4/R2: checks A-Q in a real desktop browser",
                          [py, "tools/studio_checks.py", "--engine", engine]))
+        # MEASURED, NOT FELT. Separate from the checks above because a check
+        # wants a fixed scenario and a timing wants repetition, and one run
+        # cannot serve both well.
+        steps.append(run("MAP-4 check G: responsiveness, measured in the "
+                         "browser",
+                         [py, "tools/run_map4_responsiveness.py",
+                          "--engine", engine, "--repeats", "12"]))
 
     print(f"\n{'=' * 74}\nsummary")
     failed = [s for s in steps if s["returncode"] != 0]

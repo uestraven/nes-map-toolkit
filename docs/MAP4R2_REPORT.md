@@ -41,8 +41,10 @@ headless   test_toolkit 61   test_map1 40   test_map2 51   test_map3 25
            test_studio  32   test_diagnostics 23   test_map4 35
            test_map4r2  37                                ─── 304 total
 browser    checks A–Q: 459 of 459, in a real Firefox
-hardware   check F: 25 of 25, in Mesen 2.1.1, on the ROM Studio's export built
-everything python3 tools/run_all.py --engine build/engine-m2f6 → 33 of 33 steps
+hardware   R2 check F: 25 of 25 in Mesen 2.1.1, on the ROM Studio's export built
+           MAP-4 check F: 17 of 17, a rule-shaped map walked
+measured   MAP-4 check G: responsiveness, nothing over budget on three map sizes
+everything python3 tools/run_all.py --engine build/engine-m2f6 → 35 of 35 steps
 ```
 
 **Try it in ten seconds:**
@@ -402,13 +404,24 @@ only one, because by then ten consecutive single presses have been honoured.
 
 ## 9. Known limitations and what was not run
 
-**Not run, and it matters:**
+**MAP-4-R1's two outstanding items are now closed**, on the Executive's
+instruction, under this assignment's authorization. Both run inside
+`tools/run_all.py` and both are written up in `docs/MAP4_REPORT.md` §8.1 and
+§8.2:
 
-* **No emulator walk of an automated MAP-4 map.** Check F is done (§6a), but it
-  walks the *character* change. MAP-4's own runtime item — walking a map whose
-  terrain a rule set shaped — remains outstanding for MAP-4 closure.
-* **No responsiveness measurement.** MAP-4-R1's runtime and responsiveness
-  qualification is still in scope for MAP-4 closure and is not claimed here.
+* **A rule-shaped map, walked in Mesen** — `tools/run_map4_runtime.py`. The
+  road the rule shaped carries the player, the water it painted refuses a step,
+  a cottage wall refuses a step, the bank it shaped is standable, and the
+  hand-authored bridge still crosses after automation ran. **17 of 17.**
+* **Responsiveness, measured** — `tools/run_map4_responsiveness.py`, with every
+  clock inside the page and the budgets stated before the numbers. **Nothing
+  exceeds budget on any map size**; the worst interactive figure is a terrain
+  preview at **93 ms p95** on the widest map the bank can hold. A **255×128**
+  map cannot be measured because it cannot exist — 32,919 bytes against an
+  8,192-byte bank — so the widest (**255×31**) and tallest (**61×128**) maps
+  that do fit were measured instead.
+
+**Nothing in MAP-4 or MAP-4-R2 is now left unrun.**
 
 **Deliberately not in this revision:** dialogue, scripting, events, door
 linking, object authoring (MAP-5), expanded AI workflows (MAP-6) and
@@ -427,6 +440,15 @@ Studio; painting around them can.
 * **Check F walks one character on one map.** It is the Executive's case end to
   end, not a sweep: a second character, a tier-2 population over the
   eight-active limit, and a move across periods are not covered on hardware.
+* **The responsiveness figures are from one host.** Amazon Linux 2, Linux
+  5.10.276 x86-64, Firefox 153.8.0esr, headless. They are a measurement, not a
+  guarantee on other hardware; the tool is in `run_all.py` so any host can
+  produce its own.
+* **A big map has to be alone in the project.** The fixture's four maps already
+  occupy 2,930 of the 8,192-byte bank, so the widest and tallest maps were
+  measured in projects containing only themselves. That is a property of the
+  cartridge, not of Studio, but it means the big-map figures are not
+  "the fixture plus a big map".
 * **Cross-tree writes through shared links stay disabled** (D9), as directed.
   Shared artwork reached through a shortcut is copied into the project instead.
 * **A refused export records the attempt** in `.nesmap-studio/project.json`. That
@@ -444,12 +466,25 @@ python3 tools/link_fixture.py --engine ~/workplace/jrpg-engine
 
 ---
 
-## 10. Decisions needing Executive attention
+## 10. Decisions — raised, and answered
 
-1. **Which eleven demonstration NPC records?** §7. The check asserts ten.
-2. **Is "a refused export records the attempt" acceptable?** §9. It is how the
-   panel can say what was refused and when. If a refusal must leave *nothing* on
-   disk at all, say so and the record becomes session-only.
-3. **MAP-4's own emulator walk.** §9. Check F is done for the character
-   change; walking an automated *terrain* map on hardware is the MAP-4 item
-   still outstanding, along with MAP-4-R1's responsiveness measurement.
+All four were put to the Executive and all four are settled. Recorded here so
+the reasoning is not lost.
+
+1. **The demonstration NPC count: ten, not eleven** (§7). **Correction
+   accepted** after independent verification of the pushed resources; the
+   assignment's count was wrong. The ten-record regression assertion stays as
+   it is.
+2. **A refused export records the attempt** in `.nesmap-studio/project.json`
+   (§9). **Approved as persistent metadata** — knowing when an export failed
+   and why is useful — on the condition that the authored map content and the
+   previous playable export are unchanged, which §2 and the checks in groups
+   E, I, M and N establish byte for byte.
+3. **MAP-4-R1's two outstanding items.** **Complete both under existing
+   authorization.** Done: §9 and `docs/MAP4_REPORT.md` §8.1 and §8.2. The R2
+   character verification was accepted as satisfying its own requirement; R1's
+   terrain walk and responsiveness measurement were independently outstanding
+   and are now closed.
+4. **Resetting the review sample.** **No further action required** — the
+   qualification run established that the sample is current, because
+   `run_all.py` rebuilds it with `--force` on every run.

@@ -1,0 +1,149 @@
+{
+  "engine": {
+    "root": "/local/home/paulcoh/workplace/nes-map-toolkit/build/engine-m2f6",
+    "config": "/local/home/paulcoh/workplace/nes-map-toolkit/build/engine-m2f6/config/engine-demo.json",
+    "revision": "",
+    "describe": "(not a git checkout)",
+    "branch": "",
+    "dirty": false,
+    "ahead_of_origin_main": 0
+  },
+  "rom_sha256": "5c4280aab91b824a1530b93fce344464a63318f5dd7cb5b8229cf2b9560beea4",
+  "road": [
+    [
+      4,
+      20
+    ],
+    [
+      12,
+      20
+    ]
+  ],
+  "water_probe": [
+    24,
+    18
+  ],
+  "bank": [
+    23,
+    18
+  ],
+  "wall_probe": [
+    6,
+    16
+  ],
+  "stood_below_wall": [
+    6,
+    19
+  ],
+  "bridge": [
+    [
+      13,
+      12
+    ],
+    [
+      18,
+      12
+    ]
+  ],
+  "probes": {
+    "road": {
+      "cell": [
+        4,
+        20
+      ],
+      "terrain": "road_02",
+      "walkable": true
+    },
+    "water": {
+      "cell": [
+        24,
+        18
+      ],
+      "terrain": "water",
+      "walkable": false
+    },
+    "wall": {
+      "cell": [
+        6,
+        16
+      ],
+      "terrain": "wall",
+      "walkable": false
+    }
+  },
+  "legs": [
+    {
+      "label": "to the road's west end",
+      "from": [
+        3,
+        12
+      ],
+      "to": [
+        4,
+        20
+      ],
+      "route": "rdddddddd"
+    },
+    {
+      "label": "ALONG THE ROAD the rule drew",
+      "from": [
+        4,
+        20
+      ],
+      "to": [
+        12,
+        20
+      ],
+      "route": "rrrrrrrr"
+    },
+    {
+      "label": "to the bank beside the new water",
+      "from": [
+        12,
+        20
+      ],
+      "to": [
+        23,
+        18
+      ],
+      "route": "ruuuuuuuurrrrrrrrrrdddddd"
+    },
+    {
+      "label": "to the square below the cottage wall",
+      "from": [
+        23,
+        18
+      ],
+      "to": [
+        6,
+        19
+      ],
+      "route": "llllluuuuuullllllllllllldddddddr"
+    },
+    {
+      "label": "to the bridge's west end",
+      "from": [
+        6,
+        19
+      ],
+      "to": [
+        13,
+        12
+      ],
+      "route": "rrrrdrrruuuuuuuu"
+    },
+    {
+      "label": "ACROSS THE BRIDGE",
+      "from": [
+        13,
+        12
+      ],
+      "to": [
+        18,
+        12
+      ],
+      "route": "rrrrr"
+    }
+  ],
+  "result": "PASS"
+}
