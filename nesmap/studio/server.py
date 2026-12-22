@@ -41,7 +41,9 @@ import time
 import traceback
 import urllib.parse
 
-from .. import compiler, project as project_mod, session as session_mod
+from .. import (compiler, plans as plans_mod,
+                project as project_mod, session as session_mod,
+                validate as validate_mod)
 
 STATIC = pathlib.Path(__file__).resolve().parent / "static"
 
@@ -278,6 +280,32 @@ class Studio:
                 return {"issues": s.issues()}
             if route == "project_status":
                 return s.project_status()
+            # ---- MAP-5: connections, doors, characters, planning ---------
+            if route == "connections":
+                return s.connections(
+                    check_id(body["map"], "map") if body.get("map") else None)
+            if route == "map_directory":
+                return {"maps": s.map_directory()}
+            if route == "door_preview":
+                return s.door_preview(
+                    check_cell(body.get("at")),
+                    check_id(body.get("to"), "destination map"),
+                    check_cell(body.get("enter")),
+                    facing=self._enum(body.get("facing"), "facing",
+                                      tuple(validate_mod.FACINGS)),
+                    back_at=(check_cell(body["back_at"])
+                             if body.get("back_at") else None),
+                    back_enter=(check_cell(body["back_enter"])
+                                if body.get("back_enter") else None),
+                    back_facing=self._enum(body.get("back_facing"), "facing",
+                                           tuple(validate_mod.FACINGS)),
+                    two_way=body.get("two_way", True) is not False)
+            if route == "npc_field_options":
+                return s.npc_field_options()
+            if route == "planning":
+                return s.planning()
+            if route == "unresolved_intent":
+                return s.unresolved_intent()
             if route == "available_terrain":
                 return {"terrain": s.available_terrain()}
             if route == "creation_options":
@@ -332,6 +360,53 @@ class Studio:
                 return self.open_project(
                     check_id(body.get("project"), "project"),
                     force=bool(body.get("force")))
+            if route == "link_doors":
+                return s.link_doors(
+                    check_cell(body.get("at")),
+                    check_id(body.get("to"), "destination map"),
+                    check_cell(body.get("enter")),
+                    facing=self._enum(body.get("facing"), "facing",
+                                      tuple(validate_mod.FACINGS)),
+                    back_at=(check_cell(body["back_at"])
+                             if body.get("back_at") else None),
+                    back_enter=(check_cell(body["back_enter"])
+                                if body.get("back_enter") else None),
+                    back_facing=self._enum(body.get("back_facing"), "facing",
+                                           tuple(validate_mod.FACINGS)),
+                    two_way=body.get("two_way", True) is not False,
+                    note=(_display_name(body["note"], "note")
+                          if body.get("note") else None),
+                    revision=rev)
+            if route == "unlink_door":
+                return s.unlink_door(
+                    self._span(body.get("index"), allow_zero=True),
+                    both=body.get("both", True) is not False, revision=rev)
+            if route == "add_marker":
+                return s.add_marker(
+                    self._enum(body.get("kind"), "marker kind",
+                               tuple(sorted(plans_mod.MARKER_KINDS))),
+                    check_cell(body.get("at")),
+                    label=(_display_name(body["label"], "label")
+                           if body.get("label") else None),
+                    properties=self._properties(body.get("properties")),
+                    revision=rev)
+            if route == "remove_marker":
+                return s.remove_marker(
+                    check_cell(body.get("at")),
+                    kind=(self._enum(body["kind"], "marker kind",
+                                     tuple(sorted(plans_mod.MARKER_KINDS)))
+                          if body.get("kind") else None),
+                    revision=rev)
+            if route == "dialogue_draft":
+                return s.set_dialogue_draft(
+                    self._span(body.get("interact")),
+                    self._dialogue_line(body.get("line")),
+                    speaker=(check_id(body["speaker"], "speaker")
+                             if body.get("speaker") else None),
+                    revision=rev)
+            if route == "clear_dialogue":
+                return s.clear_dialogue_draft(
+                    self._span(body.get("interact")), revision=rev)
             if route == "add_legend":
                 return s.add_legend_entry(
                     check_id(body.get("metatile"), "metatile"), revision=rev)
@@ -593,6 +668,44 @@ class Studio:
         return value
 
     @staticmethod
+    def _properties(value):
+        """A planning marker's own notes. STRINGS AND NUMBERS ONLY.
+
+        A marker is editor metadata and goes nowhere near the engine, but it
+        does go into a project file, so the shape is bounded: no nesting, no
+        lists, short keys, short values. A free-form object here would be a
+        place for anything at all to be stored in somebody's map.
+        """
+        if value in (None, {}):
+            return {}
+        if not isinstance(value, dict) or len(value) > 12:
+            raise ApiError("properties must be an object of at most 12 "
+                           "entries")
+        out = {}
+        for k, v in value.items():
+            if not isinstance(k, str) or not SAFE_ID.match(k):
+                raise ApiError(f"property name {k!r} is not a valid "
+                               f"identifier")
+            if isinstance(v, bool) or isinstance(v, (int, float)):
+                out[k] = v
+            elif isinstance(v, str) and len(v) <= 120:
+                out[k] = v
+            else:
+                raise ApiError(
+                    f"property {k!r} must be a number, a true/false, or text "
+                    f"of at most 120 characters")
+        return out
+
+    @staticmethod
+    def _dialogue_line(value):
+        """A draft line. Checked HERE for shape and in `plans` for content."""
+        if not isinstance(value, str):
+            raise ApiError("a dialogue draft must be text")
+        if len(value) > 4 * plans_mod.DIALOGUE_MAX_CHARS:
+            raise ApiError("that is far longer than any draft Studio keeps")
+        return value
+
+    @staticmethod
     def _period(value):
         """Independent, or 1, 2, 3. NOTHING ELSE, and no sibling maps."""
         if value in (None, "", project_mod.PERIOD_INDEPENDENT, "Independent"):
@@ -621,11 +734,16 @@ class Studio:
 
     @staticmethod
     def _npc_field(value):
-        #: FIXED. Dialogue, scripting and events are not in this revision, and
-        #: a client that could name any field could write one.
-        if value not in ("facing", "behaviour", "interact"):
-            raise ApiError(f"this build edits facing, behaviour and interact; "
-                           f"{value!r} is not one of them")
+        #: STILL FIXED, and now the fixed list is the one the RUNTIME READS --
+        #: traced field by field in docs/MAP5_CAPABILITY_TRACE.md. A client
+        #: that could name any field could write one, and dialogue text has no
+        #: runtime consumer at all: it goes to the planning routes instead.
+        if value not in session_mod.Session.NPC_EDITABLE:
+            raise ApiError(
+                f"this engine reads "
+                f"{', '.join(session_mod.Session.NPC_EDITABLE)}; {value!r} is "
+                f"not one of them. Dialogue text has no runtime consumer -- "
+                f"use a dialogue draft instead.")
         return value
 
     @staticmethod

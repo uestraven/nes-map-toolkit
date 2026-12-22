@@ -1,0 +1,71 @@
+{
+  "engine": {
+    "root": "/local/home/paulcoh/workplace/nes-map-toolkit/build/engine-m2f6",
+    "config": "/local/home/paulcoh/workplace/nes-map-toolkit/build/engine-m2f6/config/engine-demo.json",
+    "revision": "",
+    "describe": "(not a git checkout)",
+    "branch": "",
+    "dirty": false,
+    "ahead_of_origin_main": 0
+  },
+  "rom_sha256": "fdb11d24f4e3a3a17f71e660ece2f1add57c4a2504208f71ea0543a1fcd28a83",
+  "project": "/local/home/paulcoh/workplace/nes-map-toolkit/build/map5/runtime/repo/projects/thornbury",
+  "village": {
+    "name": "thornbury_village",
+    "id": 0,
+    "spawn": [
+      4,
+      18
+    ]
+  },
+  "interior": {
+    "name": "thornbury_cottage",
+    "id": 1,
+    "spawn": [
+      8,
+      12
+    ]
+  },
+  "door": {
+    "at": [
+      14,
+      12
+    ],
+    "arrive_in": [
+      8,
+      12
+    ],
+    "return_at": [
+      8,
+      13
+    ],
+    "arrive_out": [
+      14,
+      13
+    ],
+    "paired": true
+  },
+  "resident": {
+    "name": "tanner",
+    "index": 0,
+    "at": [
+      8,
+      9
+    ],
+    "interact": 4,
+    "solid": true
+  },
+  "dialogue": {
+    "drafted": true,
+    "exported": false,
+    "displayed": false,
+    "why": "no dialogue interpreter in this engine; the interaction id is published and nothing reads it further"
+  },
+  "unresolved_intent": 2,
+  "routes": {
+    "to_door": "rrrrrrrrrruuuuu",
+    "to_npc": "uu",
+    "to_return": "ddd"
+  },
+  "result": "PASS"
+}

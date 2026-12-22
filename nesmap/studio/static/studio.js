@@ -63,6 +63,7 @@ const S = {
                         // answer cannot put the page back
   reviewIssues: false,  // Design Mode keeps the issue list collapsed until
                         // the designer opens it ON PURPOSE
+  doorPicking: null,    // the map whose canvas an arrival is being picked on
   ts: null,             // the tileset snapshot
   routes: [],
   zoom: 2,
@@ -327,6 +328,25 @@ function drawOverlays() {
   if (o.entrances) {
     m.entrances.forEach((e) => markCell(e.cell[0], e.cell[1], '#4ea1ff', 'E'));
   }
+  /* PLANNING MARKERS, drawn hollow and dashed because they are not there.
+   * A solid marker would read as a thing in the game; this reads as a note,
+   * which is what it is. */
+  ((PLANNING && PLANNING.markers) || []).forEach((mk) => {
+    const px = cellPx();
+    ctx.save();
+    ctx.strokeStyle = '#d08cff';
+    ctx.setLineDash([3, 3]);
+    ctx.lineWidth = 2;
+    ctx.strokeRect(mk.at[0] * px + 2.5, mk.at[1] * px + 2.5, px - 5, px - 5);
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#d08cff';
+    ctx.font = `${Math.max(7, px * 0.34)}px ui-monospace, monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(mk.kind.slice(0, 1).toUpperCase(),
+                 (mk.at[0] + 0.5) * px, (mk.at[1] + 0.5) * px);
+    ctx.restore();
+  });
   /* THE CHARACTERS LAYER. Drawn whenever it is not hidden, independently of
    * the old NPC overlay toggle, because a character is a thing in the project
    * rather than an annotation on it. One that is stuck reads red; the selected
@@ -548,6 +568,8 @@ function renderAll() {
   renderCapacity();
   renderIssues();
   renderStart();
+  renderConnections();
+  renderPlanning();
   renderMode();
   renderProject();
   renderCharacters();
@@ -1177,6 +1199,15 @@ wrap.addEventListener('pointerdown', (ev) => {
     setSpawnAt([x, y]);
     return;
   }
+  if (S.tool === 'door') {
+    if (S.doorPicking) finishArrivalPick([x, y]);
+    else startDoorAt([x, y]);
+    return;
+  }
+  if (S.tool === 'plan') {
+    openPlanAt([x, y]);
+    return;
+  }
   if (S.tool === 'eyedropper') {
     api('eyedropper', {at: [x, y], rows: false}).then(renderPalette)
       .catch(fail);
@@ -1469,6 +1500,11 @@ async function refresh() {
   applyState(state);     // sets S.state, the viewport size, and redraws
 }
 
+async function afterMapChange() {
+  await reloadRoutes();
+  await Promise.all([refreshConnections(), refreshPlanning()]);
+}
+
 async function reloadRoutes() {
   const j = await (await fetch('/api/routes')).json();
   S.routes = j.data.routes;
@@ -1561,14 +1597,20 @@ async function moveLandmarkFlow(lid, at) {
 /* =============================================================== wiring */
 
 function wire() {
+  // SWITCHING MAPS CHANGES BOTH CROSS-MAP PANELS, because both are about
+  // this map's relationship to the others.
   $('mapSel').onchange = (e) => guard(() => api('open_map',
-    {map: e.target.value}).then(reloadRoutes));
+    {map: e.target.value}).then(afterMapChange));
   $('periodSel').onchange = (e) => e.target.value && guard(() =>
-    api('open_map', {map: e.target.value}).then(reloadRoutes));
+    api('open_map', {map: e.target.value}).then(afterMapChange));
+  /* UNDO CAN TAKE BACK A DOOR OR A MARKER, and neither is in the snapshot:
+   * connections are found by scanning every other map and planning markers
+   * are editor metadata. A redraw that refreshed only the routes left the
+   * connections panel showing a door that had just been undone. */
   $('btnUndo').onclick = () => api('undo', {})
-    .then(() => { clearWarn(); return reloadRoutes(); }).catch(fail);
+    .then(() => { clearWarn(); return afterMapChange(); }).catch(fail);
   $('btnRedo').onclick = () => api('redo', {})
-    .then(() => { clearWarn(); return reloadRoutes(); }).catch(fail);
+    .then(() => { clearWarn(); return afterMapChange(); }).catch(fail);
   $('btnSave').onclick = saveProject;
   $('btnDraft').onclick = () => api('save_draft', {})
     .then((d) => say(`draft written to ${d.path}`)).catch(fail);
@@ -1654,7 +1696,16 @@ function wire() {
     else if (k === 'escape') {
       /* Escape cancels an automatic preview first: it is the thing most
        * likely to be on screen and most alarming to leave there. */
-      if (PREVIEW || S.drag) { clearPreview(); S.drag = null; drawMap();
+      if (S.doorPicking) {
+        /* BACK TO THE DOOR, not out of the gesture: the designer went to
+         * another map to look at it, and cancelling should return them. */
+        S.doorPicking = null;
+        if (DOOR && DOOR.pending) {
+          finishArrivalPick(DOOR.pending.enter || [0, 0]);
+        }
+        say('arrival pick cancelled');
+      }
+      else if (PREVIEW || S.drag) { clearPreview(); S.drag = null; drawMap();
                                say('cancelled'); }
       else $('btnCancel').click();
     }
@@ -1672,6 +1723,8 @@ function wire() {
     }
     else if (k === '0') setTool('npc');
     else if (k === 's' && !ev.ctrlKey) setTool('spawn');
+    else if (k === 'd' && !ev.ctrlKey) setTool('door');
+    else if (k === 'm' && !ev.ctrlKey) setTool('plan');
     else if (k === 'delete' || k === 'backspace') {
       if (S.tool === 'npc' && S.npc !== null) {
         ev.preventDefault();
@@ -1729,7 +1782,8 @@ function setTool(t) {
     b.classList.toggle('active', b.dataset.tool === t));
   wrap.classList.toggle('picking', t === 'eyedropper' || t === 'fill');
   wrap.classList.toggle('screenTool', t === 'screen');
-  if (!['terrain', 'building', 'stamp', 'npc', 'spawn'].includes(t)) {
+  if (!['terrain', 'building', 'stamp', 'npc', 'spawn', 'door',
+        'plan'].includes(t)) {
     clearPreview();
   }
   say({pencil: 'pencil: drag to paint',
@@ -1747,12 +1801,26 @@ function setTool(t) {
        npc: 'characters: click one to select it, then click a square to move '
             + 'it. Every other field stays exactly as it is. Delete removes '
             + 'one, with its references checked first.',
+       door: 'door: click the square the door is ON, then choose where it '
+             + 'goes. A door lives on two maps at once, so Studio makes both '
+             + 'ends in one step -- and one undo takes both back.',
+       plan: 'plan: click a square to plan a chest, a searchable, a trigger '
+             + 'or an encounter area. NONE OF IT IS PLAYABLE -- the engine '
+             + 'has no runtime for any of them -- but the intent is kept.',
        spawn: 'player start: click a WALKABLE square to set where the player '
               + 'arrives. The square under the pointer is named and checked '
               + 'before you click. Ctrl+Z takes it back; Clear unassigns it.'
       }[t]);
   /* The start marker is what this tool edits, so it comes on with the tool --
    * the same bargain the screen tool makes. */
+  /* A door is a transition, and the transition overlay is what shows them. */
+  if (t === 'door' && !S.overlays.transitions) {
+    S.overlays.transitions = true;
+    const box = $('overlays').querySelectorAll('input')[
+      OVERLAY_DEFS.findIndex(([k]) => k === 'transitions')];
+    if (box) box.checked = true;
+    drawMap();
+  }
   if (t === 'spawn' && !S.overlays.spawn) {
     S.overlays.spawn = true;
     const box = $('overlays').querySelectorAll('input')[
@@ -2501,6 +2569,10 @@ function renderCharacters() {
     }
     b.onclick = () => selectNpc(n.index);
     row.append(b);
+    /* THE FIELDS THE RUNTIME ACTUALLY READS, on the selected character only --
+     * five controls under every character would be a wall of dropdowns. Each
+     * one says what the engine does with it. */
+    if (S.npc === n.index && !c.locked) row.append(npcFields(n));
     box.append(row);
   });
 
@@ -2516,6 +2588,96 @@ function renderCharacters() {
   }
 }
 
+/* The editable fields of one character. The options and the explanations come
+ * from the service -- `npc_field_options` -- because what the runtime reads is
+ * the engine's business and not this file's. */
+function npcFields(n) {
+  const box = el('div', 'npc-fields');
+  const opts = NPC_OPTS || {};
+  const field = (name, node, hint) => {
+    const row = el('div', 'row tight');
+    row.append(el('label', '', name));
+    row.append(node);
+    if (hint) {
+      const q = el('span', 'muted small hint', ' ?');
+      q.title = hint;
+      row.append(q);
+    }
+    box.append(row);
+  };
+
+  const face = el('select');
+  fillSelect(face, ((opts.facing || {}).values || []).map((v) => [v, v]),
+             n.facing);
+  face.onchange = () => setNpcField(n.index, 'facing', face.value);
+  field('Facing', face, (opts.facing || {}).means);
+
+  const beh = el('select');
+  fillSelect(beh, ((opts.behaviour || {}).values || []).map((v) => [v, v]),
+             n.behaviour);
+  beh.onchange = () => setNpcField(n.index, 'behaviour', beh.value);
+  field('Behaviour', beh, (opts.behaviour || {}).means);
+
+  const look = el('select');
+  const looks = (opts.appearance || {}).values || [];
+  fillSelect(look, looks.map((v) => [v, v]), n.appearance || looks[0]);
+  look.disabled = looks.length <= 1;
+  look.onchange = () => setNpcField(n.index, 'appearance', look.value);
+  field('Appearance', look, (opts.appearance || {}).means);
+  if ((opts.appearance || {}).single_valued) {
+    box.append(el('p', 'muted small',
+      'This project has one compiled sprite set, which is the engine\'s rule '
+      + '— the byte is read, it just cannot express a difference yet.'));
+  }
+
+  const solid = el('input');
+  solid.type = 'checkbox';
+  solid.checked = (n.flags || []).includes('solid');
+  solid.onchange = () => setNpcField(n.index, 'solid', solid.checked);
+  field('Solid', solid, (opts.solid || {}).means);
+
+  const inter = el('input');
+  inter.type = 'number';
+  inter.min = 0;
+  inter.max = 255;
+  inter.size = 4;
+  inter.value = n.interact || 0;
+  inter.onchange = () => setNpcField(n.index, 'interact', +inter.value || 0);
+  field('Interaction id', inter, (opts.interact || {}).means);
+  box.append(el('p', 'warn small',
+    'Pressing A beside this character publishes the id and flashes the '
+    + 'screen. NOTHING DISPLAYS TEXT: this engine has no dialogue '
+    + 'interpreter, so a line you write here is a draft, not something a '
+    + 'player will see.'));
+
+  const draft = el('button', '', 'Dialogue draft…');
+  draft.type = 'button';
+  draft.title = 'kept with the project, never exported, not playable';
+  draft.onclick = () => draftDialogueFor(n.index);
+  box.append(draft);
+  return box;
+}
+
+let NPC_OPTS = null;
+
+async function npcOptions() {
+  if (NPC_OPTS) return NPC_OPTS;
+  try {
+    NPC_OPTS = await api('npc_field_options', {rows: false},
+                         {noRevision: true});
+  } catch (e) { NPC_OPTS = {}; }
+  return NPC_OPTS;
+}
+
+async function setNpcField(index, field, value) {
+  try {
+    const r = await api('npc_field', {index, field, value});
+    say(r.message);
+    await reloadRoutes();
+    renderCharacters();
+  } catch (e) { fail(e); }
+}
+
 function selectNpc(index) {
   S.npc = index;
   const n = ((S.state.characters || {}).npcs || [])
@@ -2525,6 +2687,7 @@ function selectNpc(index) {
     centreOn(n.at[0], n.at[1]);
   }
   setTool('npc');
+  npcOptions().then(renderCharacters);
   renderCharacters();
   drawMap();
   if (n) {
@@ -2580,6 +2743,7 @@ async function setSpawnAt(cell) {
     clearWarn();
     say(out.message);
     await reloadRoutes();
+    await refreshConnections();
   } catch (e) { say('refused: ' + e.message); }
 }
 
@@ -3063,6 +3227,446 @@ async function createProject(force) {
   }
 }
 
+/* ======================================= MAP-5: connections and planning === */
+
+/* WHAT THE ENGINE ACTUALLY DOES is the whole basis of this panel, and it is
+ * worth saying once here: a transition lives on the map it LEAVES, so what
+ * arrives here can only be found by looking at every other map. A designer who
+ * sees only outbound links cannot tell whether anyone can get back. */
+
+let CONN = null;
+let DOOR = null;          // the link being built, mid-gesture
+let PLAN_AT = null;       // the square a planning marker is being pinned to
+
+async function refreshConnections() {
+  try {
+    CONN = await api('connections', {rows: false}, {noRevision: true});
+  } catch (e) { CONN = null; }
+  renderConnections();
+  return CONN;
+}
+
+function cellText(sq) {
+  if (!sq || !sq.cell) return '—';
+  const bits = [`(${sq.cell[0]},${sq.cell[1]})`];
+  if (sq.terrain) bits.push(sq.terrain);
+  if (sq.walkable === false) bits.push('NOT walkable');
+  return bits.join(' ');
+}
+
+function renderConnections() {
+  const box = $('connPanel');
+  const chip = $('connChip');
+  box.innerHTML = '';
+  if (!CONN) { chip.textContent = '—'; return; }
+  chip.textContent = `${CONN.outbound.length} out · ${CONN.inbound.length} in`;
+  chip.className = 'chip ' + (CONN.unreachable ? 'failed' : 'saved');
+  chip.title = `${CONN.used} of ${CONN.limit} doors, `
+             + `${CONN.record_bytes} bytes each`;
+
+  box.append(el('p', 'small mono', CONN.label));
+  if (CONN.unreachable) {
+    box.append(el('p', 'warn small',
+      'Nothing arrives here and it has no starting position, so a player '
+      + 'cannot reach this map at all.'));
+  }
+
+  box.append(el('h3', '', `Out (${CONN.outbound.length})`));
+  if (!CONN.outbound.length) box.append(el('p', 'muted small', 'none'));
+  CONN.outbound.forEach((o) => {
+    const card = el('div', 'conn' + (o.to_exists ? '' : ' broken'));
+    card.append(el('div', 'nm',
+      `${cellText(o.trigger)} → ${o.to_label}`));
+    card.append(el('div', 'sub',
+      `arrives ${cellText(o.arrival)} facing ${o.facing}`));
+    if (!o.to_exists) {
+      card.append(el('div', 'warn small',
+        `there is no map called ${o.to} — the compiler refuses this`));
+    }
+    if (o.paired_with) {
+      card.append(el('div', 'sub ok',
+        `paired: the way back is the square they arrive on`));
+    } else if (o.returns && o.returns.length) {
+      card.append(el('div', 'sub',
+        `${o.returns.length} way(s) back from that map, but not through this `
+        + `door`));
+    } else {
+      card.append(el('div', 'warn small',
+        'ONE-WAY — nothing comes back from that map to this one'));
+    }
+    if (o.note) card.append(el('div', 'sub muted', o.note));
+    const acts = el('div', 'acts');
+    const go = el('button', '', 'Follow');
+    go.type = 'button';
+    go.title = 'open the destination and centre on the arrival square';
+    go.onclick = () => followLink(o.to, o.enter);
+    acts.append(go);
+    const show = el('button', '', 'Show the door');
+    show.type = 'button';
+    show.onclick = () => revealCell(o.at);
+    acts.append(show);
+    const rm = el('button', '', 'Remove');
+    rm.type = 'button';
+    rm.title = o.paired_with ? 'removes both ends, as one step'
+                             : 'removes this door';
+    rm.onclick = () => removeDoor(o.index, !!o.paired_with);
+    acts.append(rm);
+    card.append(acts);
+    box.append(card);
+  });
+
+  box.append(el('h3', '', `In (${CONN.inbound.length})`));
+  if (!CONN.inbound.length) box.append(el('p', 'muted small', 'none'));
+  CONN.inbound.forEach((i) => {
+    const card = el('div', 'conn');
+    card.append(el('div', 'nm', `${i.from_label} → ${cellText(i.arrival)}`));
+    card.append(el('div', 'sub',
+      `their door is ${cellText(i.trigger)}, arriving facing ${i.facing}`));
+    const acts = el('div', 'acts');
+    const go = el('button', '', 'Follow back');
+    go.type = 'button';
+    go.title = 'open the map this comes from and centre on its door';
+    go.onclick = () => followLink(i.from, i.at);
+    acts.append(go);
+    const show = el('button', '', 'Show the arrival');
+    show.type = 'button';
+    show.onclick = () => revealCell(i.enter);
+    acts.append(show);
+    card.append(acts);
+    box.append(card);
+  });
+
+  /* THE MAP'S OWN START IS NOT AN ARRIVAL, and they look identical on the
+   * canvas, so the distinction is stated here rather than left to be
+   * inferred. */
+  box.append(el('p', 'muted small',
+    `Starting position: ${CONN.start.text}. That is where a NEW GAME begins — `
+    + `not where a door puts the player.`));
+  box.append(el('p', 'muted small',
+    `${CONN.used} of ${CONN.limit} doors used on this map, `
+    + `${CONN.record_bytes} bytes each.`));
+}
+
+async function followLink(mapName, cell) {
+  try {
+    await api('open_map', {map: mapName});
+    await reloadRoutes();
+    await refreshConnections();
+    if (cell) revealCell(cell);
+    say(`${mapName}: showing (${cell[0]},${cell[1]})`);
+  } catch (e) { fail(e); }
+}
+
+/* SCROLL TO A SQUARE AND MARK IT. `centreOn` already existed and only
+ * scrolls; this adds the highlight, which is what makes "Show the door"
+ * useful on a map where every door looks the same. */
+function revealCell(cell) {
+  if (!cell) return;
+  S.selected = cell.slice();
+  S.highlight = {cell: cell.slice(), until: Date.now() + 6000};
+  centreOn(cell[0], cell[1]);
+  drawMap();
+}
+
+async function removeDoor(index, paired) {
+  const what = paired ? 'both ends of this door' : 'this door';
+  if (!await ask('Remove it?',
+                 `This removes ${what}. Ctrl+Z takes it back — the pair is `
+                 + `one step, so undo restores both.`)) return;
+  try {
+    const r = await api('unlink_door', {index, both: paired});
+    say(r.message);
+    await reloadRoutes();
+    await refreshConnections();
+  } catch (e) { fail(e); }
+}
+
+/* ---- the door tool ------------------------------------------------------
+ * Press D, click the square the door is ON, then pick the destination and the
+ * square the player arrives at. The arrival can be picked on the destination's
+ * own canvas, which is the only way to see what is actually there. */
+
+async function startDoorAt(cell) {
+  const dir = await api('map_directory', {rows: false}, {noRevision: true});
+  const others = dir.maps.filter((m) => !m.open);
+  if (!others.length) {
+    say('there is only one map in this project — a door needs somewhere to go');
+    return;
+  }
+  DOOR = {at: cell.slice(), from: S.state.map.name};
+  $('doorFrom').textContent =
+    `${(CONN && CONN.label) || S.state.map.name} (${cell[0]},${cell[1]})`;
+  fillSelect($('doorTo'),
+             others.map((m) => [m.name,
+                                `${m.display_name}`
+                                + (m.period ? ` · Period ${m.period}` : '')
+                                + ` — ${m.width}×${m.height}`]),
+             others[0].name);
+  fillSelect($('doorFacing'),
+             ['down', 'up', 'left', 'right'].map((f) => [f, f]), 'down');
+  $('doorEnterX').value = '';
+  $('doorEnterY').value = '';
+  $('doorNote').value = '';
+  $('doorTwoWay').checked = true;
+  $('doorWarn').hidden = true;
+  $('doorPreview').textContent = 'Choose where the player arrives.';
+  $('doorDialog').showModal();
+}
+
+function doorBody() {
+  return {
+    at: DOOR.at,
+    to: $('doorTo').value,
+    enter: [+$('doorEnterX').value || 0, +$('doorEnterY').value || 0],
+    facing: $('doorFacing').value,
+    two_way: $('doorTwoWay').checked,
+  };
+}
+
+let doorSeq = 0;
+
+async function previewDoor() {
+  if (!DOOR) return;
+  if ($('doorEnterX').value === '' || $('doorEnterY').value === '') {
+    $('doorPreview').textContent = 'Choose where the player arrives.';
+    $('doorCreate').disabled = true;
+    return;
+  }
+  const seq = ++doorSeq;
+  let p;
+  try {
+    p = await api('door_preview', Object.assign(doorBody(), {rows: false}),
+                  {noRevision: true});
+  } catch (e) {
+    if (seq === doorSeq) $('doorPreview').textContent = String(e.message || e);
+    return;
+  }
+  if (seq !== doorSeq) return;
+  const lines = [];
+  if (p.forward) {
+    lines.push(`out:  ${cellText(p.forward.trigger)} in ${p.forward.from_label}`);
+    lines.push(`      → ${cellText(p.forward.arrival)} in ${p.forward.to_label}`
+               + `, facing ${p.forward.facing}`);
+  }
+  if (p.back) {
+    lines.push(`back: ${cellText(p.back.trigger)} in ${p.back.from_label}`);
+    lines.push(`      → ${cellText(p.back.arrival)} in ${p.back.to_label}`
+               + `, facing ${p.back.facing}`);
+  } else {
+    lines.push('back: NONE — one way');
+  }
+  (p.blocked || []).forEach((b) => lines.push(`WILL NOT DO: ${b}`));
+  (p.warnings || []).forEach((w) => lines.push(`careful: ${w}`));
+  (p.notes || []).forEach((n) => lines.push(`note: ${n}`));
+  $('doorPreview').textContent = lines.join('\n');
+  $('doorCreate').disabled = !p.ok;
+  return p;
+}
+
+async function createDoor() {
+  const warn = $('doorWarn');
+  warn.hidden = true;
+  try {
+    const body = doorBody();
+    if ($('doorNote').value.trim()) body.note = $('doorNote').value.trim();
+    const r = await api('link_doors', body);
+    $('doorDialog').close();
+    DOOR = null;
+    say(r.message);
+    await reloadRoutes();
+    await refreshConnections();
+  } catch (e) {
+    warn.textContent = String(e.message || e);
+    warn.hidden = false;
+  }
+}
+
+/* PICK THE ARRIVAL ON THE DESTINATION'S OWN CANVAS. Typing coordinates for a
+ * map you cannot see is how an arrival ends up inside a wall. */
+async function pickArrivalOnMap() {
+  if (!DOOR) return;
+  const dest = $('doorTo').value;
+  DOOR.pending = Object.assign(doorBody(), {
+    note: $('doorNote').value.trim(), back_to: S.state.map.name});
+  $('doorDialog').close();
+  try {
+    await api('open_map', {map: dest});
+    await reloadRoutes();
+    await refreshConnections();
+  } catch (e) { return fail(e); }
+  setTool('door');
+  S.doorPicking = dest;
+  say(`${dest}: click the square the player should ARRIVE on. `
+      + 'Escape goes back to the door.');
+}
+
+async function finishArrivalPick(cell) {
+  const pending = DOOR.pending;
+  S.doorPicking = null;
+  try {
+    await api('open_map', {map: pending.back_to});
+    await reloadRoutes();
+    await refreshConnections();
+  } catch (e) { return fail(e); }
+  await startDoorAt(DOOR.at);
+  $('doorTo').value = pending.to;
+  $('doorEnterX').value = cell[0];
+  $('doorEnterY').value = cell[1];
+  $('doorFacing').value = pending.facing;
+  $('doorTwoWay').checked = pending.two_way;
+  if (pending.note) $('doorNote').value = pending.note;
+  await previewDoor();
+}
+
+/* ---- planning markers --------------------------------------------------- */
+
+let PLANNING = null;
+
+async function refreshPlanning() {
+  try {
+    PLANNING = await api('planning', {rows: false}, {noRevision: true});
+  } catch (e) { PLANNING = null; }
+  renderPlanning();
+  return PLANNING;
+}
+
+function renderPlanning() {
+  const box = $('planPanel');
+  const chip = $('planChip');
+  box.innerHTML = '';
+  if (!PLANNING) { chip.textContent = '—'; return; }
+  const markers = PLANNING.markers || [];
+  const drafts = Object.entries(PLANNING.dialogue || {});
+  const n = markers.length + drafts.length;
+  chip.textContent = n ? `${n} planned` : 'nothing';
+  chip.className = 'chip ' + (n ? 'warn' : '');
+  chip.title = 'editor-only: none of this is exported or playable';
+
+  box.append(el('p', 'warn small',
+    'NOT PLAYABLE. Kept with the project, never exported. An export says '
+    + 'what it left behind.'));
+
+  markers.forEach((mk) => {
+    const card = el('div', 'conn plan');
+    card.append(el('div', 'nm',
+      `${mk.kind} — ${mk.label} (${mk.at[0]},${mk.at[1]})`));
+    Object.entries(mk.properties || {}).forEach(([k, v]) =>
+      card.append(el('div', 'sub', `${k}: ${v}`)));
+    card.append(el('div', 'sub muted', mk.$unavailable || ''));
+    const acts = el('div', 'acts');
+    const show = el('button', '', 'Show on map');
+    show.type = 'button';
+    show.onclick = () => revealCell(mk.at);
+    acts.append(show);
+    const rm = el('button', '', 'Remove');
+    rm.type = 'button';
+    rm.onclick = () => api('remove_marker', {at: mk.at, kind: mk.kind})
+      .then((r) => { say(r.message); return refreshPlanning(); }).catch(fail);
+    acts.append(rm);
+    card.append(acts);
+    box.append(card);
+  });
+
+  drafts.forEach(([id, d]) => {
+    const card = el('div', 'conn plan');
+    card.append(el('div', 'nm',
+      `dialogue draft for interaction ${id}`
+      + (d.speaker ? ` — ${d.speaker}` : '')));
+    card.append(el('div', 'sub mono', d.line));
+    card.append(el('div', 'sub muted', d.$unavailable || ''));
+    const acts = el('div', 'acts');
+    const rm = el('button', '', 'Remove');
+    rm.type = 'button';
+    rm.onclick = () => api('clear_dialogue', {interact: +id})
+      .then((r) => { say(r.message); return refreshPlanning(); }).catch(fail);
+    acts.append(rm);
+    card.append(acts);
+    box.append(card);
+  });
+  if (!n) box.append(el('p', 'muted small', 'Nothing planned on this map.'));
+}
+
+async function openPlanAt(cell) {
+  const pl = PLANNING || await refreshPlanning();
+  PLAN_AT = cell.slice();
+  $('planAt').textContent = `(${cell[0]},${cell[1]})`;
+  fillSelect($('planKind'),
+             Object.entries(pl.kinds).map(([k, v]) => [k, `${k} — ${v.what}`]),
+             'chest');
+  $('planLabel').value = '';
+  $('planProps').value = '';
+  $('planWarn').hidden = true;
+  showPlanDependency();
+  $('planDialog').showModal();
+}
+
+function showPlanDependency() {
+  const pl = PLANNING || {kinds: {}};
+  const k = (pl.kinds || {})[$('planKind').value] || {};
+  $('planDep').textContent = k.engine_dependency
+    ? `Why it is not playable: ${k.engine_dependency}`
+    : '';
+}
+
+function parseProps(text) {
+  const out = {};
+  String(text || '').split(',').forEach((pair) => {
+    const i = pair.indexOf('=');
+    if (i <= 0) return;
+    const k = pair.slice(0, i).trim().replace(/[^A-Za-z0-9_.-]/g, '_');
+    const v = pair.slice(i + 1).trim();
+    if (k) out[k] = v;
+  });
+  return out;
+}
+
+async function createPlan() {
+  const warn = $('planWarn');
+  warn.hidden = true;
+  try {
+    const r = await api('add_marker', {
+      kind: $('planKind').value,
+      at: PLAN_AT,
+      label: $('planLabel').value.trim() || undefined,
+      properties: parseProps($('planProps').value),
+    });
+    $('planDialog').close();
+    say(r.message);
+    await refreshPlanning();
+    drawMap();
+  } catch (e) {
+    warn.textContent = String(e.message || e);
+    warn.hidden = false;
+  }
+}
+
+/* ---- dialogue drafts, attached to an interaction id ---------------------- */
+
+async function draftDialogueFor(index) {
+  const npcs = (S.state.characters || {}).npcs || [];
+  const npc = npcs[index];
+  if (!npc) return;
+  if (!npc.interact) {
+    say(`${npc.name} has no interaction id, so a line would never be reached. `
+        + 'Give them one first.');
+    return;
+  }
+  const existing = ((PLANNING || {}).dialogue || {})[String(npc.interact)];
+  const line = window.prompt(
+    `A line for ${npc.name} (interaction ${npc.interact}).\n\n`
+    + 'THIS WILL NOT APPEAR IN THE GAME: the engine publishes the interaction '
+    + 'id and has nothing that displays text for it. The draft is kept with '
+    + 'the project.\n\nUse | to split lines.',
+    existing ? existing.line : '');
+  if (line === null) return;
+  try {
+    const r = await api('dialogue_draft', {
+      interact: npc.interact, line, speaker: npc.name});
+    say(r.message);
+    await refreshPlanning();
+  } catch (e) { fail(e); }
+}
+
 function wireMap4R2() {
   $('modeDesign').onclick = () => setMode('design');
   $('modePlayable').onclick = () => setMode('playable');
@@ -3101,6 +3705,21 @@ function wireMap4R2() {
   $('projClose').onclick = () => $('projDialog').close();
   $('projCancel').onclick = () => $('projDialog').close();
   $('btnClearSpawn').onclick = clearSpawn;
+  // ---- MAP-5 ----
+  $('doorClose').onclick = () => { $('doorDialog').close(); DOOR = null; };
+  $('doorCancel').onclick = () => { $('doorDialog').close(); DOOR = null; };
+  $('doorCreate').onclick = createDoor;
+  $('doorPickArrival').onclick = pickArrivalOnMap;
+  ['doorEnterX', 'doorEnterY'].forEach((id) => {
+    $(id).oninput = previewDoor;
+  });
+  ['doorTo', 'doorFacing', 'doorTwoWay'].forEach((id) => {
+    $(id).onchange = previewDoor;
+  });
+  $('planClose').onclick = () => $('planDialog').close();
+  $('planCancel').onclick = () => $('planDialog').close();
+  $('planCreate').onclick = createPlan;
+  $('planKind').onchange = showPlanDependency;
 }
 
 /* ======================================== MAP-4: terrain, buildings, stamps ==
@@ -3870,6 +4489,11 @@ function wireGuide() {
   }
   fitMap();
   maybeFirstRun();
+  /* THE CROSS-MAP PANELS NEED THEIR OWN FETCH. Connections and planning are
+   * not in the snapshot: inbound links are found by scanning every other map
+   * and planning markers are editor metadata, so both are asked for once at
+   * startup and again after anything that could change them. */
+  await Promise.all([refreshConnections(), refreshPlanning(), npcOptions()]);
   say(`${S.state.maps.length} maps loaded. Press ? for the guide, which stays ` +
       `open while you paint.`);
   window.__studioReady = true;
@@ -3882,6 +4506,11 @@ window.__studio = {
   openGuide, renderGuide, guideSearch, showPanel, collapseSide, warnAbout,
   setMode, saveProject, exportPlayable, selectNpc, moveNpcTo, removeNpcFlow,
   showNotice, hideNotice, renderDeferred, openStart, findNpcIndexAt,
+  refreshConnections, renderConnections, startDoorAt, previewDoor,
+  createDoor, removeDoor, followLink, revealCell, pickArrivalOnMap,
+  refreshPlanning, renderPlanning, openPlanAt, createPlan, draftDialogueFor,
+  setNpcField, get connections() { return CONN; },
+  get planning() { return PLANNING; },
   createMap, updateGuidance, openNewMap, openNewProject, createProject,
   openProject, setSpawnAt, clearSpawn, previewSpawnAt, renderStart,
   renderReadiness, applyPreset, previewIdentifier,

@@ -381,7 +381,7 @@ def every_tool_that_clears_a_target_goes_through_the_guard(ctx):
         "run_map2_r2.py", "run_map2_watermill.py", "run_map1_integration.py",
         "run_map3_acceptance.py", "run_map4r2_runtime.py",
         "run_map4_runtime.py", "run_map4_responsiveness.py",
-        "run_map4r3_runtime.py",
+        "run_map4r3_runtime.py", "run_map5_runtime.py",
         "studio_shots.py", "studio_checks.py", "run_step5_period_edit.py",
         "gui_smoke.py", "gui_map2.py", "gui_map3.py", "browser.py",
         # The suite itself clears only its own build/ scratch directory, and

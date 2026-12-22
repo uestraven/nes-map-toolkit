@@ -734,6 +734,132 @@ const GUIDE = [
   ]
 },
 {
+  id: 'doors',
+  title: 'Doors — linking two maps',
+  keys: ['door', 'doors', 'link', 'transition', 'connection', 'connect',
+         'entrance', 'exit', 'interior', 'inside', 'house', 'one way',
+         'paired', 'return'],
+  tool: 'door',
+  body: [
+    {purpose: 'A door is one thing that lives on two maps at once.'},
+    {h: 'Making one'},
+    {steps: [
+      'Press <b>D</b>, then click the square the door is <b>on</b>.',
+      'Choose where it <b>goes</b>, and the square the player <b>arrives</b> '
+      + 'on. <b>Pick on the map…</b> opens the destination so you can see '
+      + 'what is actually there — typing coordinates for a map you cannot see '
+      + 'is how an arrival ends up inside a wall.',
+      'Leave <b>and a way back</b> ticked for a paired door. Studio makes '
+      + 'both ends, and <b>one undo takes both back</b> — a pair made as two '
+      + 'edits can be half undone, which leaves a room with no way out.',
+    ]},
+    {example: 'Clicking (10,16) in the village and arriving at (6,13) inside '
+              + 'the house gives you a door and its return. Studio reads back '
+              + '<i>out: (10,16) grass → (6,13) floor, facing down</i> and '
+              + '<i>back:</i> the other way, before anything is made.'},
+    {h: 'What the engine does, and why it matters'},
+    {p: 'A door fires on the frame a step <b>completes</b> onto it — and only '
+        + 'while it is <b>armed</b>. Crossing disarms it; stepping onto a '
+        + 'square that is <b>not</b> a door arms it again. So the player '
+        + 'arrives standing on the way back and nothing fires until they step '
+        + 'off. Holding a direction through a door is safe, and Studio tells '
+        + 'you this is normal rather than warning about it.'},
+    {h: 'One-way doors'},
+    {p: 'Untick <b>and a way back</b>. Studio warns that nothing returns and '
+        + '<b>will not invent a return link</b> — if the player is meant to be '
+        + 'stuck, that is how you say so.'},
+    {h: 'What is refused, and why'},
+    {p: 'A destination that does not exist, a trigger or arrival square the '
+        + 'player cannot stand on, a character standing on either, two doors '
+        + 'on one square (the engine would take whichever it scanned first), '
+        + 'and more than <b>16 doors</b> on one map. Every one of those is a '
+        + 'build failure if it reaches the compiler.'},
+    {h: 'Periods'},
+    {p: 'A door carries <b>one</b> destination map. That is why the shared '
+        + 'mill interior has three return doors, one per period: a '
+        + 'destination cannot be "whichever period you came from". Studio '
+        + 'shows the period of both ends and never picks one for you.'},
+    {undo: '<b>Ctrl+Z</b> — a paired door is one step, both ends.'}
+  ]
+},
+{
+  id: 'planning',
+  title: 'Chests, triggers and encounters — planned, not playable',
+  keys: ['chest', 'treasure', 'searchable', 'search', 'trigger', 'encounter',
+         'battle', 'object', 'event', 'plan', 'planning', 'marker',
+         'not playable', 'unsupported'],
+  tool: 'plan',
+  body: [
+    {purpose: 'Record gameplay this engine cannot run yet, without '
+              + 'pretending it can.'},
+    {h: 'What the engine actually has'},
+    {p: 'Nothing for any of them. There is no chest record, no searchable '
+        + 'object, no trigger other than a door, and no encounter area — '
+        + 'battles start when <b>SELECT</b> is pressed, from the engine\'s own '
+        + 'input handler. No opcode, no persistent flag storage, no reward '
+        + 'table.'},
+    {h: 'So what a marker is'},
+    {p: 'A note with coordinates. Press <b>M</b> and click a square. It is '
+        + 'kept with the project, it survives save and reopen, it is drawn '
+        + '<b>dashed and hollow</b> because it is not there, and <b>it is '
+        + 'never exported</b>. An export tells you what it left behind rather '
+        + 'than dropping it quietly.'},
+    {steps: [
+      'Press <b>M</b>, click a square.',
+      'Choose what it would be. Studio names the exact engine dependency that '
+      + 'is in the way.',
+      'Give it a label and any notes to yourself.',
+    ]},
+    {example: 'A chest at (5,16) called "Under the floorboards", with '
+              + '<i>contents = a brass key</i>. Studio says what is missing: '
+              + 'a record type, and somewhere to remember it was opened — '
+              + 'without a save-state contract a chest is a sprite that does '
+              + 'nothing twice.'},
+    {h: 'Why not just build it anyway'},
+    {p: 'Because a stub that looks like a chest and does nothing is worse '
+        + 'than an honest note. Studio invents no runtime opcode, no '
+        + 'persistent flag and no reward.'},
+    {undo: 'Removing a marker is one step, from the panel.'}
+  ]
+},
+{
+  id: 'interaction',
+  title: 'Talking to people — what actually happens',
+  keys: ['dialogue', 'dialog', 'talk', 'speak', 'interact', 'interaction',
+         'conversation', 'text', 'line', 'says', 'press a'],
+  body: [
+    {purpose: 'An interaction id is an identity. It is not a conversation.'},
+    {h: 'What happens when the player presses A'},
+    {p: 'Stand next to a solid character, face them, press <b>A</b>. The '
+        + 'engine resolves which character it is, publishes that character\'s '
+        + '<b>interaction id</b>, and <b>flashes the screen</b>. That is the '
+        + 'whole of it, and it is real — it is verified on hardware in Mesen.'},
+    {h: 'What does NOT happen'},
+    {p: '<b>No text appears.</b> Nothing in this engine reads the published '
+        + 'id any further: there is no dialogue interpreter, no script, no '
+        + 'event system. A text renderer exists, and it is explicitly not a '
+        + 'dialogue system — the only part of the game that uses it is the '
+        + 'battle screen.'},
+    {h: 'So what is a dialogue draft'},
+    {p: 'A line you write now so the words are not lost. Studio keeps it with '
+        + 'the project, attached to the interaction id, labelled unavailable, '
+        + 'and <b>never exports it</b>. When the engine gains a dialogue '
+        + 'system the drafts are already written and already checked for '
+        + 'length and characters.'},
+    {p: 'Those length limits are <b>Studio\'s own</b>, not the engine\'s. The '
+        + 'engine declares none, because it has nothing to declare them for.'},
+    {h: 'Giving somebody an id'},
+    {steps: [
+      'Press <b>0</b> and click the character.',
+      'Set <b>Interaction id</b> to anything from 1 to 255. <b>0 means no '
+      + 'reference</b> — pressing A beside them resolves to nothing.',
+      'Two characters cannot share an id: the reference would be ambiguous.',
+      'Then <b>Dialogue draft…</b> if you want to write the words down.',
+    ]},
+    {undo: '<b>Ctrl+Z</b> — each field change is one step.'}
+  ]
+},
+{
   id: 'spawn',
   title: 'The starting position — where the player arrives',
   keys: ['start', 'starting position', 'spawn', 'player', 'arrive',
@@ -931,6 +1057,8 @@ const GUIDE = [
       ['0', 'characters: select, move, add, remove'],
       ['Delete', 'remove the selected character (references checked first)'],
       ['S', "player start: click a walkable square to set where the player arrives"],
+      ['D', 'door: link this map to another'],
+      ['M', 'plan a chest, trigger or encounter area (not playable)'],
       ['Ctrl+S', 'save the project -- conflicts and all'],
       ['drag', 'paint (one change per drag)'],
       ['right-click', 'pick up the terrain under the cursor'],

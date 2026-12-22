@@ -417,3 +417,20 @@ body.playable #stage { box-shadow: inset 0 0 0 2px rgba(78, 161, 255, .35); }
 .pal-item.spare { opacity: .72; }
 .pal-item.spare:hover { opacity: 1; }
 .pal-item.spare .nm { color: var(--muted); }
+
+/* ------------------------------------------------- MAP-5: connections ---- */
+.conn { border: 1px solid var(--line); border-radius: 3px; padding: 5px 7px;
+        margin: 5px 0; background: var(--panel-2); }
+.conn .nm { font-size: 11.5px; }
+.conn .sub { font-size: 10.5px; color: var(--muted); }
+.conn .sub.ok { color: var(--ok); }
+.conn.broken { border-color: var(--err); }
+/* A PLAN IS NOT A FEATURE, and it does not look like one. */
+.conn.plan { border-style: dashed; border-color: #d08cff; }
+.conn .acts { margin-top: 4px; display: flex; gap: 5px; flex-wrap: wrap; }
+.conn .acts button { font-size: 10.5px; padding: 1px 7px; }
+.npc-fields { padding: 5px 7px 7px 18px; border-left: 2px solid var(--accent);
+              margin: 2px 0 6px; }
+.npc-fields .row { margin: 3px 0; }
+.npc-fields label { min-width: 7.5em; font-size: 11px; }
+.hint { cursor: help; }

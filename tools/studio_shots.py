@@ -526,6 +526,87 @@ def main() -> int:
             "panel says plainly what happens when there is none"))
         b.screenshot(OUT / "31-player-start.png")
         C.set_tool(b, "pencil")
+
+        # ---- MAP-5: connections, a door, and plans -----------------------
+        C.open_map_in_browser(b, "watermill_i")
+        b.script("window.__studio.refreshConnections(); return 1;")
+        time.sleep(1.0)
+        scroll_to(b, "connPanel")
+        shots.append((
+            "32-connections",
+            "CONNECTIONS: what leaves this map and what arrives at it -- "
+            "inbound found by scanning every other map, because a transition "
+            "lives on the map it leaves. Each end names its square and its "
+            "terrain, and the map's own starting position is kept distinct "
+            "from a door's arrival"))
+        b.screenshot(OUT / "32-connections.png")
+
+        C.set_tool(b, "door")
+        C.click_cell(b, 10, 16)
+        b.wait_for("document.getElementById('doorDialog').open", timeout=20,
+                   what="the door dialog")
+        b.script("""
+          var s = document.getElementById('doorTo');
+          s.value = 'mill_interior'; s.dispatchEvent(new Event('change'));
+          return 1;
+        """)
+        C.set_value(b, "doorEnterX", "6")
+        C.set_value(b, "doorEnterY", "13")
+        C.set_value(b, "doorNote", "the cottage door")
+        b.wait_for("document.getElementById('doorPreview').textContent"
+                   ".indexOf('back:') >= 0", timeout=20, what="the preview")
+        time.sleep(0.5)
+        shots.append((
+            "33-door-link",
+            "LINKING A DOOR: both ends previewed before anything is made -- "
+            "the way out, the way back, the terrain at each end, and a note "
+            "that the engine's own re-arm rule already handles arriving on "
+            "the return door. Studio makes both ends as ONE transaction, so "
+            "one undo takes the pair"))
+        b.screenshot(OUT / "33-door-link.png")
+        C.click_button(b, "doorCancel")
+        time.sleep(0.4)
+
+        C.set_tool(b, "plan")
+        C.click_cell(b, 5, 16)
+        b.wait_for("document.getElementById('planDialog').open", timeout=20,
+                   what="the plan dialog")
+        C.set_value(b, "planLabel", "Under the floorboards")
+        C.set_value(b, "planProps", "contents=a brass key")
+        time.sleep(0.6)
+        shots.append((
+            "34-planning",
+            "PLANNING WHAT THE ENGINE CANNOT RUN: a chest, with the exact "
+            "engine dependency in the way -- a record type AND a persistence "
+            "surface, because without one a chest is a sprite that does "
+            "nothing twice. Kept with the project, never exported, and "
+            "counted at export rather than dropped"))
+        b.screenshot(OUT / "34-planning.png")
+        C.click_button(b, "planCreate")
+        b.wait_for("document.getElementById('planPanel').textContent"
+                   ".indexOf('Under the floorboards') >= 0", timeout=25,
+                   what="the marker")
+
+        idx = b.script("""
+          var ns = window.__studio.S.state.characters.npcs;
+          for (var i = 0; i < ns.length; i++)
+            if (ns[i].name === 'carter') return ns[i].index;
+          return 0;
+        """)
+        b.script(f"window.__studio.selectNpc({idx}); return 1;")
+        b.wait_for("document.querySelectorAll('.npc-fields').length > 0",
+                   timeout=20, what="the character's fields")
+        scroll_to(b, "charsPanel")
+        time.sleep(0.5)
+        shots.append((
+            "35-character-fields",
+            "THE FIELDS THE RUNTIME ACTUALLY READS: facing, behaviour, "
+            "appearance, solidity and an interaction id, each with what the "
+            "engine does with it -- including that appearance has one legal "
+            "value because the engine compiles one sprite set, and that "
+            "pressing A publishes the id and displays NO TEXT, because this "
+            "engine has no dialogue interpreter"))
+        b.screenshot(OUT / "35-character-fields.png")
     finally:
         b.stop()
         srv.shutdown()

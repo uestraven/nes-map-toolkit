@@ -1644,18 +1644,32 @@ class Session:
 
     # -------------------------------------------------------------- save -
     def _write_fn(self):
-        """A closure that writes EVERY map this session has changed.
+        """A closure that writes EVERY MAP THIS SESSION KNOWS ABOUT.
 
-        Not just the open one. A place has three periods and they are edited by
-        switching between them, so a writer that only knew about the open
-        document would quietly drop the other two periods' work at the moment
-        of saving -- the one moment an author is entitled to assume nothing is
-        being dropped. The names are taken from the AUTHORED source paths, so
-        nothing the client sends decides a filename.
+        Not just the changed ones, and not just the open one, and the history
+        of this function is the argument for that.
+
+        It began by writing only the open document, which quietly dropped the
+        other two periods' work at the moment of saving. It then wrote every
+        CHANGED document, which was right while the staging copy always came
+        from the same tree the session had read -- and wrong the moment it did
+        not. After a reopen the session reads the PROJECT STORE, which holds
+        every map including ones created since; an export stages from the
+        RESOURCE TREE, which holds whatever was last promoted. A writer that
+        emitted only the changed maps therefore staged NEW work over an OLD
+        village, and the export was refused for a missing starting position
+        that the designer had set and saved an hour earlier. Found by walking
+        the MAP-5 acceptance scenario, not by any test.
+        
+        So: emit all of them. It costs a few small files in a staging copy, and
+        promotion compares bytes -- an identical file is not promoted. The same
+        argument MAP-4-R2 made for the tileset, which was the same bug.
+
+        The names are taken from the AUTHORED source paths, so nothing the
+        client sends decides a filename.
         """
         pending = {}
-        for name in sorted(set(list(self.legend_dirty)
-                               + [d.name for d in self.edited_documents()])):
+        for name in sorted(self.by_name):
             doc = self.docs.get(name)
             record = doc.map if doc is not None else self.by_name[name]
             pending[pathlib.Path(self.by_name[name]["_source_path"]).name] = \
@@ -1908,6 +1922,7 @@ class Session:
             "compiler_available": self.engine.has_compiler(),
             # SAID PLAINLY, because it is what everyone assumes otherwise.
             "unresolved_intent": self.unresolved_intent(),
+            "npc_obstruction": self.npc_obstruction(),
             "rom_note": ("exporting writes validated engine resources. It does "
                          "NOT build a ROM -- that is a separate step in the "
                          "engine's own Makefile."),
@@ -2585,6 +2600,102 @@ class Session:
                     "untouched"))
         return {"ok": True, "removed": len(targets),
                 "message": self.last_message}
+
+    def npc_obstruction(self) -> list:
+        """Required routes that the TERRAIN allows and a CHARACTER blocks.
+
+        THE ROUTE CHECK IS TERRAIN-ONLY, and says so everywhere -- but that
+        left a real hole: a solid character standing in a one-tile gap on a
+        required path makes it unwalkable in play, and nothing reported it.
+        Found by putting a character on the fixture's bridge, which is the
+        single-cell crossing the whole Watermill route set depends on, and
+        watching every check pass.
+
+        So: flood twice. Once over terrain, once with solid characters treated
+        as walls. A route that is reachable in the first and not the second is
+        blocked BY A CHARACTER, and the difference names which.
+
+        STATIC AND UNCERTAIN ARE DISTINGUISHED, because they are different
+        problems. A `still` or `anim` character is where it is and always will
+        be. A `pace_h` or `pace_v` character MOVES -- it may be blocking now
+        and clear a moment later, and this analysis cannot say which, so it
+        says that rather than guessing.
+        """
+        result = self.validate()
+        out = []
+        for name in sorted(self.by_name):
+            m = self.live(name)
+            grid = result["grids"].get(name) or []
+            if not grid:
+                continue
+            solids, movers = {}, set()
+            for i, n in enumerate(m.get("npcs") or []):
+                if "solid" not in (n.get("flags") or []):
+                    continue
+                cell = tuple(n.get("at") or ())
+                if len(cell) != 2:
+                    continue
+                solids[cell] = {"name": n.get("name", f"character {i}"),
+                                "index": i,
+                                "behaviour": n.get("behaviour", "still")}
+                if n.get("behaviour") in ("pace_h", "pace_v"):
+                    movers.add(cell)
+            if not solids:
+                continue
+            try:
+                declared = routes.declared_routes(m)
+                marks = periods.landmarks(m)
+            except Exception:
+                continue
+            for r in declared:
+                if r.get("requirement") != "required":
+                    continue
+                try:
+                    starts = routes.resolve_from(r["from"], m,
+                                                 self.merged_maps())
+                    goals = routes.resolve_to(r["to"], m, marks)
+                except Exception:
+                    continue
+                for slabel, start in starts:
+                    free = routes.reachable_from(self.tileset, grid, start)
+                    held = routes.reachable_from(self.tileset, grid, start,
+                                                 blocked=set(solids))
+                    for glabel, goal in goals:
+                        if goal not in free or goal in held:
+                            continue
+                        # Which characters are on the terrain-only path? Those
+                        # are the ones worth naming; a character elsewhere on
+                        # the map is not what broke it.
+                        path = routes.path_between(self.tileset, grid, start,
+                                                   goal)
+                        on_path = [solids[c] for c in map(tuple, path)
+                                   if c in solids]
+                        culprits = on_path or list(solids.values())
+                        uncertain = any(c["behaviour"] in ("pace_h", "pace_v")
+                                        for c in culprits)
+                        out.append({
+                            "map": name,
+                            "route": r["_index"],
+                            "from": slabel, "to": glabel,
+                            "from_cell": list(start), "to_cell": list(goal),
+                            "blocked_by": culprits,
+                            "certainty": "uncertain" if uncertain else "static",
+                            "terrain_only": True,
+                            "what": (
+                                f"{', '.join(c['name'] for c in culprits)} "
+                                f"stand{'s' if len(culprits) == 1 else ''} in "
+                                f"the way of a required path from {slabel} to "
+                                f"{glabel}. The TERRAIN is walkable -- it is "
+                                f"the character that blocks it."),
+                            "note": (
+                                "At least one of them PACES, so whether it is "
+                                "blocking depends on when the player arrives. "
+                                "Studio cannot say; it says so."
+                                if uncertain else
+                                "They do not move, so this is blocked every "
+                                "time."),
+                        })
+        return out
 
     # ====================================== MAP-5: intent the engine cannot run ==
     #
@@ -3360,6 +3471,9 @@ class Session:
             "issues": self.issues(),
             # MAP-4-R3: Design Mode's single collapsed line, and the start.
             "readiness": self.readiness(),
+            # MAP-5: characters standing in the way of a required path. The
+            # route table is terrain-only; this is the part it cannot see.
+            "npc_obstruction": self.npc_obstruction(),
             "start": self.start_status(),
             "ok": result["ok"],
             "capacity": self.capacity(),

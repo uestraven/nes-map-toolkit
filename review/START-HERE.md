@@ -98,6 +98,8 @@ are most likely to see:
   whole new workspace of your own, §2d. **Open…** lists what already exists.
 * **Player start** (`S`) — where the player arrives. A new map has none until
   you place it, §2d.
+* **Door** (`D`) — link two maps, both ends in one step, §2f.
+* **Plan** (`M`) — record gameplay this engine cannot run yet, §2f.
 * **Tools** — pencil, rectangle, fill, pick, select, **Screen** (`6`), the
   three that do more than one cell at a time — **Terrain** (`7`),
   **Building** (`8`), **Stamp** (`9`) — and **Characters** (`0`).
@@ -315,6 +317,48 @@ never summarised away. Those appear immediately and in full.
 
 ---
 
+## 2f. Five minutes: a house you can walk into
+
+1. Press **8** for **Building**, pick **Cottage**, and drag one out on the
+   grass. Its door is the square at the bottom.
+2. Press **+ New Map**, call it **Thornbury Cottage**, choose **Small
+   interior**, fill it with **floor**, type **Interior**. Create it.
+3. Go back to the village, press **D** for **Door**, and click the cottage's
+   door square.
+4. Choose the interior as the destination, and **Pick on the map…** — Studio
+   opens the interior so you can click where the player should come out.
+   Leave **and a way back** ticked.
+5. Read the preview. It shows **both ends**, the terrain at each, and tells you
+   that arriving on the return door is normal: crossing a door disarms it, so
+   it cannot fire again until the player steps off. Press **Link them**.
+6. Press **Ctrl+Z**. **Both ends** vanish — a pair is one step, because a half
+   undone pair is a room with no way out. **Ctrl+Y** puts both back.
+7. In the interior, press **0**, **Add a character…**, and place a resident.
+   Select them and the panel opens five fields: facing, behaviour, appearance,
+   solid and an **interaction id**. Set the id to **4**.
+8. Press **Ctrl+S**, then **Export playable…**.
+
+**What you just made works in the game.** The door, the arrival square, the
+facing, the resident, their solidity, and the identity published when the
+player presses A beside them — all of it is verified on real hardware in Mesen.
+
+### What does *not* work, and is said so everywhere
+
+Press **Dialogue draft…** and write a line. Studio keeps it, and tells you
+plainly it **will not appear in the game**: this engine publishes the
+interaction id and has nothing that displays text for it.
+
+Press **M** and click a square to plan a **chest**, a **searchable**, a
+**trigger** or an **encounter area**. Studio names the exact engine dependency
+in the way — for a chest, somewhere to remember it was opened. Markers are
+drawn **dashed and hollow** because they are not there, they survive save and
+reopen, and an export tells you what it left behind rather than dropping it.
+
+> Studio will not build a stub that looks like a chest and does nothing. An
+> honest note is worth more.
+
+---
+
 ## 3. Paint something
 
 1. Click **`'#' path`** in the brush list.
@@ -456,6 +500,12 @@ Stated so you are not surprised:
   export that way — it does not pick a plausible-looking corner for you.
 * It will not put a new project anywhere but `projects/`, and nothing
   automated writes there.
+* **It will not show dialogue, open a chest, fire a trigger or start an
+  encounter**, because this engine has no runtime for any of them. It records
+  what you intended, labels it, keeps it through save and reopen, and tells you
+  at export what it left behind. It invents no opcode, no saved flag and no
+  reward.
+* It will not invent a return door. A one-way door is a thing you may mean.
 * It will not write outside your copy. Shared art reached through a shortcut
   is **copied into your project** rather than written through — writing into
   another project cannot yet be made safe to interrupt, so it is switched off.

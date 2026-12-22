@@ -3402,6 +3402,308 @@ def check_s_spawn(rep, b, project):
 
 
 
+def back_to_launch_project(b, project):
+    """Reopen the project Studio was launched with, discarding unsaved edits.
+
+    The checks that follow a project-creation group need the demonstration
+    maps back. `open_project` refuses over unsaved work by design, so this
+    answers that question the way a designer would -- deliberately.
+    """
+    want = pathlib.Path(project).name
+    if b.script("window.__studio.S.state.project_name") == want:
+        return
+    b.script(f"""
+      window.__studio.openProject({json.dumps(want)}, true)
+        .then(function () {{}}, function () {{}});
+      return 1;
+    """)
+    b.wait_for(f"window.__studio.S.state.project_name === {json.dumps(want)}",
+               timeout=60, what=f"the {want} project again")
+    b.wait_for("return !!window.__studio.connections;", timeout=30,
+               what="its connections")
+
+
+def check_t_connections(rep, b, project):
+    """MAP-5 sections 1 and 2: connections, and linking a door across two
+    maps in one transaction."""
+    rep.section("T", "Connections and doors")
+    # BACK TO THE DEMONSTRATION PROJECT. Group R created an independent
+    # project and group S left it open, and that project has one map -- so
+    # asking for `watermill_i` there waits forever. Switching back is also
+    # worth exercising: it is the Open path, over unsaved work.
+    back_to_launch_project(b, project)
+    open_map_in_browser(b, "watermill_i")
+    click_button(b, "btnFit")
+    before = export.tree_hashes(project)
+
+    # ---- the panel, and what it distinguishes ------------------------
+    panel = b.script("document.getElementById('connPanel').textContent")
+    rep.check("the panel lists what goes out", "Out (" in panel, panel[:120])
+    rep.check("and what comes in", "In (" in panel, panel[:200])
+    rep.check("by friendly name and period",
+              "Period I" in panel or "watermill_i" in panel, panel[:160])
+    rep.check("the map's own start is told apart from an arrival",
+              "not where a door puts the player" in panel, panel[-220:])
+    rep.check("and the door budget is quoted from the engine",
+              "of 16 doors used" in panel or "16 doors" in panel,
+              panel[-160:])
+    conn = b.script("return window.__studio.connections;")
+    rep.eq("one door out of Period I", len(conn["outbound"]), 1)
+    rep.eq("and one arriving", len(conn["inbound"]), 1)
+    rep.eq("priced at the engine's six bytes", conn["record_bytes"], 6)
+    b.screenshot(SHOTS / "T-connections.png")
+
+    # ---- following either end ----------------------------------------
+    b.script("""
+      var bs = document.querySelectorAll('#connPanel button');
+      for (var i = 0; i < bs.length; i++) {
+        if (bs[i].textContent === 'Follow') { bs[i].click(); return 1; }
+      }
+      return 0;
+    """)
+    b.wait_for("window.__studio.S.state.map.name === 'mill_interior'",
+               timeout=25, what="following the link")
+    rep.check("Follow opens the destination",
+              b.script("window.__studio.S.state.map.name") == "mill_interior")
+    b.wait_for("return !!window.__studio.connections && "
+               "window.__studio.connections.map === 'mill_interior';",
+               timeout=25, what="the interior's connections")
+    rep.check("and the interior sees every way in",
+              len(b.script("return window.__studio.connections;")["inbound"])
+              >= 3,
+              str(len(b.script("return window.__studio.connections;")
+                      ["inbound"])))
+    open_map_in_browser(b, "watermill_i")
+    b.wait_for("return !!window.__studio.connections;", timeout=20,
+               what="connections after switching back")
+
+    # ---- link a door, with both ends previewed -------------------------
+    set_tool(b, "door")
+    click_cell(b, 10, 16)
+    b.wait_for("document.getElementById('doorDialog').open", timeout=20,
+               what="the door dialog")
+    time.sleep(0.6)
+    rep.check("the destination list offers the other maps",
+              b.script("document.getElementById('doorTo').options.length") >= 3)
+    b.script("""
+      var s = document.getElementById('doorTo');
+      s.value = 'mill_interior'; s.dispatchEvent(new Event('change'));
+      return 1;
+    """)
+    set_value(b, "doorEnterX", "6")
+    set_value(b, "doorEnterY", "13")
+    b.wait_for("document.getElementById('doorPreview').textContent"
+               ".indexOf('back:') >= 0", timeout=20, what="both ends previewed")
+    pv = b.script("document.getElementById('doorPreview').textContent")
+    rep.check("the preview shows the way out", "out:" in pv, pv)
+    rep.check("and the way back", "back:" in pv and "NONE" not in pv, pv)
+    rep.check("naming the terrain at both ends", pv.count("grass") >= 1, pv)
+    b.screenshot(SHOTS / "T-door-dialog.png")
+
+    maps_before = (len(b.script("return window.__studio.connections;")
+                       ["outbound"]))
+    click_button(b, "doorCreate")
+    b.wait_for("return window.__studio.connections.outbound.length === "
+               + str(maps_before + 1) + ";", timeout=30, what="the new door")
+    made = [o for o in b.script("return window.__studio.connections;")
+            ["outbound"] if o["at"] == [10, 16]][0]
+    rep.check("the door was made", made["to"] == "mill_interior")
+    rep.check("and it is an exact pair",
+              bool(made["paired_with"]) and made["paired_with"]["exact"])
+    rep.check("the project on disk is untouched by linking",
+              export.tree_hashes(project) == before)
+
+    # ---- one undo takes BOTH ends --------------------------------------
+    click_button(b, "btnUndo")
+    b.wait_for("return !!window.__studio.connections && "
+               "window.__studio.connections.outbound.length === "
+               + str(maps_before) + ";", timeout=30, what="the undo")
+    rep.eq("one undo removed this end",
+           len(b.script("return window.__studio.connections;")["outbound"]),
+           maps_before)
+    inside = b.async_script("""
+      var done = arguments[arguments.length - 1];
+      window.__studio.api('connections', {map: 'mill_interior', rows: false},
+                          {noRevision: true}).then(done);
+    """)
+    rep.eq("AND the other end, as one step", len(inside["outbound"]), 3,
+           json.dumps([o["at"] for o in inside["outbound"]]))
+    click_button(b, "btnRedo")
+    time.sleep(1.0)
+
+    # ---- a one-way door is warned about, never completed ----------------
+    set_tool(b, "door")
+    click_cell(b, 2, 18)
+    b.wait_for("document.getElementById('doorDialog').open", timeout=20,
+               what="the dialog again")
+    b.script("""
+      var s = document.getElementById('doorTo');
+      s.value = 'mill_interior'; s.dispatchEvent(new Event('change'));
+      var w = document.getElementById('doorTwoWay');
+      w.checked = false; w.dispatchEvent(new Event('change'));
+      return 1;
+    """)
+    set_value(b, "doorEnterX", "10")
+    set_value(b, "doorEnterY", "13")
+    b.wait_for("document.getElementById('doorPreview').textContent"
+               ".indexOf('ONE-WAY') >= 0 || "
+               "document.getElementById('doorPreview').textContent"
+               ".indexOf('one way') >= 0", timeout=20, what="the one-way note")
+    pv2 = b.script("document.getElementById('doorPreview').textContent")
+    rep.check("a one-way door says nothing comes back",
+              "NONE" in pv2 or "ONE-WAY" in pv2, pv2)
+    rep.check("and Studio does not offer to invent a return",
+              "invent" in pv2.lower() or "one way" in pv2.lower(), pv2)
+    click_button(b, "doorCancel")
+    time.sleep(0.4)
+    rep.check("Cancel changes nothing",
+              not b.script("document.getElementById('doorDialog').open"))
+
+    # ---- a refusal, from an engine rule ---------------------------------
+    set_tool(b, "door")
+    click_cell(b, 23, 11)          # already has a door
+    b.wait_for("document.getElementById('doorDialog').open", timeout=20,
+               what="the dialog on an existing door")
+    b.script("""
+      var s = document.getElementById('doorTo');
+      s.value = 'mill_interior'; s.dispatchEvent(new Event('change'));
+      return 1;
+    """)
+    set_value(b, "doorEnterX", "6")
+    set_value(b, "doorEnterY", "13")
+    b.wait_for("document.getElementById('doorPreview').textContent"
+               ".indexOf('WILL NOT DO') >= 0", timeout=20,
+               what="the duplicate refusal")
+    pv3 = b.script("document.getElementById('doorPreview').textContent")
+    rep.check("two doors on one square is refused before it is made",
+              "already has a door" in pv3, pv3)
+    rep.check("and Link is disabled",
+              b.script("document.getElementById('doorCreate').disabled"))
+    click_button(b, "doorCancel")
+    rep.check("no console error through the connections group",
+              b.console_errors() == [], str(b.console_errors()))
+
+
+def check_u_gameplay(rep, b, project):
+    """MAP-5 sections 3, 4 and 5: character fields, dialogue drafts and
+    planning markers."""
+    rep.section("U", "Characters, dialogue and plans")
+    open_map_in_browser(b, "watermill_i")
+
+    # ---- the fields the runtime reads ----------------------------------
+    idx = b.script("""
+      var ns = window.__studio.S.state.characters.npcs;
+      for (var i = 0; i < ns.length; i++)
+        if (ns[i].name === 'carter') return ns[i].index;
+      return null;
+    """)
+    b.script(f"window.__studio.selectNpc({idx}); return 1;")
+    b.wait_for("document.querySelectorAll('.npc-fields').length > 0",
+               timeout=20, what="the character's fields")
+    fields = b.script("document.querySelector('.npc-fields').textContent")
+    for want in ("Facing", "Behaviour", "Appearance", "Solid",
+                 "Interaction id"):
+        rep.check(f"{want} is editable", want in fields, fields[:200])
+    rep.check("and the interaction id does not claim to show text",
+              "NOTHING DISPLAYS TEXT" in fields
+              or "no dialogue" in fields.lower(), fields[-300:])
+    rep.check("appearance says there is one sprite set",
+              "one compiled sprite set" in fields, fields[-400:])
+    b.screenshot(SHOTS / "U-character-fields.png")
+
+    # Change one and watch it take.
+    b.script("""
+      var s = document.querySelector('.npc-fields select');
+      s.value = 'left'; s.dispatchEvent(new Event('change'));
+      return 1;
+    """)
+    b.wait_for("return window.__studio.S.state.characters.npcs.filter("
+               "function (n) { return n.name === 'carter'; })[0]"
+               ".facing === 'left';", timeout=25, what="the facing to change")
+    rep.check("a field change takes effect", True)
+
+    # Solidity.
+    b.script("""
+      var boxes = document.querySelectorAll('.npc-fields input[type=checkbox]');
+      if (boxes.length) { boxes[0].checked = false;
+                          boxes[0].dispatchEvent(new Event('change')); }
+      return boxes.length;
+    """)
+    time.sleep(1.2)
+    rep.check("solidity can be turned off",
+              "solid" not in b.script("""
+                return window.__studio.S.state.characters.npcs.filter(
+                  function (n) { return n.name === 'carter'; })[0].flags;
+              """), str(b.script("""
+                return window.__studio.S.state.characters.npcs.filter(
+                  function (n) { return n.name === 'carter'; })[0].flags;""")))
+
+    # ---- a dialogue draft, labelled unavailable ------------------------
+    b.script("""
+      window.__oldPrompt = window.prompt;
+      window.prompt = function () { return 'Mind the river.'; };
+      return 1;
+    """)
+    b.script(f"window.__studio.draftDialogueFor({idx}); return 1;")
+    b.wait_for("document.getElementById('planChip').textContent"
+               ".indexOf('planned') >= 0", timeout=25, what="the draft")
+    plan = b.script("document.getElementById('planPanel').textContent")
+    rep.check("the draft is kept", "Mind the river." in plan, plan[:200])
+    rep.check("and labelled not playable", "NOT PLAYABLE" in plan, plan[:160])
+    rep.check("with the reason: no interpreter",
+              "no dialogue interpreter" in plan
+              or "nothing that displays text" in plan, plan[:400])
+    b.script("window.prompt = window.__oldPrompt; return 1;")
+
+    # ---- a planning marker ---------------------------------------------
+    set_tool(b, "plan")
+    click_cell(b, 5, 16)
+    b.wait_for("document.getElementById('planDialog').open", timeout=20,
+               what="the plan dialog")
+    time.sleep(0.5)
+    kinds = b.script("""
+      return Array.prototype.map.call(
+        document.getElementById('planKind').options,
+        function (o) { return o.value; });
+    """)
+    for want in ("chest", "searchable", "trigger", "encounter"):
+        rep.check(f"{want} can be planned", want in kinds, json.dumps(kinds))
+    dep = b.script("document.getElementById('planDep').textContent")
+    rep.check("and the engine dependency is named", "persistence" in dep, dep)
+    rep.check("the dialog says plainly it is not playable",
+              "None of this is playable" in b.script(
+                  "document.getElementById('planDialog').textContent"))
+    set_value(b, "planLabel", "Under the floorboards")
+    set_value(b, "planProps", "contents=a brass key")
+    b.screenshot(SHOTS / "U-plan-dialog.png")
+    click_button(b, "planCreate")
+    b.wait_for("document.getElementById('planPanel').textContent"
+               ".indexOf('Under the floorboards') >= 0", timeout=25,
+               what="the marker")
+    rep.check("the marker is listed with its properties",
+              "a brass key" in b.script(
+                  "document.getElementById('planPanel').textContent"))
+    b.screenshot(SHOTS / "U-plans.png")
+
+    # ---- and the export reports them rather than dropping them ----------
+    set_tool(b, "pencil")
+    export_now(b)
+    b.wait_for("window.__studio.S.state.project.last_export "
+               "&& window.__studio.S.state.project.last_export.at",
+               timeout=300, what="the export")
+    msg = b.script("document.getElementById('message').textContent")
+    intent = b.async_script("""
+      var done = arguments[arguments.length - 1];
+      window.__studio.api('unresolved_intent', {rows: false},
+                          {noRevision: true}).then(done);
+    """)
+    rep.check("the export left the plans behind and SAYS SO",
+              intent["count"] >= 2, json.dumps(intent["by_kind"]))
+    rep.eq("and none of it was exported", intent["exported"], False)
+    rep.check("no console error through the gameplay group",
+              b.console_errors() == [], str(b.console_errors()))
+
+
 # ---------------------------------------------------------------- main ---
 
 def main(argv=None) -> int:
@@ -3421,7 +3723,7 @@ def main(argv=None) -> int:
 
     project = build_project(engine_path, "project")
     rep = Report(a.verbose)
-    want = a.only.upper() or "ABCDEFGHIJKLMNOPQRS"
+    want = a.only.upper() or "ABCDEFGHIJKLMNOPQRSTU"
 
     print(f"NES Map Toolkit Studio -- MAP-3 Rev 2 browser checks")
     print(f"  project {project}")
@@ -3481,6 +3783,10 @@ def main(argv=None) -> int:
                 check_r_project(rep, b, project)
             if "S" in want:
                 check_s_spawn(rep, b, project)
+            if "T" in want:
+                check_t_connections(rep, b, project)
+            if "U" in want:
+                check_u_gameplay(rep, b, project)
         finally:
             try:
                 b.screenshot(SHOTS / "Z-final.png")

@@ -199,6 +199,8 @@ def main() -> int:
                          [py, "tests/test_preserve.py", "--engine", engine]))
         steps.append(run("MAP-4-R3: new projects, new maps and the start",
                          [py, "tests/test_map4r3.py", "--engine", engine]))
+        steps.append(run("MAP-5: connections, doors, characters and plans",
+                         [py, "tests/test_map5.py", "--engine", engine]))
         steps.append(run("MAP-4: regenerate the starter terrain rules",
                          [py, "tools/make_rules.py",
                           "--tileset",
@@ -319,6 +321,16 @@ def main() -> int:
                 "MAP-4-R3 check B: the island and its chosen start, in Mesen",
                 [py, "tools/run_map4r3_runtime.py", "--engine", engine]))
 
+        if a.skip_mesen or a.skip_rom:
+            print("\nSKIPPED: the MAP-5 round trip (--skip-mesen/--skip-rom)")
+        elif not shutil.which("docker") or not (
+                pathlib.Path.home() / ".local/cc65-2.19/bin/ca65").is_file():
+            print("\nSKIPPED: the MAP-5 round trip -- needs cc65 and docker")
+        else:
+            steps.append(run(
+                "MAP-5: the village/house/interior round trip, in Mesen",
+                [py, "tools/run_map5_runtime.py", "--engine", engine]))
+
         if a.skip_mesen:
             print("\nSKIPPED: the MAP-1 integration run (--skip-mesen)")
         elif not shutil.which("docker") or not (
@@ -371,7 +383,7 @@ def main() -> int:
                   "The session and HTTP tests above still cover the logic; what "
                   "is skipped is the front end being wired to it.")
         else:
-            steps.append(run("MAP-3/R1/MAP-4/R2/R3: checks A-S in a real desktop browser",
+            steps.append(run("MAP-3/R1/MAP-4/R2/R3/MAP-5: checks A-U in a real browser",
                              [py, "tools/studio_checks.py", "--engine", engine]))
             # MEASURED, NOT FELT. Separate from the checks above because a check
             # wants a fixed scenario and a timing wants repetition, and one run

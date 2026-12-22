@@ -1,0 +1,62 @@
+------------------------------------------------------
+Loading rom: rom.nes
+File CRC32: 0xDDE187CB
+PRG CRC32: 0x2F4D8ABC
+PRG+CHR CRC32: 0x45B87D6F
+[iNes] NES 2.0 file: Yes
+[iNes] Mapper: 4 Sub: 0
+[iNes] PRG ROM: 512 KB
+[iNes] CHR ROM: 256 KB
+[iNes] CHR RAM: 0 KB
+[iNes] Work RAM: 0 KB
+[iNes] Save RAM: 8 KB
+[iNes] Mirroring: Horizontal
+[iNes] Battery: Yes
+[Input] 2 NES controllers connected
+@@M mode=authentic
+@@M frame_budget=120000
+@@L PASS roundtrip: the first scene became ready
+@@L PASS roundtrip: the ROM boots into the village (got 0, want 0)
+@@L PASS roundtrip: the village settled
+@@L PASS roundtrip: the player starts on the chosen column (got 4, want 4)
+@@L PASS roundtrip: and the chosen row (got 18, want 18)
+@@L INFO village start (4,18)
+@@L PASS roundtrip: reached the door
+@@L PASS roundtrip: INSIDE -- the interior map loaded (got 1, want 1)
+@@L PASS roundtrip: arrived on the authored column (got 8, want 8)
+@@L PASS roundtrip: and the authored row (got 12, want 12)
+@@L INFO inside at (8,12) on map 1
+@@M arrive_in=8,12
+@@L PASS roundtrip: standing on the return door does NOT bounce back -- the crossing disarmed it (got 1, want 1)
+@@L PASS roundtrip: reached the resident
+@@L PASS roundtrip: standing beside them, column (got 8, want 8)
+@@L PASS roundtrip: and row (got 10, want 10)
+@@L PASS roundtrip: the resident is SOLID -- stepping into them is refused
+@@L PASS roundtrip: facing them (got 1, want 1)
+@@L PASS roundtrip: standing, not mid-step (got 0, want 0)
+@@L PASS roundtrip: one press published once (got 1, want 1)
+@@L PASS roundtrip: it RESOLVED against an authored reference (got 2, want 2)
+@@L PASS roundtrip: and it is the right resident, by authored identity (got 0, want 0)
+@@L PASS roundtrip: publishing THEIR interaction id (got 4, want 4)
+@@L PASS roundtrip: on the interior map (got 1, want 1)
+@@L INFO interaction: result 2 def 0 id 4 map 1
+@@M interact_def=0
+@@M interact_id=4
+@@M dialogue_displayed=not applicable -- no dialogue interpreter
+@@L INFO roundtrip: walked to the return door: crossed after 3 step(s)
+@@L PASS roundtrip: reached the return door
+@@L PASS roundtrip: OUT -- back in the village (got 0, want 0)
+@@L PASS roundtrip: arrived outside on the authored column (got 14, want 14)
+@@L PASS roundtrip: and the authored row (got 13, want 13)
+@@M arrive_out=14,13
+@@L PASS roundtrip: and standing on the outside door does not bounce back in either (got 0, want 0)
+@@L PASS roundtrip: the crossing REPEATS -- stepping off and back on re-arms the trigger, which is the engine's own rule (got 1, want 1)
+@@L PASS roundtrip: arriving at the same column each time (got 8, want 8)
+@@L PASS roundtrip: and the same row (got 12, want 12)
+@@M failures=0
+@@M mode_final=authentic
+@@M mutating_calls=0
+@@M frames=694
+@@M checks=33
+@@M failures=0
+@@X 0

@@ -1,0 +1,33 @@
+PASS roundtrip: the first scene became ready
+PASS roundtrip: the ROM boots into the village (got 0, want 0)
+PASS roundtrip: the village settled
+PASS roundtrip: the player starts on the chosen column (got 4, want 4)
+PASS roundtrip: and the chosen row (got 18, want 18)
+INFO village start (4,18)
+PASS roundtrip: reached the door
+PASS roundtrip: INSIDE -- the interior map loaded (got 1, want 1)
+PASS roundtrip: arrived on the authored column (got 8, want 8)
+PASS roundtrip: and the authored row (got 12, want 12)
+INFO inside at (8,12) on map 1
+PASS roundtrip: standing on the return door does NOT bounce back -- the crossing disarmed it (got 1, want 1)
+PASS roundtrip: reached the resident
+PASS roundtrip: standing beside them, column (got 8, want 8)
+PASS roundtrip: and row (got 10, want 10)
+PASS roundtrip: the resident is SOLID -- stepping into them is refused
+PASS roundtrip: facing them (got 1, want 1)
+PASS roundtrip: standing, not mid-step (got 0, want 0)
+PASS roundtrip: one press published once (got 1, want 1)
+PASS roundtrip: it RESOLVED against an authored reference (got 2, want 2)
+PASS roundtrip: and it is the right resident, by authored identity (got 0, want 0)
+PASS roundtrip: publishing THEIR interaction id (got 4, want 4)
+PASS roundtrip: on the interior map (got 1, want 1)
+INFO interaction: result 2 def 0 id 4 map 1
+INFO roundtrip: walked to the return door: crossed after 3 step(s)
+PASS roundtrip: reached the return door
+PASS roundtrip: OUT -- back in the village (got 0, want 0)
+PASS roundtrip: arrived outside on the authored column (got 14, want 14)
+PASS roundtrip: and the authored row (got 13, want 13)
+PASS roundtrip: and standing on the outside door does not bounce back in either (got 0, want 0)
+PASS roundtrip: the crossing REPEATS -- stepping off and back on re-arms the trigger, which is the engine's own rule (got 1, want 1)
+PASS roundtrip: arriving at the same column each time (got 8, want 8)
+PASS roundtrip: and the same row (got 12, want 12)

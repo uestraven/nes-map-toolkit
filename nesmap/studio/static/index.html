@@ -134,6 +134,16 @@ window.addEventListener('unhandledrejection', (e) =>
               title="Unassign the starting position. The project still saves; it cannot be exported.">Clear</button>
     </span>
     <span class="sep"></span>
+    <!-- MAP-5. A door is a thing on two maps at once, so it has its own tool
+         and its own panel; a planning marker is editor metadata and says so
+         everywhere it appears. -->
+    <span class="group" aria-label="Connections">
+      <button class="tool" data-tool="door" type="button"
+              title="D — link this map to another through a door">Door <kbd>D</kbd></button>
+      <button class="tool" data-tool="plan" type="button"
+              title="M — plan gameplay this engine cannot run yet">Plan <kbd>M</kbd></button>
+    </span>
+    <span class="sep"></span>
     <button id="btnCopy"   type="button" title="Ctrl+C">Copy</button>
     <button id="btnPaste"  type="button" title="Ctrl+V">Paste</button>
     <button id="btnCancel" type="button" title="Escape">Cancel</button>
@@ -251,6 +261,12 @@ window.addEventListener('unhandledrejection', (e) =>
 
       <h2>Characters <span id="charsChip" class="chip">—</span></h2>
       <div id="charsPanel" class="panel small"></div>
+
+      <h2>Connections <span id="connChip" class="chip">—</span></h2>
+      <div id="connPanel" class="panel small"></div>
+
+      <h2>Planned, not playable <span id="planChip" class="chip">—</span></h2>
+      <div id="planPanel" class="panel small"></div>
 
       <h2>Terrain <span id="terrainChip" class="chip">—</span></h2>
       <div id="terrainPanel" class="panel small"></div>
@@ -477,6 +493,80 @@ window.addEventListener('unhandledrejection', (e) =>
   <div class="dlg-foot">
     <button id="mapDlgCancel" type="button">Cancel</button>
     <button id="newCreate" type="button" class="primary">Create map</button>
+  </div>
+</dialog>
+
+<!-- LINKING A DOOR. Both ends, both maps, one transaction. -->
+<dialog id="doorDialog" aria-labelledby="doorTitle">
+  <div class="dlg-head"><h2 id="doorTitle">Link a door</h2>
+    <span class="spacer"></span>
+    <button id="doorClose" type="button">Cancel</button></div>
+  <div class="dlg-body">
+    <div class="art-col grow">
+      <div class="row tight">
+        <label>From</label>
+        <span id="doorFrom" class="mono small"></span>
+        <label for="doorTo">to</label>
+        <select id="doorTo"></select>
+      </div>
+      <div class="row tight">
+        <label for="doorEnterX">Arrive at</label>
+        <input id="doorEnterX" type="number" min="0" max="254" size="4">
+        <span>,</span>
+        <input id="doorEnterY" type="number" min="0" max="127" size="4">
+        <label for="doorFacing">facing</label>
+        <select id="doorFacing"></select>
+        <button id="doorPickArrival" type="button">Pick on the map…</button>
+      </div>
+      <div class="row tight">
+        <label title="A paired door puts a way back where the player arrives.">
+          <input type="checkbox" id="doorTwoWay" checked> and a way back
+        </label>
+        <label for="doorNote">Note</label>
+        <input id="doorNote" size="20" placeholder="the cottage door">
+      </div>
+      <pre id="doorPreview" class="mono small"></pre>
+      <p id="doorWarn" class="warn small" hidden></p>
+    </div>
+  </div>
+  <div class="dlg-foot">
+    <button id="doorCancel" type="button">Cancel</button>
+    <button id="doorCreate" type="button" class="primary">Link them</button>
+  </div>
+</dialog>
+
+<!-- PLANNING A THING THE ENGINE CANNOT RUN. Labelled at every step. -->
+<dialog id="planDialog" aria-labelledby="planTitle">
+  <div class="dlg-head"><h2 id="planTitle">Plan something</h2>
+    <span class="spacer"></span>
+    <button id="planClose" type="button">Cancel</button></div>
+  <div class="dlg-body">
+    <div class="art-col grow">
+      <p class="warn small"><b>None of this is playable.</b> It is kept with
+         the project, it survives save and reopen, it is never exported, and
+         an export says what it left behind.</p>
+      <div class="row tight">
+        <label for="planKind">What</label>
+        <select id="planKind"></select>
+        <label>at</label>
+        <span id="planAt" class="mono small"></span>
+      </div>
+      <div class="row tight">
+        <label for="planLabel">Called</label>
+        <input id="planLabel" size="24" placeholder="Under the floorboards">
+      </div>
+      <div class="row tight">
+        <label for="planProps">Notes to yourself</label>
+        <input id="planProps" size="36"
+               placeholder="contents=a brass key, locked=true">
+      </div>
+      <p id="planDep" class="muted small"></p>
+      <p id="planWarn" class="warn small" hidden></p>
+    </div>
+  </div>
+  <div class="dlg-foot">
+    <button id="planCancel" type="button">Cancel</button>
+    <button id="planCreate" type="button" class="primary">Plan it</button>
   </div>
 </dialog>
 

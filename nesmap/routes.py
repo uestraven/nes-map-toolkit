@@ -211,9 +211,17 @@ def _cell(spec: str, where: str) -> tuple:
 
 # --------------------------------------------------------- reachability ---
 
-def reachable_from(ts: dict, grid, start) -> set:
-    """Four-way flood over walkable terrain. The engine has no other movement."""
+def reachable_from(ts: dict, grid, start, blocked=()) -> set:
+    """Four-way flood over walkable terrain. The engine has no other movement.
+
+    `blocked` is an optional set of cells to treat as impassable ON TOP OF the
+    terrain -- solid characters, for MAP-5's obstruction check. It defaults to
+    empty, so every existing caller gets the terrain-only answer it has always
+    got, and the difference between the two floods is exactly the obstruction
+    a character causes.
+    """
     from .validate import walkable_at
+    blocked = set(map(tuple, blocked))
     sx, sy = start
     if not walkable_at(ts, grid, sx, sy):
         return set()
@@ -222,7 +230,8 @@ def reachable_from(ts: dict, grid, start) -> set:
     while queue:
         x, y = queue.popleft()
         for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-            if (nx, ny) not in seen and walkable_at(ts, grid, nx, ny):
+            if ((nx, ny) not in seen and (nx, ny) not in blocked
+                    and walkable_at(ts, grid, nx, ny)):
                 seen.add((nx, ny))
                 queue.append((nx, ny))
     return seen
