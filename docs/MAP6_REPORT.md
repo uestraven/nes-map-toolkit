@@ -365,7 +365,57 @@ nothing saved until you say so.
 
 ---
 
-## 11. For the Executive
+## 11. Two files missing from the review copy — reported, not explained
+
+**The assignment asked that `test2` and `thornbury_cottage` in
+`review/watermill-map4` be preserved. They are gone, and I cannot tell you what
+removed them.** What the evidence says, exactly:
+
+* The MAP-5-R1 closure run recorded **46 files** under `review/watermill-map4`,
+  before and after — that figure is committed in
+  `evidence/review-integrity.json` at `05831d5`.
+* Every MAP-6 run records **44**, before and after. So the suite did not remove
+  them: each run found the same count at its start and its end.
+* The loss therefore happened **between** the MAP-5-R1 closure run and the
+  first MAP-6 run.
+* `review/watermill-map4/.nesmap-studio/project.json` was rewritten in that
+  window and now lists the original five maps. The two map files are absent
+  from the project store, from the resource tree, from the journal, and there
+  is no `project-discarded-*` directory. They were never committed, so the
+  repository does not have them either. **They are not recoverable from
+  anything in this tree.**
+* **No tool I invoked names that path.** `make_map4_sample.py` is the only tool
+  that defaults to `review/watermill-map4`, and every invocation in the logs
+  passed `--out build/qualify/watermill-map4`. Everything else in the MAP-6
+  work writes under `build/` or a temporary directory.
+* The toolkit's promotion path **cannot** delete: `export.stage_and_promote`
+  refuses a staged tree that is missing a live file, by design. The one place
+  in the toolkit that deletes a project file is `export._rollback`, which
+  removes files whose `sha_before` is `None` — "the file did not exist before"
+  — when an interrupted promotion is recovered. That is the shape of this loss
+  (exactly the two files that were newest), but I have no journal left to prove
+  it happened, and a rollback runs only when a store is opened after an
+  interrupted write.
+
+**Two things worth doing, neither of which I did without asking:**
+
+1. **The integrity check cannot see this.** It snapshots at the start of each
+   run and compares with the end of the same run, so anything lost *between*
+   runs is invisible to it — which is how this went unnoticed for a day. The
+   committed `evidence/review-integrity.json` already carries the counts, so
+   comparing against the last committed figure would have caught it
+   immediately. That is a small change to `tools/run_all.py` and I would rather
+   you chose whether a drop should fail the run or only warn.
+2. **`_rollback` deleting a file is correct for a half-written export and
+   dangerous for a project store**, which is the only copy of anything not yet
+   exported. Moving such a file aside instead of unlinking it — the way
+   `project.discard` already does — would make this class of loss recoverable.
+   That is an engineering change to a path MAP-6 did not touch, so it is not in
+   this commit.
+
+---
+
+## 12. For the Executive
 
 1. **Nothing has been published.** The work is committed locally on `main`;
    `origin/main` was at `ebad9b2` when this was written, and this session has
