@@ -343,32 +343,38 @@ CATALOG = {
         lambda c: f"{_who(c)} cannot stand here",
         lambda c: (f"{_who(c)} is standing on {_terrain_phrase(c)}, so the "
                    f"character would be stuck inside it."),
-        "Paint the highlighted square with grass, path or another walkable "
-        "tile.", "collision", CELL, ("NPC", "collision")),
+        lambda c: (f"Either paint the highlighted square with grass, path or "
+                   f"another walkable tile, or press 0 and move "
+                   f"{_who(c).split()[0]} somewhere walkable."),
+        "characters", CELL, ("NPC", "collision")),
     "NPC_OUTSIDE": _E(
         lambda c: f"{_who(c)} is off the map",
         lambda c: f"{c['cell_text']} is outside this map's edges.",
-        "Characters cannot be moved from Studio in this build. Save a Draft "
-        "to keep your work.", "collision", CELL, ("NPC",)),
+        "Press 0, pick the character from the Characters panel -- an "
+        "off-the-map one is reachable from the list -- and click a square "
+        "inside the map.", "characters", CELL, ("NPC",)),
     "NPC_STACKED": _E(
         "Two characters are on the same square",
         "Only one of them would be visible.",
-        "Characters cannot be moved from Studio in this build. Save a Draft "
-        "to keep your work.", "collision", CELL, ("NPC",)),
+        "Press 0, pick the character from the Characters panel -- an "
+        "off-the-map one is reachable from the list -- and click a square "
+        "inside the map.", "characters", CELL, ("NPC",)),
     "NPC_ON_PROTECTED": _E(
         lambda c: f"{_who(c)} is standing on a square that must stay clear",
         "A character here would block something the player needs.",
-        "Characters cannot be moved from Studio in this build; paint the "
-        "surrounding terrain instead, or save a Draft.",
-        "collision", CELL, ("NPC",)),
+        "Press 0 and move them, or paint the surrounding terrain so the way "
+        "round is open.", "characters", CELL, ("NPC",)),
     "NPC_AT": _E("A character has no position", "The engine cannot place it.",
-                 NOT_REPAIRABLE_HERE, "collision", MAP, ("NPC",)),
+                 "Press 0, find it in the Characters panel, and click a square "
+                 "to give it one.", "characters", MAP, ("NPC",)),
     "NPC_FACING": _E("A character faces an unknown direction",
                      "The engine only knows up, down, left and right.",
-                     NOT_REPAIRABLE_HERE, "collision", CELL, ("NPC",)),
+                     "Press 0, select it, and choose a facing in the "
+                     "Characters panel.", "characters", CELL, ("NPC",)),
     "NPC_BEHAVIOUR": _E("A character has an unknown behaviour",
                         "The engine does not know what it should do.",
-                        NOT_REPAIRABLE_HERE, "collision", CELL, ("NPC",)),
+                        "Press 0, select it, and choose a behaviour in the "
+                        "Characters panel.", "characters", CELL, ("NPC",)),
 
     # ------------------------------------------------------ the doorways ---
     "MISSING_DESTINATION": _E(

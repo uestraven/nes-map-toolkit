@@ -88,6 +88,26 @@ class Studio:
         self.lock = threading.RLock()
         self.session = session_mod.Session(self.project, engine, draft_root)
         self.port = None
+        #: Ordering number for answered calls. See `handle_with_state`.
+        self.seq = 0
+
+    def handle_with_state(self, route, body) -> tuple:
+        """Handle a call and snapshot the result UNDER ONE LOCK, numbered.
+
+        TWO THINGS THAT WERE WRONG TOGETHER. The snapshot used to be taken
+        after the lock was released, so two calls in flight at once could each
+        answer with the other's state. And because every answer replaces the
+        page's whole state, the reply that arrived last won even when it was
+        the older one -- two checkboxes toggled in the same tick was enough:
+        the second change reached the service and was then overwritten in the
+        page by the first one's reply. The number lets the page ignore an
+        answer older than one it has already applied.
+        """
+        with self.lock:
+            data = self.handle(route, body)
+            self.seq += 1
+            return data, self.session.snapshot(
+                include_rows=bool(body.get("rows", True))), self.seq
 
     # ---------------------------------------------------------- routes --
     def handle(self, route, body) -> dict:
@@ -106,11 +126,81 @@ class Studio:
                                  "a route in play.")}
             if route == "issues":
                 return {"issues": s.issues()}
+            if route == "project_status":
+                return s.project_status()
+            if route == "map_guidance":
+                return s.map_guidance(
+                    self._span(body.get("width"), allow_zero=True) or 0,
+                    self._span(body.get("height"), allow_zero=True) or 0)
             if route == "info":
                 return self.info()
 
             # ---- mutations, all of which need the token ----------------
             rev = body.get("revision")
+
+            # ---- MAP-4-R2: modes, the project save, characters -----------
+            if route == "mode":
+                return s.set_mode(self._mode(body.get("mode")))
+            if route == "save_project":
+                return s.save_project(revision=rev)
+            if route == "new_map":
+                # The NAME is a validated identifier and the FILENAME is
+                # derived from it by the session, so no client ever names a
+                # path. The fill terrain must be a metatile this project's
+                # tileset already declares.
+                return s.create_map(
+                    check_id(body.get("name"), "map name"),
+                    self._span(body.get("width")),
+                    self._span(body.get("height")),
+                    terrain=(check_id(body["terrain"], "terrain")
+                             if body.get("terrain") else None),
+                    place=(check_id(body["place"], "place")
+                           if body.get("place") else None),
+                    period=self._span(body.get("period"), allow_zero=True),
+                    revision=rev)
+            if route == "export_playable":
+                return s.export_playable(
+                    allow_destructive=bool(body.get("allow_destructive")),
+                    localize=bool(body.get("localize")), revision=rev)
+            if route == "project_status":
+                return s.project_status()
+            if route == "characters":
+                return s.set_characters(
+                    hidden=(None if body.get("hidden") is None
+                            else bool(body["hidden"])),
+                    locked=(None if body.get("locked") is None
+                            else bool(body["locked"])))
+            if route == "npc_preview":
+                return s.npc_preview(
+                    index=self._span(body.get("index"), allow_zero=True),
+                    at=check_cell(body.get("at")) if body.get("at") else None)
+            if route == "npc_add":
+                return s.add_npc(
+                    check_id(body.get("name"), "character"),
+                    check_cell(body.get("at")),
+                    facing=self._enum(body.get("facing"), "facing",
+                                      ("down", "up", "left", "right")),
+                    behaviour=self._enum(body.get("behaviour"), "behaviour",
+                                         ("still", "anim", "pace_h",
+                                          "pace_v")),
+                    interact=self._span(body.get("interact")),
+                    revision=rev)
+            if route == "npc_move":
+                return s.move_npc(
+                    self._span(body.get("index"), allow_zero=True),
+                    check_cell(body.get("at")), revision=rev)
+            if route == "npc_field":
+                return s.set_npc_field(
+                    self._span(body.get("index"), allow_zero=True),
+                    self._npc_field(body.get("field")), body.get("value"),
+                    revision=rev)
+            if route == "npc_references":
+                return s.npc_references(
+                    self._span(body.get("index"), allow_zero=True))
+            if route == "npc_remove":
+                return s.remove_npc(
+                    self._span(body.get("index"), allow_zero=True),
+                    confirm=bool(body.get("confirm")), revision=rev)
 
             # ---- MAP-4: terrain automation, buildings and stamps --------
             # Every one of these names a FAMILY or a PRESET by validated
@@ -304,6 +394,31 @@ class Studio:
         return value
 
     @staticmethod
+    def _mode(value):
+        if value not in session_mod.MODES:
+            raise ApiError(f"mode must be one of "
+                           f"{', '.join(session_mod.MODES)}, not {value!r}")
+        return value
+
+    @staticmethod
+    def _enum(value, what, allowed):
+        if value is None:
+            return allowed[0]
+        if value not in allowed:
+            raise ApiError(f"{what} must be one of {', '.join(allowed)}, "
+                           f"not {value!r}")
+        return value
+
+    @staticmethod
+    def _npc_field(value):
+        #: FIXED. Dialogue, scripting and events are not in this revision, and
+        #: a client that could name any field could write one.
+        if value not in ("facing", "behaviour", "interact"):
+            raise ApiError(f"this build edits facing, behaviour and interact; "
+                           f"{value!r} is not one of them")
+        return value
+
+    @staticmethod
     def _side(value):
         if value is None:
             return "south"
@@ -449,6 +564,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._api_get("routes")
         if path == "/api/issues":
             return self._api_get("issues")
+        if path == "/api/project":
+            return self._api_get("project_status")
         if path == "/api/info":
             return self._api_get("info")
         return self._static(path)
@@ -522,14 +639,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._error(400, "the body must be an object")
 
         try:
-            data = self.studio.handle(route, body)
             # EVERY MUTATION ANSWERS WITH THE NEW STATE, so the page can never
-            # be a step behind what it just did.
-            include_rows = bool(body.get("rows", True))
-            return self._json(200, {
-                "ok": True, "data": data,
-                "state": self.studio.session.snapshot(
-                    include_rows=include_rows)})
+            # be a step behind what it just did -- and with the order it was
+            # answered in, so it can never be put a step BACK by a slower
+            # answer to an earlier call.
+            data, snapshot, seq = self.studio.handle_with_state(route, body)
+            return self._json(200, {"ok": True, "data": data,
+                                    "state": snapshot, "seq": seq})
         except session_mod.StaleWrite as exc:
             return self._error(409, str(exc), stale=True,
                                revision=self.studio.session.revision)

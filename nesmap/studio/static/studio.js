@@ -59,6 +59,8 @@ still block a route in play, and the overlay cannot see that.`;
 
 const S = {
   state: null,          // the last snapshot from the server
+  seq: 0,               // and the order it was answered in, so an older
+                        // answer cannot put the page back
   ts: null,             // the tileset snapshot
   routes: [],
   zoom: 2,
@@ -80,6 +82,8 @@ const S = {
   guideTopic: null,     // the page being read, kept across panel switches
   panel: 'work',
   build: {w: 5, h: 4, door: null},   // the footprint being dragged out
+  npc: null,                         // the selected character's index
+  deferred: [],                      // conflicts put off until later
   tileName: null,
   mtName: null,
 };
@@ -117,11 +121,19 @@ async function api(route, body, opts = {}) {
     err.payload = json;
     throw err;
   }
-  if (json.state) applyState(json.state);
+  if (json.state) applyState(json.state, json.seq);
   return json.data;
 }
 
-function applyState(snapshot) {
+function applyState(snapshot, seq) {
+  /* AN OLDER ANSWER MUST NOT PUT THE PAGE BACK. Every reply carries the whole
+   * state, so without an ordering number the reply that arrives last wins even
+   * when the service answered it first -- two checkboxes toggled in the same
+   * tick was enough to make the second one appear to undo itself. */
+  if (typeof seq === 'number') {
+    if (S.seq && seq < S.seq) return;
+    S.seq = seq;
+  }
   const prev = S.state;
   const mapChanged = !prev || prev.map.name !== snapshot.map.name;
 
@@ -296,9 +308,36 @@ function drawOverlays() {
   if (o.entrances) {
     m.entrances.forEach((e) => markCell(e.cell[0], e.cell[1], '#4ea1ff', 'E'));
   }
-  if (o.npcs) {
-    m.npcs.forEach((n) => n.at &&
-      markCell(n.at[0], n.at[1], '#d36bd3', (n.name || 'n')[0]));
+  /* THE CHARACTERS LAYER. Drawn whenever it is not hidden, independently of
+   * the old NPC overlay toggle, because a character is a thing in the project
+   * rather than an annotation on it. One that is stuck reads red; the selected
+   * one reads white, so moving it is aimed rather than guessed. */
+  const chars = S.state.characters || {npcs: [], hidden: false};
+  if (!chars.hidden) {
+    chars.npcs.forEach((n) => {
+      if (!n.at) return;
+      const colour = n.walkable === false ? '#ef5f5f'
+                   : n.index === S.npc ? '#ffffff' : '#d36bd3';
+      markCell(n.at[0], n.at[1], colour,
+               (n.name || 'n')[0].toUpperCase(), n.index === S.npc ? 3 : 2);
+      if (n.index === S.npc) {
+        ctx.save();
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(n.at[0] * px - 3, n.at[1] * px - 3, px + 6, px + 6);
+        ctx.restore();
+      }
+    });
+  }
+  if (o.npcs && chars.hidden) {
+    // The old overlay stays honest: with the layer hidden it says so rather
+    // than quietly drawing them anyway.
+    ctx.save();
+    ctx.fillStyle = '#9aa4ae';
+    ctx.font = '11px ' + getComputedStyle(document.body).fontFamily;
+    ctx.fillText('characters hidden (still in the project)', 6, 14);
+    ctx.restore();
   }
   if (o.landmarks) {
     Object.entries(m.landmarks).forEach(([k, v]) =>
@@ -489,6 +528,10 @@ function renderAll() {
   renderInspector();
   renderCapacity();
   renderIssues();
+  renderMode();
+  renderProject();
+  renderCharacters();
+  renderDeferred();
   renderTerrain();
   renderStamps();
   renderProposal();
@@ -932,6 +975,14 @@ wrap.addEventListener('pointermove', (ev) => {
     !S.drag && canGrabView(S.hover[0], S.hover[1], ev.shiftKey));
   if (S.drag) continueDrag(ev);
   else if (S.pasting) drawMap();
+  /* THE SQUARE IS CHECKED BEFORE THE CLICK. Moving a character is the one
+   * gesture whose target can be refused outright -- another character, the
+   * scanline budget -- so the answer is on screen before the commit rather
+   * than after it. */
+  else if (S.tool === 'npc' && S.npc !== null
+           && inBounds(S.hover[0], S.hover[1])) {
+    previewNpcAt(S.hover);
+  }
 });
 
 wrap.addEventListener('pointerdown', (ev) => {
@@ -981,6 +1032,16 @@ wrap.addEventListener('pointerdown', (ev) => {
     S.drag = {kind: 'building', start: [x, y], last: [x, y]};
     wrap.setPointerCapture(ev.pointerId);
     previewBuilding([x, y], [x, y]);
+    return;
+  }
+  if (S.tool === 'npc') {
+    const idx = findNpcIndexAt([x, y]);
+    if (idx !== null && idx !== S.npc) { selectNpc(idx); return; }
+    if (S.npc === null) {
+      say('no character selected -- click one, or pick it from the panel');
+      return;
+    }
+    moveNpcTo([x, y]);
     return;
   }
   if (S.tool === 'stamp') {
@@ -1082,6 +1143,7 @@ wrap.addEventListener('pointerup', (ev) => {
       .then((p) => {
         if (!p.applied) { say('refused: ' + p.blocked[0]); return; }
         say(p.message);
+        showNotice(p.conflicts, `the stamp ${d.name}`);
         return reloadRoutes();
       }).catch(fail);
   }
@@ -1344,7 +1406,7 @@ function wire() {
     .then(() => { clearWarn(); return reloadRoutes(); }).catch(fail);
   $('btnRedo').onclick = () => api('redo', {})
     .then(() => { clearWarn(); return reloadRoutes(); }).catch(fail);
-  $('btnSave').onclick = doSave;
+  $('btnSave').onclick = saveProject;
   $('btnDraft').onclick = () => api('save_draft', {})
     .then((d) => say(`draft written to ${d.path}`)).catch(fail);
   $('btnReopen').onclick = async () => {
@@ -1445,6 +1507,13 @@ function wire() {
       setTool(['pencil', 'rectangle', 'fill', 'eyedropper', 'select',
                'screen', 'terrain', 'building', 'stamp'][+k - 1]);
     }
+    else if (k === '0') setTool('npc');
+    else if (k === 'delete' || k === 'backspace') {
+      if (S.tool === 'npc' && S.npc !== null) {
+        ev.preventDefault();
+        removeNpcFlow(S.npc);
+      }
+    }
     else if (k === 'p' && S.hover && inBounds(S.hover[0], S.hover[1])) {
       /* PIN OR RELEASE the cell under the cursor. A pin is the designer
        * overruling the rule, so it is one key and it reports which way it
@@ -1496,7 +1565,7 @@ function setTool(t) {
     b.classList.toggle('active', b.dataset.tool === t));
   wrap.classList.toggle('picking', t === 'eyedropper' || t === 'fill');
   wrap.classList.toggle('screenTool', t === 'screen');
-  if (!['terrain', 'building', 'stamp'].includes(t)) clearPreview();
+  if (!['terrain', 'building', 'stamp', 'npc'].includes(t)) clearPreview();
   say({pencil: 'pencil: drag to paint',
        rectangle: 'rectangle: drag two corners',
        fill: 'fill: click a cell to flood from THERE',
@@ -1508,7 +1577,10 @@ function setTool(t) {
                 'Green is what you drew, amber is what the rule reached.',
        building: 'building: drag out a footprint. The door and the square in ' +
                  'front of it are shown before you release.',
-       stamp: 'stamp: click to place the saved stamp, whole or not at all.'
+       stamp: 'stamp: click to place the saved stamp, whole or not at all.',
+       npc: 'characters: click one to select it, then click a square to move '
+            + 'it. Every other field stays exactly as it is. Delete removes '
+            + 'one, with its references checked first.'
       }[t]);
   /* The tool only works with its own overlay on, so turning it on is part of
    * choosing it rather than a second thing to remember. */
@@ -2030,6 +2102,503 @@ function drawArtCapacity() {
   });
 }
 
+/* ============================ MAP-4-R2: modes, the project, the characters ==
+ *
+ * THE ONE IDEA. Saving a project and exporting a playable result are different
+ * acts with different guarantees, and giving them one button is what made a
+ * designer unable to keep an unfinished village. They are two buttons now, and
+ * the panel says which of four states the project is in rather than one word.
+ */
+
+/* ------------------------------------------------------------- the modes -- */
+
+async function setMode(mode) {
+  try {
+    const out = await api('mode', {mode, rows: false});
+    say(out.message || `${mode} mode`);
+  } catch (e) { fail(e); }
+}
+
+function renderMode() {
+  const mode = (S.state && S.state.mode) || 'design';
+  $('modeDesign').setAttribute('aria-checked', String(mode === 'design'));
+  $('modePlayable').setAttribute('aria-checked', String(mode === 'playable'));
+  $('modeDesign').classList.toggle('active', mode === 'design');
+  $('modePlayable').classList.toggle('active', mode === 'playable');
+  document.body.classList.toggle('playable', mode === 'playable');
+}
+
+/* ----------------------------------------------------------- the project -- */
+
+function renderProject() {
+  const p = (S.state && S.state.project) || {};
+  const box = $('projectPanel');
+  const chip = $('projectChip');
+  box.innerHTML = '';
+
+  /* FOUR STATES, TOLD APART. Unsaved edits, a saved project, outstanding
+   * export blockers and the last successful export are four different facts
+   * and used to be one word. */
+  if (p.unsaved) {
+    chip.className = 'chip dirty';
+    chip.textContent = 'unsaved';
+  } else if (p.project_saved) {
+    chip.className = 'chip saved';
+    chip.textContent = p.exportable ? 'saved · ready' : 'saved';
+  } else {
+    chip.className = 'chip';
+    chip.textContent = 'not saved yet';
+  }
+
+  const line = (cls, text) => box.append(el('p', cls, text));
+  if (p.unsaved) {
+    line('warn', `Unsaved edits in ${p.unsaved_maps.join(', ') || 'this map'}.`
+                 + ' Save project keeps them, conflicts and all.');
+  } else if (p.project_saved) {
+    line('', `Project saved${p.project_saved_at
+      ? ' at ' + p.project_saved_at.replace('T', ' ').replace('Z', ' UTC')
+      : ''}.`);
+  } else {
+    line('muted', 'Nothing saved yet. Save project keeps your work whether or '
+                  + 'not it is playable.');
+  }
+
+  if (p.export_blockers) {
+    line('warn', `${p.export_blockers} thing(s) must be fixed before this can `
+                 + `be exported: ${p.export_blocker_codes.join(', ')}.`);
+    const b = el('button', '', 'Show me what');
+    b.type = 'button';
+    b.onclick = () => { setMode('playable'); $('issues').scrollIntoView(
+      {block: 'center'}); };
+    box.append(b);
+  } else if (!p.compiler_available) {
+    line('warn', 'No engine compiler is available here, so nothing can be '
+                 + 'exported. Editing and saving work as normal.');
+  } else {
+    line('ok', 'Nothing is blocking an export.');
+  }
+
+  const last = p.last_export || {};
+  if (last.at) {
+    line('muted small',
+         `Last playable export: ${last.at.replace('T', ' ').replace('Z', '')}`
+         + ` UTC, ${(last.maps || []).length} map(s), revision `
+         + `${(last.revision || '').slice(0, 8)}.`);
+  } else {
+    line('muted small', 'Nothing has been exported from this project yet.');
+  }
+  const attempt = p.last_export_attempt;
+  if (attempt && attempt.ok === false) {
+    line('warn small',
+         `The last export attempt was refused by ${attempt.refused_by}. `
+         + `The previous export is untouched.`);
+  }
+  line('muted small', p.rom_note || '');
+}
+
+async function saveProject() {
+  say('saving the project…');
+  try {
+    const out = await api('save_project', {});
+    say(out.message);
+  } catch (e) { fail(e); }
+}
+
+async function exportPlayable() {
+  const p = (S.state && S.state.project) || {};
+  if (p.export_blockers) {
+    const go = await ask(
+      'There are things to fix first',
+      `${p.export_blockers} thing(s) will stop this exporting:\n` +
+      `${p.export_blocker_codes.join(', ')}\n\n` +
+      `Trying anyway is safe -- a refused export changes nothing and loses ` +
+      `nothing. Try it?`);
+    if (!go) { setMode('playable'); return; }
+  }
+  say('validating and compiling…');
+  $('projectChip').className = 'chip validating';
+  let r;
+  try {
+    r = await api('export_playable', {});
+  } catch (e) { return fail(e); }
+  if (r.ok) {
+    say(`${r.message} — ${r.rom_note}`);
+    S.refusal = null;
+    await reloadRoutes();
+    return;
+  }
+  noteRefusal(r, null);
+  const detail = (r.errors || []).join('\n');
+  if (r.stage === 'destructive' || r.stage === 'shared') {
+    // Unchanged from before: these two have a deliberate confirmation.
+    return doSaveConfirmations(r);
+  }
+  if (await ask(`Not exported — refused by ${r.by}`,
+                `${detail}\n\nYour work is safe: the editable project is `
+                + `exactly as it was and so is the last playable export.\n\n`
+                + `Save a DRAFT outside the project as well?`)) {
+    try {
+      const d = await api('save_draft', {});
+      noteRefusal(r, d.path);
+      say(`draft written to ${d.path}`);
+    } catch (e) { fail(e); }
+  } else {
+    say(`not exported; nothing was written and nothing was lost`);
+  }
+}
+
+async function doSaveConfirmations(r) {
+  if (r.stage === 'destructive') {
+    if (await ask('This export deletes authored content',
+                  r.errors.join('\n') + '\n\nExport anyway?')) {
+      const again = await api('export_playable', {allow_destructive: true});
+      if (again.ok) { say(again.message); await reloadRoutes(); return; }
+      r = again;
+    } else { say('export refused; the previous one is intact'); return; }
+  }
+  if (r.stage === 'shared') {
+    if (await ask('Shared resources',
+                  r.errors.join('\n') +
+                  `\n\nTake a LOCAL COPY of ${(r.links || []).join(', ')} ` +
+                  `into this project?`)) {
+      const again = await api('export_playable',
+                              {allow_destructive: true, localize: true});
+      if (again.ok) { say(again.message); await reloadRoutes(); return; }
+      r = again;
+    } else { say('export cancelled; nothing was written'); return; }
+  }
+  say(`not exported: refused by ${r.by}`);
+}
+
+/* -------------------------------------------------------- the characters -- */
+
+function renderCharacters() {
+  const c = (S.state && S.state.characters) || {npcs: [], limits: {}};
+  const box = $('charsPanel');
+  const chip = $('charsChip');
+  box.innerHTML = '';
+  const stuck = c.npcs.filter((n) => n.walkable === false);
+  chip.className = 'chip ' + (stuck.length ? 'dirty' : 'saved');
+  chip.textContent = `${c.npcs.length}`
+    + (stuck.length ? ` · ${stuck.length} stuck` : '')
+    + (c.hidden ? ' · hidden' : '')
+    + (c.locked ? ' · locked' : '');
+  $('charsHidden').checked = !c.hidden;
+  $('charsLocked').checked = !!c.locked;
+
+  if (c.hidden) {
+    box.append(el('p', 'warn small',
+      'Characters are hidden. They are STILL in the project and still checked '
+      + 'when you export — hiding changes the picture, not the data.'));
+  }
+  if (c.locked) {
+    box.append(el('p', 'muted small',
+      'Locked: characters cannot be edited. The scenery beneath them still '
+      + 'can. (A lock is not a terrain pin — those are separate.)'));
+  }
+  if (!c.npcs.length) {
+    box.append(el('p', 'muted', 'No characters on this map.'));
+  }
+  c.npcs.forEach((n) => {
+    const row = el('div', 'npc' + (n.walkable === false ? ' stuck' : '')
+                   + (S.npc === n.index ? ' active' : ''));
+    const b = el('button', 'npc-pick');
+    b.type = 'button';
+    b.innerHTML = '';
+    b.append(el('span', 'nm', `${n.name}`));
+    b.append(el('span', 'sub',
+      `#${n.index} · ${n.at ? `(${n.at[0]},${n.at[1]})` : 'no position'}`
+      + ` · ${n.facing} · ${n.behaviour} · interact ${n.interact}`
+      + (n.flags.length ? ` · ${n.flags.join(',')}` : '')
+      + (n.walkable === false ? ` · STUCK on ${n.terrain}` : '')
+      + (n.inside_map === false ? ' · OFF THE MAP' : '')));
+    if (Object.keys(n.other || {}).length) {
+      b.append(el('span', 'sub',
+        'also carries: ' + Object.keys(n.other).join(', ')
+        + ' (preserved, not understood by this build)'));
+    }
+    b.onclick = () => selectNpc(n.index);
+    row.append(b);
+    box.append(row);
+  });
+
+  const lim = c.limits || {};
+  box.append(el('p', 'muted small',
+    `This engine keeps ${lim.per_map_active} active per map, `
+    + `${lim.per_scanline} per scanline, ${lim.per_map_format} in the format.`));
+  if (!c.locked) {
+    const add = el('button', '', 'Add a character…');
+    add.type = 'button';
+    add.onclick = addNpcFlow;
+    box.append(add);
+  }
+}
+
+function selectNpc(index) {
+  S.npc = index;
+  const n = ((S.state.characters || {}).npcs || [])
+    .find((x) => x.index === index);
+  if (n && n.at) {
+    S.highlight = {cell: n.at.slice(), until: Date.now() + 6000};
+    centreOn(n.at[0], n.at[1]);
+  }
+  setTool('npc');
+  renderCharacters();
+  drawMap();
+  if (n) {
+    say(`${n.name} selected — click a square to move, or use the panel. `
+        + `Every other field stays exactly as it is.`);
+  }
+}
+
+async function addNpcFlow() {
+  const name = prompt('Name for the new character');
+  if (!name) return;
+  if (!S.hover || !inBounds(S.hover[0], S.hover[1])) {
+    say('hover the square you want them on, then add');
+    return;
+  }
+  try {
+    const out = await api('npc_add', {name, at: S.hover});
+    clearWarn();            // see moveNpcTo: the old caution is now a lie
+    say(out.message);
+    S.npc = out.index;
+  } catch (e) { say('refused: ' + e.message); }
+}
+
+async function previewNpcAt(cell) {
+  if (S.npc === null) return null;
+  return fetchPreview('npc_preview', {index: S.npc, at: cell}, (p) => {
+    if (p.blocked && p.blocked.length) return 'cannot move there: ' + p.blocked[0];
+    const bits = [`(${cell[0]},${cell[1]}) ${p.terrain || '?'}`];
+    bits.push(p.walkable === false ? 'NOT walkable' : 'walkable');
+    (p.warnings || []).forEach((w) => bits.push(w.what));
+    return bits.join(' · ') + '. Click to move.';
+  });
+}
+
+async function moveNpcTo(cell) {
+  if (S.npc === null) { say('select a character first'); return; }
+  clearPreview();
+  try {
+    const out = await api('npc_move', {index: S.npc, at: cell});
+    /* THE OLD WARNING IS NOW A LIE. "Painting here would block a character at
+     * (6,10)" stops being true the moment that character is somewhere else,
+     * and a stale caution in the one bar an author trusts is worse than none. */
+    clearWarn();
+    say(out.changed ? out.message : 'already there');
+    await reloadRoutes();
+  } catch (e) { say('refused: ' + e.message); }
+}
+
+async function removeNpcFlow(index) {
+  let refs;
+  try {
+    refs = await api('npc_references', {index, rows: false});
+  } catch (e) { return fail(e); }
+  if (!refs.safe) {
+    await ask('Cannot remove this one',
+      `${refs.name} carries field(s) this build does not understand `
+      + `(${refs.unknown_fields.join(', ')}), which may be references to it. `
+      + `Integrity cannot be established, so the removal is refused rather `
+      + `than risked.\n\nIt can still be moved, with the field intact.`);
+    return;
+  }
+  const shiftNote = refs.shifts.length
+    ? `\n\n${refs.shifts.length} later character(s) shift down one index: `
+      + refs.shifts.map((r) => `${r.name} #${r.index}→#${r.becomes}`).join(', ')
+      + `\n\n${refs.why}`
+    : '\n\nNothing after it, so no index shifts.';
+  if (!await ask(`Remove ${refs.name}?`, `This cannot be undone except with `
+                 + `Ctrl+Z.${shiftNote}`)) return;
+  try {
+    const out = await api('npc_remove', {index, confirm: true});
+    clearWarn();            // see moveNpcTo: the old caution is now a lie
+    say(out.message);
+    S.npc = null;
+    await reloadRoutes();
+  } catch (e) { say('refused: ' + e.message); }
+}
+
+/* ---------------------------------------------- the quiet grouped notice -- */
+/*
+ * NOT A MODAL. The gesture already happened and was correct; this says what to
+ * deal with later, offers to deal with it now, and gets out of the way.
+ */
+
+function showNotice(conflicts, what) {
+  const npcs = (conflicts || []).filter((c) => c.kind === 'npc');
+  if (!npcs.length) { hideNotice(); return; }
+  const names = npcs.map((c) => (c.what.split(' is ')[0] || 'a character'));
+  const pretty = names.map((n) => n.charAt(0).toUpperCase() + n.slice(1));
+  $('noticeText').textContent =
+    `${npcs.length} character${npcs.length === 1 ? '' : 's'} need`
+    + `${npcs.length === 1 ? 's' : ''} repositioning. `
+    + `${pretty.join(' and ')} ${npcs.length === 1 ? 'is' : 'are'} standing `
+    + `inside ${what || 'what you just placed'}.`;
+  const first = npcs[0];
+  const idx = findNpcIndexAt(first.cell);
+  $('noticeFix').textContent = `Move ${pretty[0]}`;
+  $('noticeFix').onclick = () => {
+    hideNotice();
+    if (idx !== null) selectNpc(idx);
+    else say('that character could not be found in the list');
+  };
+  $('noticeLater').onclick = () => {
+    npcs.forEach((c) => deferConflict(c, what));
+    hideNotice();
+    say(`${npcs.length} item(s) added to "To do later". They are still `
+        + `checked when you export.`);
+  };
+  $('conflictNotice').hidden = false;
+}
+
+function hideNotice() {
+  $('conflictNotice').hidden = true;
+}
+
+function findNpcIndexAt(cell) {
+  const n = ((S.state.characters || {}).npcs || []).find(
+    (x) => x.at && x.at[0] === cell[0] && x.at[1] === cell[1]);
+  return n ? n.index : null;
+}
+
+function deferConflict(c, what) {
+  const key = `${S.state.map.name}:${c.cell}`;
+  if (S.deferred.some((d) => d.key === key)) return;
+  S.deferred.push({key, cell: c.cell.slice(), what: c.what,
+                   map: S.state.map.name, inside: what || ''});
+  renderDeferred();
+}
+
+function renderDeferred() {
+  const box = $('deferredPanel');
+  const chip = $('deferredChip');
+  box.innerHTML = '';
+  /* RECOMPUTED, not remembered: an item whose character is no longer stuck is
+   * dropped, so repairing one in any way at all clears it -- a move, an undo,
+   * a redo, a terrain repair or a reopen. */
+  const npcs = (S.state.characters || {}).npcs || [];
+  S.deferred = S.deferred.filter((d) => {
+    if (d.map !== S.state.map.name) return true;
+    const n = npcs.find((x) => x.at && x.at[0] === d.cell[0]
+                              && x.at[1] === d.cell[1]);
+    return !!n && n.walkable === false;
+  });
+  chip.className = 'chip ' + (S.deferred.length ? 'dirty' : 'saved');
+  chip.textContent = S.deferred.length ? `${S.deferred.length}` : 'nothing';
+  if (!S.deferred.length) {
+    box.append(el('p', 'muted',
+      'Nothing put off. Things you choose to "Review later" appear here and '
+      + 'are still checked when you export.'));
+    return;
+  }
+  S.deferred.forEach((d) => {
+    const row = el('div', 'row tight');
+    row.append(el('span', 'small',
+      `${d.what}${d.inside ? ` (inside ${d.inside})` : ''}`));
+    const go = el('button', '', 'Fix');
+    go.type = 'button';
+    go.onclick = () => {
+      const idx = findNpcIndexAt(d.cell);
+      if (idx !== null) selectNpc(idx);
+    };
+    row.append(go);
+    box.append(row);
+  });
+}
+
+/* ------------------------------------------------------- the start screen -- */
+
+function openStart() {
+  const ts = S.ts || {metatiles: []};
+  const sel = $('newTerrain');
+  sel.innerHTML = '';
+  ts.metatiles.filter((m) => m.collision === 'open')
+    .forEach((m) => sel.append(new Option(m.name, m.name)));
+  if (!sel.options.length) {
+    ts.metatiles.forEach((m) => sel.append(new Option(m.name, m.name)));
+  }
+  const rec = el('div');
+  rec.append(el('p', 'small', `Open now: ${S.state.project.mode === 'design'
+    ? 'Design' : 'Playable'} — ${window.STUDIO_PROJECT}`));
+  rec.append(el('p', 'muted small',
+    'The Watermill maps are a DEMONSTRATION and a regression fixture. This is '
+    + 'a writable copy of them; the originals are never edited.'));
+  $('startRecents').innerHTML = '';
+  $('startRecents').append(rec);
+  updateGuidance();
+  $('startDialog').showModal();
+}
+
+/* THE GUIDANCE IS THE SERVICE'S ANSWER, not this file's arithmetic. The byte
+ * formula, the screen minimum and the engine maxima are engine rules; a copy
+ * of them here would be a second place to be wrong. */
+async function updateGuidance() {
+  const w = +$('newW').value || 0;
+  const h = +$('newH').value || 0;
+  let g;
+  try {
+    g = await api('map_guidance', {width: w, height: h, rows: false},
+                  {noRevision: true});
+  } catch (e) { $('newGuidance').textContent = String(e.message || e); return; }
+  const lines = [
+    `${w} × ${h} squares`,
+    `map storage   ${g.bytes + g.plus_table} bytes of the ${g.free_before} `
+    + `free, leaving ${g.free_after}`,
+  ];
+  g.problems.forEach((p) => lines.push(`WILL NOT DO: ${p}`));
+  if (!g.problems.length) lines.push('This size is fine.');
+  $('newGuidance').textContent = lines.join('\n');
+}
+
+/* A NEW MAP. Blank, nothing copied from the demonstration, and UNSAVED: the
+ * message says so, because a map that exists only in this session is the one
+ * thing in Studio that a closed tab would lose. */
+async function createMap() {
+  const name = ($('newName').value || '').trim();
+  const w = +$('newW').value || 0;
+  const h = +$('newH').value || 0;
+  if (!/^[a-z0-9_]+$/i.test(name)) {
+    $('newGuidance').textContent =
+      'A map name uses letters, digits and underscores only -- it becomes a '
+      + 'filename.\n' + $('newGuidance').textContent;
+    return;
+  }
+  try {
+    const r = await api('new_map', {
+      name, width: w, height: h, terrain: $('newTerrain').value || undefined,
+    }, {noRevision: true});
+    $('startDialog').close();
+    S.deferred = [];
+    await reloadRoutes();
+    say(r.message);
+    if (await ask('Save this new map now?',
+                  `${r.name} exists in this session only until the project is `
+                  + `saved. Saving keeps it, with no validation and no `
+                  + `compiler, and does not touch the last playable export.`)) {
+      await saveProject();
+    }
+  } catch (e) { $('newGuidance').textContent = String(e.message || e); }
+}
+
+function wireMap4R2() {
+  $('modeDesign').onclick = () => setMode('design');
+  $('modePlayable').onclick = () => setMode('playable');
+  $('btnExport').onclick = exportPlayable;
+  $('charsHidden').onchange = (e) =>
+    api('characters', {hidden: !e.target.checked, rows: false})
+      .then((r) => say(r.message)).catch(fail);
+  $('charsLocked').onchange = (e) =>
+    api('characters', {locked: e.target.checked, rows: false})
+      .then((r) => say(r.message)).catch(fail);
+  $('noticeLater').onclick = hideNotice;
+  $('btnStart').onclick = openStart;
+  $('startClose').onclick = () => $('startDialog').close();
+  ['newW', 'newH'].forEach((id) => { $(id).oninput = updateGuidance; });
+  $('newCreate').onclick = createMap;
+}
+
 /* ======================================== MAP-4: terrain, buildings, stamps ==
  *
  * WHAT MAKES THESE DIFFERENT from the manual tools, and why they are separated
@@ -2080,7 +2649,15 @@ async function fetchPreview(route, body, describe) {
   if (seq !== previewSeq) return null;     // a later gesture overtook this one
   PREVIEW = Object.assign({route}, got);
   drawMap();
-  if (describe) say(describe(got));
+  /* A PREVIEW THAT CANNOT DESCRIBE ITSELF SAYS SO. Without this the drawing
+   * appeared and the status line silently kept whatever it said before, which
+   * reads as "this gesture has nothing to tell you" rather than as a fault. */
+  if (describe) {
+    let text;
+    try { text = describe(got); }
+    catch (e) { text = `preview drawn, but could not be described: ${e.message}`; }
+    say(text);
+  }
   return got;
 }
 
@@ -2497,6 +3074,8 @@ async function placeBuilding(start, to) {
     if (!p.applied) { say('refused: ' + p.blocked[0]); return; }
     say(p.message + ' — ' + p.door_note);
     await reloadRoutes();
+    // DESIGN MODE: the gesture stands, and the conflict is a quiet notice.
+    showNotice(p.conflicts, 'the ' + (p.label || 'building').toLowerCase());
   } catch (e) { fail(e); }
 }
 
@@ -2777,6 +3356,7 @@ function wireGuide() {
   wire();
   wireGuide();
   wireMap4();
+  wireMap4R2();
   setTool('pencil');
   try {
     await refresh();
@@ -2796,6 +3376,9 @@ function wireGuide() {
 window.__studio = {
   S, cellAt, cellPx, api, refresh, drawMap, metatileCanvas,
   openGuide, renderGuide, guideSearch, showPanel, collapseSide, warnAbout,
+  setMode, saveProject, exportPlayable, selectNpc, moveNpcTo, removeNpcFlow,
+  showNotice, hideNotice, renderDeferred, openStart, findNpcIndexAt,
+  createMap, updateGuidance,
   renderIssues, issueCard, offerProvision, previewTerrain, previewBuilding,
   footprintFrom, clearPreview,
   get preview() { return PREVIEW; },

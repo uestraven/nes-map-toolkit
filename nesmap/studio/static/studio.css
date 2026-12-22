@@ -314,7 +314,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
    shrinks the canvas, and the map then moves under the pointer in the middle
    of the very gesture the warning is about. It floats above the map instead,
    and lets clicks through to the squares underneath. */
-.warnbar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3;
+.warnbar { position: absolute; left: 0; right: 0; bottom: 26px; z-index: 3;
            pointer-events: none;
            background: rgba(64, 50, 12, .94); color: #f2d98a;
            border-top: 1px solid var(--warn); padding: 4px 9px;
@@ -354,3 +354,56 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
 #provisionDialog .dlg-body { max-width: 46em; }
 #provCost { background: var(--bg); border: 1px solid var(--line);
             border-radius: 3px; padding: 6px 8px; margin: 6px 0; }
+
+/* ==================================================== MAP-4-R2 surfaces ===
+   The mode switch, the project panel, the characters list and the quiet
+   grouped notice. */
+
+.mode { background: transparent; border: 1px solid var(--line);
+        color: var(--muted); padding: 3px 12px; font-size: 12px; }
+.mode.active { background: var(--panel-2); color: var(--ink);
+               border-color: var(--accent); }
+body.playable #stage { box-shadow: inset 0 0 0 2px rgba(78, 161, 255, .35); }
+
+#projectPanel p, #charsPanel p, #deferredPanel p { margin: 0 0 5px;
+                                                   line-height: 1.4; }
+#projectPanel .ok, .ok { color: var(--ok); }
+#projectPanel button, #deferredPanel button { font-size: 11px;
+                                              padding: 2px 7px; }
+
+/* The characters list. A stuck one reads red here as well as on the map, so
+   the panel and the canvas agree without being compared. */
+.npc { margin-bottom: 3px; }
+.npc-pick { display: block; width: 100%; text-align: left;
+            background: transparent; border: 1px solid transparent;
+            border-left-width: 3px; border-radius: 3px; color: var(--ink);
+            padding: 3px 6px; }
+.npc-pick:hover { background: var(--panel-2); }
+.npc .nm { display: block; font-family: var(--mono); font-size: 11.5px; }
+.npc .sub { display: block; font-size: 10px; color: var(--muted);
+            line-height: 1.35; }
+.npc.stuck .npc-pick { border-left-color: var(--err); }
+.npc.active .npc-pick { border-color: var(--accent); background: var(--panel-2); }
+
+/* THE QUIET GROUPED NOTICE. Overlaid like the warning bar, so it never
+   reflows the canvas, and it lets clicks through except on its own buttons. */
+/* ABOVE the status line, and above the preview warning when both are up:
+   the notice is about something that has already happened and the warning is
+   about something in flight, so the notice is the outer one. */
+.noticebar { position: absolute; left: 0; right: 0; bottom: 26px; z-index: 5;
+             display: flex; gap: 8px; align-items: center;
+             background: rgba(26, 42, 64, .96); color: #cfe3ff;
+             border-top: 1px solid var(--accent); padding: 5px 9px;
+             font-size: 11.5px; line-height: 1.35; }
+/* AN AUTHOR `display` BEATS THE BROWSER'S OWN `[hidden] { display: none }`.
+   Without this line the notice bar was laid out even when hidden, and -- being
+   the one overlay that must take clicks, because it has buttons -- it quietly
+   swallowed every click on the bottom row of the map. */
+.noticebar[hidden] { display: none; }
+.noticebar button { font-size: 11px; padding: 2px 9px; }
+/* When both are showing, the warning moves up to sit on top of the notice. */
+#stage:has(#conflictNotice:not([hidden])) .warnbar { bottom: 52px; }
+
+#startDialog .dlg-body { min-width: 36em; }
+#newGuidance { background: var(--bg); border: 1px solid var(--line);
+               border-radius: 3px; padding: 5px 7px; margin-top: 6px; }

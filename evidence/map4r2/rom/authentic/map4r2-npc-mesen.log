@@ -1,0 +1,60 @@
+------------------------------------------------------
+Loading rom: rom.nes
+File CRC32: 0xEB017D11
+PRG CRC32: 0x35575F74
+PRG+CHR CRC32: 0x735887B5
+[iNes] NES 2.0 file: Yes
+[iNes] Mapper: 4 Sub: 0
+[iNes] PRG ROM: 512 KB
+[iNes] CHR ROM: 256 KB
+[iNes] CHR RAM: 0 KB
+[iNes] Work RAM: 0 KB
+[iNes] Save RAM: 8 KB
+[iNes] Mirroring: Horizontal
+[iNes] Battery: Yes
+[Input] 2 NES controllers connected
+@@M mode=authentic
+@@M frame_budget=60000
+@@L PASS npc-move: the first scene became ready
+@@L PASS npc-move: the village is the scene the ROM boots into (got 0, want 0)
+@@L INFO map_npc_count 3, ent_count 3, ent_state 0, npc_tier2 0
+@@L PASS npc-move: the map's characters were instantiated
+@@L PASS npc-move: the scene settled after the load
+@@L PASS npc-move: the map instantiated every authored character (got 3, want 3)
+@@L PASS npc-move: and the engine's own count agrees (got 3, want 3)
+@@L PASS npc-move: exactly one character stands on the NEW square (6,14) (got 1, want 1)
+@@L PASS npc-move: and NOBODY is left on the old one (6,10) (got 0, want 0)
+@@L PASS npc-move: and it is HIM -- the authored identity Studio moved (got 0, want 0)
+@@L INFO entity slot 0 def 0 at (6,14)
+@@L INFO entity slot 1 def 1 at (20,17)
+@@L INFO entity slot 2 def 2 at (19,6)
+@@L INFO route step 1 (d) was absorbed at (3,12); pressing again
+@@L PASS npc-move: walked the analysed route to the square beside him
+@@L PASS npc-move: standing x (got 6, want 6)
+@@L PASS npc-move: standing y (got 13, want 13)
+@@L PASS npc-move: stepping into him is REFUSED -- he kept his solidity through the move
+@@L PASS npc-move: the player did not move x (got 6, want 6)
+@@L PASS npc-move: the player did not move y (got 13, want 13)
+@@L PASS npc-move: and refused again on a second press
+@@L PASS npc-move: still has not moved x (got 6, want 6)
+@@L PASS npc-move: still has not moved y (got 13, want 13)
+@@L PASS npc-move: and he was not pushed off the square by the bump (got 1, want 1)
+@@L PASS npc-move: the player faces him (got 0, want 0)
+@@L PASS npc-move: and is standing, not mid-step (got 0, want 0)
+@@L PASS npc-move: one press published once (got 1, want 1)
+@@L PASS npc-move: the press RESOLVED against a reference (got 2, want 2)
+@@L PASS npc-move: and published HIS authored identity, not a neighbour's (got 0, want 0)
+@@L PASS npc-move: on this map (got 0, want 0)
+@@L INFO interaction published def 0 id 1 map 0
+@@M npc_new=6,14
+@@M npc_old=6,10
+@@M npc_def=0
+@@M npc_interact_id=1
+@@M entities=3
+@@M failures=0
+@@M mode_final=authentic
+@@M mutating_calls=0
+@@M frames=149
+@@M checks=31
+@@M failures=0
+@@X 0

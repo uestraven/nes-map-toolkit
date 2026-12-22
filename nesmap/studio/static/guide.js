@@ -52,10 +52,12 @@ const GUIDE = [
       'Press <b>8</b> for <b>Building</b> and drag out a cottage. The ghost ' +
       'shows its door and the square a player would stand on.',
       'Pick <b>\'Z\' stone_wall</b> with the pencil and paint over the four ' +
-      'bridge squares. Press <b>Save</b>. It is refused, and it tells you ' +
-      'why: the far bank cannot be reached. Nothing was written.',
+      'bridge squares. Press <b>Save project</b> (Ctrl+S). It <i>saves</i> — ' +
+      'unfinished work is still work. Now press <b>Export playable…</b>. ' +
+      'That is refused, and it tells you why: the far bank cannot be ' +
+      'reached. The last playable export is exactly where it was.',
       'Press <b>Reopen</b> to throw that away, then paint something harmless ' +
-      'and Save again. The chip reads SAVED.'
+      'and export again. The chip reads SAVED.'
     ]},
 
     {h: 'The one habit worth having'},
@@ -402,6 +404,74 @@ const GUIDE = [
   ]
 },
 {
+  id: 'characters',
+  title: 'Characters — moving Carter',
+  tool: 'npc',
+  keys: ['npc', 'npcs', 'character', 'characters', 'carter', 'move', 'place',
+         'remove', 'delete', 'facing', 'behaviour', 'behavior', 'interact',
+         'lock', 'hide', 'layer', '0', 'scanline',
+         'NPC_IN_TERRAIN', 'NPC_STACKED', 'NPC_OUTSIDE'],
+  body: [
+    {purpose: 'Selects, moves, adds and removes the characters standing on ' +
+              'the map.'},
+    {steps: [
+      'Press <b>0</b>, or click a character in the <b>Characters</b> panel.',
+      'Click a square to move the selected one. The square you are over is ' +
+      'checked before you click.',
+      '<b>Delete</b> removes the selected one — after its references are ' +
+      'checked.'
+    ]},
+    {example: 'Build a cottage over Carter, finish the street, save the ' +
+              'project and come back tomorrow. Press <b>0</b>, click Carter, ' +
+              'click a square of grass outside the wall. He moves; everything ' +
+              'else about him stays exactly as it was.'},
+    {undo: '<b>Ctrl+Z</b> — each completed action is one step: a move, an ' +
+           'add, a field change, a removal.'},
+
+    {h: 'What is preserved'},
+    {p: 'Moving a character changes <b>its position and nothing else</b>. Its ' +
+        'facing, behaviour, interaction id, flags, its place in the order and ' +
+        'any field this build does not understand all survive untouched — and ' +
+        'the panel lists those unknown fields rather than hiding them.'},
+
+    {h: 'What is refused, and why'},
+    {steps: [
+      '<b>Standing on another character</b> — refused. Two on one square ' +
+      'means only one is visible, so nobody is evicted to make room.',
+      '<b>Over the engine\'s budget</b> — refused. This engine draws a fixed ' +
+      'number of characters per scanline and keeps a fixed number active per ' +
+      'map; the Characters panel shows both.',
+      '<b>Off the map</b> — refused.'
+    ]},
+    {p: '<b>Blocked terrain is a warning, not a refusal.</b> You may park a ' +
+        'character on a wall and fix the ground later: the project still ' +
+        'saves, and the export is what refuses until it is sorted.'},
+
+    {h: 'Removing one'},
+    {p: 'Before anything is removed, Studio works out what depends on it — ' +
+        'including <b>by position</b>. Removing a character shifts every later ' +
+        'one down an index, and anything that refers to a character by ' +
+        'position would then refer to the wrong one, so the shift is named ' +
+        'and confirmed rather than assumed harmless.'},
+    {p: 'A character carrying a field this build does not understand is ' +
+        '<b>refused for removal</b>, because that field may be a reference and ' +
+        'integrity cannot be established. It can still be moved.'},
+
+    {h: 'Hiding and locking'},
+    {p: 'Clear <b>show</b> to hide the layer. <b>A hidden character is still ' +
+        'in the project</b>, still in the saved file and still checked when ' +
+        'you export — hiding changes the picture, not the data.'},
+    {p: 'Tick <b>lock</b> to stop character edits while still painting the ' +
+        'scenery beneath them. A character lock is <b>not</b> a terrain pin: ' +
+        'they are separate safeguards and neither does the other\'s job.'},
+
+    {h: 'Not in this build'},
+    {p: 'Dialogue, behaviour scripting, events and linking a door to a ' +
+        'transition are all later work. This build moves characters and edits ' +
+        'their facing, behaviour and interaction id.'}
+  ]
+},
+{
   id: 'collision',
   title: 'Walkable, solid and water',
   keys: ['collision', 'blocked', 'solid', 'passable', 'walk', 'stuck',
@@ -602,22 +672,109 @@ const GUIDE = [
   ]
 },
 {
+  id: 'modes',
+  title: 'Design Mode and Playable Mode',
+  keys: ['mode', 'modes', 'design', 'playable', 'readiness', 'review',
+         'unfinished', 'switch'],
+  body: [
+    {purpose: 'Two ways of looking at the same project: one for building, one ' +
+              'for finding out what still has to be true.'},
+    {h: 'Design Mode — the default'},
+    {p: 'Build freely. A cottage may go over a character, a road may run ' +
+        'through an unfinished junction, and a stamp may land on anything. ' +
+        'Nothing is skipped, nothing is cropped, and there is no dialog in ' +
+        'the middle of a gesture.'},
+    {p: 'When a gesture leaves something to sort out, a <b>quiet notice</b> ' +
+        'appears at the bottom of the map — for example <i>"1 character needs ' +
+        'repositioning. Carter is standing inside the cottage."</i> — with ' +
+        '<b>Move Carter</b> and <b>Review later</b>. It never interrupts and ' +
+        'it never undoes what you did.'},
+    {h: 'Playable Mode — the readiness review'},
+    {p: 'The same project, with everything that stands between it and a ' +
+        'playable export. Corrections can be made here too.'},
+    {p: '<b>Switching modes changes no data and exports nothing.</b> It is a ' +
+        'different view, not a different file.'},
+    {steps: [
+      'Press <b>Design</b> or <b>Playable</b> at the top left.',
+      'In Playable Mode, read the Issues panel and fix what matters.',
+      'Switch back and keep building.'
+    ]},
+    {undo: 'There is nothing to undo — switching is not an edit.'}
+  ]
+},
+{
+  id: 'newmap',
+  title: 'Starting a new map',
+  keys: ['new', 'new map', 'create', 'blank', 'start screen', 'open', 'recent',
+         'recents', 'size', 'how big', 'dimensions', 'demonstration'],
+  body: [
+    {purpose: 'A blank map of your own, sized against the real cartridge ' +
+              'budget before it exists.'},
+    {h: 'Where it is'},
+    {p: 'Press <b>New / Open…</b> in the toolbar. The start screen shows ' +
+        'what is open now, the projects you have opened recently, and the ' +
+        'fields for a new map.'},
+    {h: 'The size guidance is live, and it is the real limits'},
+    {p: 'Type a width and a height and Studio says what that map would cost ' +
+        'in map storage, how much of the bank is free, and how much would be ' +
+        'left. It also refuses, <i>before</i> the map exists, a map smaller ' +
+        'than one screen (the engine draws a whole screen at once), one over ' +
+        'the engine maximum of 255 &times; 128, and one that will not fit in ' +
+        'the remaining bank.'},
+    {h: 'What you get'},
+    {p: 'Exactly what you asked for and nothing else: the size, filled with ' +
+        'the terrain you chose, and <b>one start square</b> so the map is ' +
+        'playable from the moment it exists. <b>No characters, no doorways ' +
+        'and no story are copied from the demonstration.</b>'},
+    {p: 'The name becomes the filename, so it uses letters, digits and ' +
+        'underscores. A name already in the project is refused — Studio will ' +
+        'not overwrite a map.'},
+    {h: 'It is not saved yet'},
+    {p: 'A new map lives in this session until you <b>Save project</b> ' +
+        '(Ctrl+S). Studio says so and offers to save it straight away. ' +
+        'Creating it writes nothing to the playable export.'},
+    {h: 'About the Watermill maps'},
+    {p: 'They are a <b>demonstration and a regression fixture</b>. What you ' +
+        'have open is a writable copy; the originals are never edited.'},
+    {undo: 'Undo does not remove a map. Nothing is written until you save, ' +
+           'so closing without saving leaves the project as it was.'}
+  ]
+},
+{
   id: 'saving',
   title: 'Save, Draft and Reopen',
   keys: ['save', 'draft', 'reopen', 'refused', 'rejected', 'export', 'write',
          'ctrl+s', 'compile', 'validation', 'lost', 'cannot save'],
   body: [
-    {h: 'Save'},
-    {p: '<b>Ctrl+S</b>. Studio validates the project, runs the engine\'s own ' +
-        'compiler, and only then replaces the files. It writes <b>every map ' +
-        'you have edited</b>, not just the one on screen.'},
-    {p: 'A successful save clears the undo history, because what is on disk ' +
+    {h: 'Save project — Ctrl+S'},
+    {p: 'Saves <b>the whole editable project</b>, including anything still ' +
+        'unresolved. A cottage built over a character, a half-finished road, ' +
+        'a character parked on a wall: all of it is kept. It needs no engine ' +
+        'and no compiler and works offline.'},
+    {p: 'A map that fails gameplay validation is <b>still a perfectly valid ' +
+        'editable project</b>. That is the whole point.'},
+    {h: 'Export playable'},
+    {p: 'A different act with a different promise. Studio validates an ' +
+        'immutable snapshot, runs the engine\'s own compiler, and only then ' +
+        'replaces the playable resources. It writes <b>every map you have ' +
+        'edited</b>, not just the one on screen.'},
+    {p: '<b>Exporting is not building a ROM.</b> It writes validated engine ' +
+        'resources; building a cartridge is a separate step in the engine\'s ' +
+        'own Makefile.'},
+    {p: 'A successful export clears the undo history, because what is on disk ' +
         'is the new starting point and an undo past it would be a lie.'},
-    {h: 'If a save is refused'},
+    {h: 'Four states, told apart'},
+    {steps: [
+      '<b>Unsaved edits</b> — work that is only in this tab.',
+      '<b>Saved project</b> — kept on disk, playable or not.',
+      '<b>Export blockers</b> — what stands between it and a playable result.',
+      '<b>Last successful export</b> — what is actually playable right now.'
+    ]},
+    {h: 'If an export is refused'},
     {p: 'Three things are always true, and Studio always says them: ' +
         '<b>nothing was written</b>, the last good export on disk is exactly ' +
-        'as it was, and <b>your edits are still open</b> with undo and redo ' +
-        'intact.'},
+        'as it was, and <b>your editable project is untouched</b>. Studio ' +
+        'never quietly falls back to exporting an older snapshot.'},
     {p: 'There is <b>no "save anyway"</b> for a broken path or a failed ' +
         'compile. An export that cannot be shown to work is not offered.'},
     {h: 'Draft'},
@@ -675,6 +832,9 @@ const GUIDE = [
       ['1 2 3 4 5 6', 'pencil · rectangle · fill · pick · select · screen'],
       ['7 8 9', 'terrain · building · stamp'],
       ['P', 'pin or release the cell under the cursor'],
+      ['0', 'characters: select, move, add, remove'],
+      ['Delete', 'remove the selected character (references checked first)'],
+      ['Ctrl+S', 'save the project -- conflicts and all'],
       ['drag', 'paint (one change per drag)'],
       ['right-click', 'pick up the terrain under the cursor'],
       ['Ctrl+Z / Ctrl+Y', 'undo / redo'],

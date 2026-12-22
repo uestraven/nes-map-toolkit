@@ -145,7 +145,7 @@ class MapDocument:
     """
 
     def __init__(self, authored: dict, tileset: dict, path=None,
-                 history: History = None):
+                 history: History = None, unsaved: bool = False):
         self.map = authored
         self.tileset = tileset
         self.path = path or authored.get("_source_path")
@@ -153,7 +153,11 @@ class MapDocument:
         # the headless tests and the CLI keep working unchanged while the
         # editor gives every window the same history.
         self.history = history if history is not None else History()
-        self._saved_revision = revision(authored)
+        # A map that has never been written has NO saved revision, so it is
+        # dirty from the moment it exists. Deriving dirtiness from the revision
+        # would otherwise call a brand new map "saved" and a project save would
+        # not write it -- the one case where a map can be lost outright.
+        self._saved_revision = None if unsaved else revision(authored)
         #: Rebuilt when the tileset's metatile list changes length. Cached
         #: once, it went stale the moment terrain automation added map tiles
         #: to the tileset, and `metatile_at` then returned None for every one

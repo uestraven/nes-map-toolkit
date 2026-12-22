@@ -8,8 +8,8 @@ of `fixtures/watermill-art`.
 * `02-overlays.png` — every overlay on: collision, spawn, entrances, exits, NPCs, landmarks, the declared routes and the NES screen
 * `03-rectangle.png` — a rectangle previewed before release -- nothing is committed yet
 * `04-artwork.png` — the artwork editor on the shared riverbank: indexed pixels, the four colours, native scale, who shares it, and the local-copy alternative
-* `05-refusal.png` — the save refused: the far bank can no longer be reached, nothing was written, and a draft is offered instead
-* `06-saved.png` — the same project saved: validated, compiled, promoted, history cleared
+* `05-refusal.png` — the EXPORT refused: the far bank can no longer be reached, nothing was written, and a draft is offered instead
+* `06-saved.png` — the same project exported: validated, compiled, promoted, history cleared
 * `07-keys.png` — the key list, reachable from the toolbar
 * `07b-screen-drag.png` — moving the NES screen: the proposed position drawn solid and labelled while the drag is in progress, the current one still dashed underneath
 * `08-guide.png` — the side guide: searchable, open beside a live map, on the walkthrough page
@@ -24,3 +24,10 @@ of `fixtures/watermill-art`.
 * `17-building-preview.png` — a cottage footprint dragged out: roof, walls, windows, the door, and a dashed square for where a player must stand to use it -- which Studio says is scenery until it is linked
 * `18-building-placed.png` — the same cottage, placed
 * `19-native-scale.png` — the automated terrain at NATIVE scale -- one screen pixel per NES pixel, which is the only honest way to judge it
+* `20-notice.png` — a cottage built straight over Carter in Design Mode: the whole footprint went down, no dialog interrupted the gesture, and a QUIET NOTICE says one character needs repositioning
+* `21-saved-blocked.png` — THE SAVED-BUT-BLOCKED PROJECT: the unfinished village is saved, offline and ungated, while the panel states plainly that one thing still has to be fixed before it can be exported -- and that the last playable export is untouched
+* `22-export-refused.png` — pressing Export on the same project: refused, by name, with the editable project and the last export both left exactly as they were
+* `23-characters.png` — the Characters layer: every character on the map with its index, Carter marked as standing in solid terrain, and show and lock as separate controls
+* `24-move-preview.png` — hovering a new square for Carter: the terrain under it is named, and whether he could stand there
+* `25-exported.png` — THE CORRECTED EXPORT: Carter moved out of the cottage, every gate passed, the playable resources promoted -- and the status line says plainly that this is not a ROM
+* `26-new-map.png` — New / Open: live size guidance from the engine's own limits -- 8x8 is refused before the map exists, because the engine draws a whole screen at once

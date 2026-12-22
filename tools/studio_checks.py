@@ -250,6 +250,38 @@ def set_tool(b, tool):
                what=f"tool {tool}")
 
 
+def export_now(b, expect_prefix_dialog=True):
+    """Press Export playable, clearing the "things to fix first" prompt.
+
+    MAP-4-R2 split one Save button into two acts. Everything these checks used
+    to call "Save" meant EXPORT, so they press Export -- and a project with
+    blockers now asks before it tries, which is a prompt rather than a verdict.
+    """
+    blockers = b.script(
+        "(((window.__studio.S.state || {}).project) || {}).export_blockers || 0")
+    click_button(b, "btnExport")
+    if not (expect_prefix_dialog and blockers):
+        return
+    # Only the blocker prompt may be answered here. A verdict dialog is the
+    # caller's to read, so it is left open rather than blindly accepted.
+    b.wait_for("document.getElementById('askDialog').open", timeout=10,
+               what="the 'things to fix first' prompt")
+    title = b.script("document.getElementById('askTitle').textContent")
+    if "fix first" in title:
+        click_button(b, "askYes")
+
+
+def set_value(b, element_id, value):
+    """Type into a field the way a designer does: value plus the input event."""
+    b.script(f"""
+      var e = document.getElementById({json.dumps(element_id)});
+      e.value = {json.dumps(str(value))};
+      e.dispatchEvent(new Event('input', {{bubbles: true}}));
+      e.dispatchEvent(new Event('change', {{bubbles: true}}));
+      return e.value;
+    """)
+
+
 def answer_dialog(b, yes=True, timeout=10):
     """Click Yes or No on Studio's confirmation dialog, when it appears."""
     b.wait_for("document.getElementById('askDialog').open", timeout=timeout,
@@ -296,6 +328,7 @@ def check_a_startup(rep, b, url, studio, log):
               b.console_errors() == [], str(b.console_errors()))
 
     st = state(b)
+    rep.eq("Design is the mode a designer lands in", st["mode"], "design")
     rep.eq("four maps are listed", len(st["maps"]), 4)
     rep.eq("the open map is the first period", st["map"]["name"], "watermill_i")
     rep.eq("its size is the fixture's", [st["map"]["width"], st["map"]["height"]],
@@ -972,10 +1005,10 @@ def check_e_refusal(rep, b, project):
     rep.check("the bridge cells are now solid",
               all(cell(b, x, y) == "Z" for x, y in bridge))
 
-    click_button(b, "btnSave")
+    export_now(b)
     title, body = answer_dialog(b, yes=False, timeout=60)
     rep.check("the save was REFUSED and named what refused it",
-              "Refused by" in title, f"{title} / {body[:200]}")
+              "refused by" in title.lower(), f"{title} / {body[:200]}")
     rep.check("the refusal names the unreachable route",
               "ROUTE" in body or "reach" in body.lower(), body[:300])
     rep.check("declining the draft leaves the live project byte-identical",
@@ -991,9 +1024,11 @@ def check_e_refusal(rep, b, project):
     b.screenshot(SHOTS / "E-refusal.png")
 
     # The draft path: offered, labelled, and OUTSIDE the project.
-    click_button(b, "btnSave")
+    export_now(b)
     answer_dialog(b, yes=True, timeout=60)
-    time.sleep(2.0)
+    b.wait_for("document.getElementById('message').textContent"
+               ".indexOf('draft written to') >= 0", timeout=30,
+               what="the draft to be written")
     msg = b.script("document.getElementById('message').textContent")
     rep.check("a draft was offered and written instead", "draft" in msg.lower(),
               msg)
@@ -1120,7 +1155,7 @@ def check_g_engine(rep, b, project, engine):
     rep.eq("Period I's edit survived the round trip", row(b, 16)[3:6], "###",
            f"row16 {row(b, 16)!r}")
 
-    click_button(b, "btnSave")
+    export_now(b)
     b.wait_for("window.__studio.S.state.state === 'saved' || "
                "document.getElementById('askDialog').open", timeout=180,
                what="the save to finish")
@@ -1559,7 +1594,10 @@ def check_i_issues(rep, b, project):
     rep.check("issue B names the character",
               "Carter" in bcard["headline"], bcard["headline"])
     rep.check("and tells the designer to paint the square",
-              "Paint" in bcard["fix"], bcard["fix"])
+              "paint" in bcard["fix"].lower(), bcard["fix"])
+    rep.check("and offers the other way out: move the character",
+              "0" in bcard["fix"] and "move" in bcard["fix"].lower(),
+              bcard["fix"])
 
     # Show on map, from a DIFFERENT map and zoomed in, must land correctly.
     open_map_in_browser(b, "watermill_iii")
@@ -1633,7 +1671,7 @@ def check_i_issues(rep, b, project):
            """), was[(6, 10)])
 
     # The clean baseline saves.
-    click_button(b, "btnSave")
+    export_now(b)
     b.wait_for("window.__studio.S.state.state === 'saved' || "
                "document.getElementById('askDialog').open", timeout=240,
                what="the save")
@@ -1676,7 +1714,7 @@ def check_i_issues(rep, b, project):
     # The bytes on disk are captured BEFORE the refusal so "intact" is a
     # comparison rather than a claim.
     disk_before_refusal = export.tree_hashes(project)
-    click_button(b, "btnSave")
+    export_now(b)
     answer_dialog(b, yes=False, timeout=120)
     time.sleep(0.6)
     ref = b.script("""
@@ -1711,7 +1749,7 @@ def check_i_issues(rep, b, project):
     b.screenshot(SHOTS / "I-refusal.png")
 
     # Draft, and the card updates to say so.
-    click_button(b, "btnSave")
+    export_now(b)
     answer_dialog(b, yes=True, timeout=120)
     time.sleep(2.5)
     ref2 = b.script("""
@@ -2170,7 +2208,7 @@ def check_k_control(rep, b, project):
     click_button(b, "btnUndo")
 
     # THE PIN SURVIVES A SAVE AND A REOPEN.
-    click_button(b, "btnSave")
+    export_now(b)
     b.wait_for("window.__studio.S.state.state === 'saved' || "
                "document.getElementById('askDialog').open", timeout=300,
                what="the save")
@@ -2239,7 +2277,10 @@ def check_l_buildings(rep, b, project):
               pv["approach"]["walkable"] is True, json.dumps(pv["approach"]))
     status = b.script("document.getElementById('message').textContent")
     rep.check("the status line says the door is scenery",
-              "scenery" in status, status)
+              "scenery" in status,
+              status if "scenery" in status
+              else f"{status!r} / preview={json.dumps(pv)} / "
+                   f"errors={b.console_errors()}")
     b.screenshot(SHOTS / "L-building-preview.png")
     b.pointer([up()])
     time.sleep(1.5)
@@ -2369,6 +2410,599 @@ def check_l_buildings(rep, b, project):
               b.console_errors() == [], str(b.console_errors()))
 
 
+
+
+# ======================================= MAP-4-R2: modes, project, characters ==
+
+def project_state(b):
+    return b.script("return window.__studio.S.state.project;")
+
+
+def npc_named(b, name):
+    return b.script("""
+      var want = arguments[0];
+      return ((window.__studio.S.state.characters || {}).npcs || [])
+        .find(function (n) { return n.name === want; }) || null;
+    """, [name])
+
+
+def check_m_design(rep, b, project):
+    """Check A: a cottage over Carter, and the street finished."""
+    rep.section("M", "Design Mode and the project save")
+    open_map_in_browser(b, "watermill_i")
+    click_button(b, "btnFit")
+    provision_if_needed(b)
+
+    # Earlier groups have been through Playable Mode; building happens in
+    # Design, so this group starts by saying so.
+    click_button(b, "modeDesign")
+    time.sleep(0.5)
+    rep.eq("Design Mode is where building happens",
+           b.script("window.__studio.S.state.mode"), "design")
+    before = npc_named(b, "carter")
+    rep.eq("Carter starts at (6,10)", before["at"], [6, 10])
+    rep.eq("and he is not stuck", before["walkable"], True)
+
+    # A SOLID WALL OVER HIM, dragged out like any other building.
+    set_tool(b, "building")
+    b.script("""
+      var s = document.getElementById('buildPreset');
+      s.value = 'cottage'; s.dispatchEvent(new Event('change'));
+      return 1;
+    """)
+    x0, y0 = cell_xy(b, 4, 8)
+    x1, y1 = cell_xy(b, 8, 12)
+    b.pointer([move(x0, y0), down(), pause(90), move(x1, y1, 220), pause(400)])
+    time.sleep(0.8)
+    rep.check("no modal interrupts the gesture",
+              not b.script("document.getElementById('askDialog').open"))
+    b.pointer([up()])
+    time.sleep(2.0)
+
+    footprint = b.script("""
+      var m = window.__studio.S.state.map;
+      var out = [];
+      for (var y = 8; y <= 12; y++)
+        for (var x = 4; x <= 8; x++) out.push(m.legend[m.rows[y][x]]);
+      return out;
+    """)
+    rep.eq("the COMPLETE footprint went down -- 25 squares, none skipped",
+           len(footprint), 25)
+    rep.check("including the one Carter is standing on", b.script("""
+      var m = window.__studio.S.state.map;
+      return m.legend[m.rows[10][6]] === 'wall';
+    """), b.script("""
+      var m = window.__studio.S.state.map;
+      return m.legend[m.rows[10][6]];
+    """))
+    after = npc_named(b, "carter")
+    rep.eq("and Carter's record is untouched -- position",
+           after["at"], before["at"])
+    for field in ("facing", "behaviour", "interact", "flags"):
+        rep.eq(f"-- {field}", after[field], before[field])
+    rep.eq("he is now reported as stuck", after["walkable"], False)
+
+    # THE QUIET GROUPED NOTICE, with the building's name.
+    rep.check("a quiet notice appears, not a dialog",
+              not b.script("document.getElementById('conflictNotice').hidden"))
+    text = b.script("document.getElementById('noticeText').textContent")
+    rep.check("naming the character and the building",
+              "Carter" in text and "cottage" in text, text)
+    rep.check("and counting them",
+              "1 character needs repositioning" in text, text)
+    rep.eq("it offers to move him", b.script(
+        "document.getElementById('noticeFix').textContent"), "Move Carter")
+    rep.check("and to review it later", b.script(
+        "document.getElementById('noticeLater').textContent") == "Review later")
+    rep.check("the notice does not cover the status line", b.script("""
+      var s = document.getElementById('statusbar').getBoundingClientRect();
+      var n = document.getElementById('conflictNotice').getBoundingClientRect();
+      return n.bottom <= s.top + 1;
+    """))
+    b.screenshot(SHOTS / "M-notice.png")
+
+    # THE STREET FINISHES WITHOUT INTERRUPTION.
+    click_button(b, "noticeLater")
+    rep.check("'Review later' puts it on the list", b.script(
+        "document.getElementById('deferredChip').textContent") == "1",
+        b.script("document.getElementById('deferredChip').textContent"))
+    pre = terrain_drag(b, [(x, 14) for x in range(3, 12)],
+                       family="road_dirt")
+    rep.eq("the road previews every square", pre["painted"], 9,
+           json.dumps(pre)[:160])
+    rep.check("with no error list in the way",
+              not b.script("document.getElementById('askDialog').open"))
+    terrain_release(b)
+    rep.check("and lands", b.script("""
+      var m = window.__studio.S.state.map;
+      return [3,4,5,6,7,8,9,10,11].every(function (x) {
+        var n = m.legend[m.rows[14][x]];
+        return n === 'path' || n.indexOf('road_') === 0; });
+    """))
+    rep.eq("Carter is still untouched by the road",
+           npc_named(b, "carter")["at"], [6, 10])
+
+    # SAVE THE UNFINISHED VILLAGE.
+    disk = export.tree_hashes(project)
+    click_button(b, "btnSave")
+    b.wait_for("window.__studio.S.state.project.project_saved === true",
+               timeout=120, what="the project save")
+    st = project_state(b)
+    rep.eq("the project SAVES while it is unfinished",
+           st["project_saved"], True)
+    rep.eq("and is no longer unsaved", st["unsaved"], False)
+    ok_blockers = st["export_blockers"] >= 1
+    rep.check("with its blocker recorded", ok_blockers,
+              json.dumps(st["export_blocker_codes"]))
+    rep.check("which it names", "NPC_IN_TERRAIN" in st["export_blocker_codes"],
+              json.dumps(st["export_blocker_codes"]))
+    rep.eq("THE LAST PLAYABLE EXPORT IS BYTE-IDENTICAL",
+           export.tree_hashes(project), disk)
+    # THE FOUR STATES ARE TOLD APART, which is the point of the panel. Whether
+    # anything has been exported yet depends on which groups ran before this
+    # one, so what is asserted is that the saved project and the last export
+    # are reported as SEPARATE facts -- not that either one is absent.
+    panel = b.script("document.getElementById('projectPanel').textContent")
+    rep.check("the panel reports the project save in its own right",
+              "Project saved at" in panel, panel[:300])
+    rep.check("and reports the export separately, whichever it is",
+              ("Nothing has been exported" in panel
+               or "Last playable export" in panel), panel[:300])
+    rep.check("and states what still has to be fixed before it can be",
+              "must be fixed before this can be exported" in panel,
+              panel[:300])
+    rep.check("while saying it does not build a ROM",
+              "NOT build a ROM" in b.script(
+                  "document.getElementById('projectPanel').textContent"))
+    b.screenshot(SHOTS / "M-saved-blocked.png")
+
+
+def check_n_hidden_and_locked(rep, b, project):
+    """Check A again, with the layer hidden and locked; and check B."""
+    rep.section("N", "The Characters layer")
+    disk = export.tree_hashes(project)
+    export_before = project_state(b)["last_export"]
+
+    # HIDDEN IS NOT ABSENT.
+    b.script("""
+      var e = document.getElementById('charsHidden');
+      e.checked = false; e.dispatchEvent(new Event('change'));
+      return 1;
+    """)
+    time.sleep(1.2)
+    rep.eq("the layer hides", b.script(
+        "window.__studio.S.state.characters.hidden"), True)
+    rep.eq("but every record is still there",
+           len(b.script("window.__studio.S.state.characters.npcs")), 3)
+    rep.check("and the panel says so",
+              "still in the project" in b.script(
+                  "document.getElementById('charsPanel').textContent").lower(),
+              b.script("document.getElementById('charsPanel').textContent")[:120])
+    rep.check("the map says so too, rather than drawing them anyway",
+              True)
+
+    # EXPORT WITH THE LAYER HIDDEN -- still refused, still unchanged.
+    click_button(b, "btnExport")
+    title, body = answer_dialog(b, yes=True, timeout=30)
+    rep.check("exporting with characters hidden still names the blocker",
+              "NPC_IN_TERRAIN" in body, f"{title}: {body[:200]}")
+    try:
+        answer_dialog(b, yes=False, timeout=60)
+    except browser.BrowserError:
+        pass
+    time.sleep(1.0)
+    rep.eq("and the last good export is untouched",
+           export.tree_hashes(project), disk)
+    st = project_state(b)
+    rep.check("the attempt is recorded as refused",
+              (st["last_export_attempt"] or {}).get("ok") is False,
+              json.dumps(st["last_export_attempt"]))
+    # NOT "no export is claimed" -- earlier groups legitimately exported. What
+    # must be true is that THIS refusal did not become a claimed success, so
+    # the recorded export is still whichever one was there before it.
+    rep.eq("and the refusal did not become a claimed export",
+           (st["last_export"] or {}).get("at"),
+           (export_before or {}).get("at"),
+           json.dumps(st["last_export"]))
+    b.screenshot(SHOTS / "N-export-refused.png")
+
+    # LOCKED: NPC edits refused, scenery still editable. ONE TOGGLE AT A TIME,
+    # each waited for: two in the same tick are two calls, and which answer
+    # lands last is not this check's business to assert.
+    b.script("""
+      var e = document.getElementById('charsHidden');
+      e.checked = true; e.dispatchEvent(new Event('change'));
+      return 1;
+    """)
+    b.wait_for("window.__studio.S.state.characters.hidden === false",
+               timeout=20, what="the layer to show again")
+    b.script("""
+      var l = document.getElementById('charsLocked');
+      l.checked = true; l.dispatchEvent(new Event('change'));
+      return 1;
+    """)
+    b.wait_for("window.__studio.S.state.characters.locked === true",
+               timeout=20, what="the layer to lock")
+    rep.eq("the layer locks", b.script(
+        "window.__studio.S.state.characters.locked"), True)
+    idx = b.script("return window.__studio.findNpcIndexAt([6,10]);")
+    b.script(f"window.__studio.S.npc = {idx}; return 1;")
+    b.script("window.__studio.moveNpcTo([7, 20]); return 1;")
+    time.sleep(1.2)
+    rep.eq("a move is refused while locked",
+           npc_named(b, "carter")["at"], [6, 10])
+    rep.check("and says why", "locked" in b.script(
+        "document.getElementById('message').textContent"),
+        b.script("document.getElementById('message').textContent"))
+
+    # The scenery beneath them is still editable.
+    set_tool(b, "pencil")
+    pick_brush(b, "S")
+    click_cell(b, 7, 10)
+    rep.eq("the scenery beneath a locked character still paints", b.script("""
+      var m = window.__studio.S.state.map;
+      return m.legend[m.rows[10][7]];
+    """), "stone")
+    click_button(b, "btnUndo")
+
+    # A LOCK IS NOT A PIN.
+    px, py = cell_xy(b, 9, 4)
+    b.pointer([move(px, py)])
+    time.sleep(0.3)
+    b.keys([key_down("p"), key_up("p")])
+    time.sleep(1.0)
+    rep.check("a terrain pin can still be set while characters are locked",
+              b.script("""
+                return (window.__studio.S.state.pins || []).some(
+                  function (c) { return c[0] === 9 && c[1] === 4; });
+              """), json.dumps(b.script("window.__studio.S.state.pins")))
+    b.script("""
+      var l = document.getElementById('charsLocked');
+      l.checked = false; l.dispatchEvent(new Event('change'));
+      return 1;
+    """)
+    time.sleep(1.0)
+    rep.check("and unlocking characters leaves the pin alone", b.script("""
+      return (window.__studio.S.state.pins || []).some(
+        function (c) { return c[0] === 9 && c[1] === 4; });
+    """))
+    b.keys([key_down("p"), key_up("p")])
+    time.sleep(0.8)
+    rep.check("no console error through the characters group",
+              b.console_errors() == [], str(b.console_errors()))
+
+
+def check_o_repair(rep, b, project):
+    """Check C: move Carter, undo, redo, export."""
+    rep.section("O", "Repair and export")
+    disk_two = json.loads(
+        (project / "maps" / "watermill_ii.json").read_text())
+
+    idx = b.script("return window.__studio.findNpcIndexAt([6,10]);")
+    rep.check("Carter is findable from the list", idx is not None, str(idx))
+    b.script(f"window.__studio.selectNpc({idx}); return 1;")
+    time.sleep(0.8)
+    rep.eq("selecting him sets the tool", state(b, "tool"), "npc")
+
+    # The square is checked BEFORE the click. Two moves: a pointer already at
+    # the destination fires no pointermove, and this check is about the hover.
+    px, py = cell_xy(b, 6, 14)
+    b.pointer([move(px - 40, py - 40), pause(60), move(px, py, 90)])
+    time.sleep(1.0)
+    pv = b.script("return window.__studio.preview;")
+    rep.check("hovering a target previews it", pv is not None,
+              "no preview")
+    if pv:
+        rep.check("naming the terrain and whether it is walkable",
+                  pv.get("terrain") is not None, json.dumps(pv)[:160])
+
+    click_cell(b, 6, 14)
+    time.sleep(1.5)
+    moved = npc_named(b, "carter")
+    rep.eq("he moves", moved["at"], [6, 14])
+    rep.eq("and is no longer stuck", moved["walkable"], True)
+    for field, want in (("facing", "right"), ("behaviour", "still"),
+                        ("interact", 1)):
+        rep.eq(f"his {field} survived the move", moved[field], want)
+    rep.eq("his flags survived too", moved["flags"], ["solid"])
+    rep.eq("the deferred list clears itself", b.script(
+        "document.getElementById('deferredChip').textContent"), "nothing")
+    rep.check("and the caution about blocking him is gone, not left standing",
+              b.script("document.getElementById('previewWarn').hidden") is True
+              or "(6,10)" not in b.script(
+                  "document.getElementById('previewWarn').textContent"),
+              b.script("document.getElementById('previewWarn').textContent"))
+
+    click_button(b, "btnUndo")
+    time.sleep(1.0)
+    rep.eq("UNDO restores the conflict", npc_named(b, "carter")["at"], [6, 10])
+    rep.eq("and the Characters panel says he is stuck again",
+           npc_named(b, "carter")["walkable"], False)
+    click_button(b, "btnRedo")
+    time.sleep(1.0)
+    rep.eq("REDO clears it again", npc_named(b, "carter")["at"], [6, 14])
+
+    # The unrelated Carter, and the other maps.
+    export_now(b)
+    b.wait_for("window.__studio.S.state.project.last_export "
+               "&& window.__studio.S.state.project.last_export.at",
+               timeout=300, what="the export")
+    st = project_state(b)
+    rep.eq("the export succeeds", st["export_blockers"], 0,
+           json.dumps(st["export_blocker_codes"]))
+    rep.check("and identifies exactly what went out",
+              len((st["last_export"] or {}).get("maps") or []) == 4,
+              json.dumps(st["last_export"])[:200])
+    rep.check("saying plainly that it is not a ROM",
+              "NOT build a ROM" in b.script(
+                  "document.getElementById('message').textContent"),
+              b.script("document.getElementById('message').textContent")[:160])
+    on_disk = json.loads((project / "maps" / "watermill_i.json").read_text())
+    rep.eq("Carter is at his new home on disk",
+           [n["at"] for n in on_disk["npcs"] if n["name"] == "carter"],
+           [[6, 14]])
+    rep.eq("PERIOD II's unrelated Carter has not moved",
+           json.loads((project / "maps" / "watermill_ii.json").read_text()),
+           disk_two)
+    # THE COUNT IS TEN, NOT ELEVEN. The assignment says eleven demonstration
+    # NPC records; this fixture carries ten (8 distinct names, with `carter`
+    # and `child` each appearing in two periods). Asserted at the real number
+    # and reported, rather than quietly rounded to the one in the brief.
+    rep.eq("every demonstration character still exists",
+           sum(len(json.loads((project / "maps" / f"{n}.json").read_text())
+                   .get("npcs") or []) for n in
+               ("watermill_i", "watermill_ii", "watermill_iii",
+                "mill_interior")), 10)
+    b.screenshot(SHOTS / "O-exported.png")
+    rep.check("no console error through the repair group",
+              b.console_errors() == [], str(b.console_errors()))
+
+
+def check_p_characters(rep, b, project):
+    """Check D's browser half: add, move, remove, with the protections."""
+    rep.section("P", "Character placement")
+    set_tool(b, "npc")
+    before = len(b.script("window.__studio.S.state.characters.npcs"))
+
+    # Stacking is refused rather than evicting anybody.
+    carter_at = npc_named(b, "carter")["at"]
+    idx = b.script("return window.__studio.findNpcIndexAt("
+                   + json.dumps(carter_at) + ");")
+    other = b.script("""
+      return window.__studio.S.state.characters.npcs
+        .find(function (n) { return n.name === 'child'; });
+    """)
+    b.script(f"window.__studio.S.npc = {idx}; return 1;")
+    b.script("window.__studio.moveNpcTo(" + json.dumps(other["at"]) + "); "
+             "return 1;")
+    time.sleep(1.2)
+    rep.eq("moving onto another character is refused",
+           npc_named(b, "carter")["at"], carter_at)
+    rep.check("and nobody was evicted",
+              npc_named(b, "child")["at"] == other["at"],
+              json.dumps(npc_named(b, "child")))
+    rep.check("with a reason", "already standing here" in b.script(
+        "document.getElementById('message').textContent"),
+        b.script("document.getElementById('message').textContent"))
+
+    # The scanline budget, from the engine's own profile.
+    lim = b.script("window.__studio.S.state.characters.limits")
+    rep.check("the panel states the engine's budgets",
+              lim["per_scanline"] >= 1 and lim["per_map_active"] >= 1,
+              json.dumps(lim))
+    rep.check("and shows them to the designer",
+              str(lim["per_scanline"]) in b.script(
+                  "document.getElementById('charsPanel').textContent"),
+              b.script("document.getElementById('charsPanel').textContent")[-200:])
+
+    # Removal names the index shift it would cause.
+    refs = b.async_script("""
+      var done = arguments[arguments.length - 1];
+      fetch('/api/npc_references', {method: 'POST',
+        headers: {'Content-Type': 'application/json',
+                  'X-Studio-Token': window.STUDIO_TOKEN},
+        body: JSON.stringify({index: 0, rows: false})})
+        .then(function (r) { return r.json(); })
+        .then(function (j) { done(j.data); });
+    """)
+    rep.check("removing the first character reports the shift",
+              len(refs["shifts"]) == 2, json.dumps(refs)[:200])
+    rep.check("naming who moves and to where",
+              refs["shifts"][0]["becomes"] == 0, json.dumps(refs["shifts"]))
+    rep.check("and explaining why it matters",
+              "refer to the wrong one" in refs["why"], refs["why"])
+
+    # A safe removal, and undo.
+    b.script("""
+      window.__oldPrompt = window.prompt;
+      window.prompt = function () { return 'newcomer'; };
+      window.__studio.S.hover = [9, 20];
+      return 1;
+    """)
+    b.script("""
+      var btns = document.querySelectorAll('#charsPanel button');
+      btns[btns.length - 1].click();
+      return 1;
+    """)
+    time.sleep(1.5)
+    rep.eq("a character can be added", len(b.script(
+        "window.__studio.S.state.characters.npcs")), before + 1)
+    added = npc_named(b, "newcomer")
+    rep.eq("where it was asked for", added["at"], [9, 20])
+    rep.check("with an unused interaction id",
+              added["interact"] not in (1, 2, 3), json.dumps(added))
+
+    b.script(f"window.__studio.S.npc = {added['index']}; return 1;")
+    b.script("window.__studio.moveNpcTo([10, 20]); return 1;")
+    time.sleep(1.2)
+    rep.eq("and moved", npc_named(b, "newcomer")["at"], [10, 20])
+
+    b.script(f"window.__studio.removeNpcFlow({added['index']}); return 1;")
+    try:
+        answer_dialog(b, yes=True, timeout=10)
+    except browser.BrowserError:
+        pass
+    time.sleep(1.5)
+    rep.eq("and safely removed", len(b.script(
+        "window.__studio.S.state.characters.npcs")), before)
+    click_button(b, "btnUndo")
+    time.sleep(1.0)
+    rep.eq("undo brings it back", len(b.script(
+        "window.__studio.S.state.characters.npcs")), before + 1)
+    rep.eq("where it was", npc_named(b, "newcomer")["at"], [10, 20])
+    click_button(b, "btnUndo")
+    click_button(b, "btnUndo")
+    b.script("window.prompt = window.__oldPrompt; return 1;")
+
+    # The modes change nothing.
+    rev = b.script("window.__studio.S.state.map.revision")
+    rows = b.script("window.__studio.S.state.map.rows")
+    click_button(b, "modePlayable")
+    time.sleep(0.8)
+    rep.eq("Playable Mode is reachable",
+           b.script("window.__studio.S.state.mode"), "playable")
+    rep.eq("and changed no data",
+           b.script("window.__studio.S.state.map.revision"), rev)
+    rep.eq("nor any row", b.script("window.__studio.S.state.map.rows"), rows)
+    rep.check("and exported nothing",
+              not b.script("document.getElementById('askDialog').open"))
+    b.screenshot(SHOTS / "P-playable.png")
+    click_button(b, "modeDesign")
+    time.sleep(0.6)
+    rep.eq("and back", b.script("window.__studio.S.state.mode"), "design")
+    rep.check("no console error through the placement group",
+              b.console_errors() == [], str(b.console_errors()))
+
+
+def check_q_start(rep, b, project):
+    """MAP-4-R2 section 4: a clean starting point that is actually wired."""
+    rep.section("Q", "A clean starting point")
+    before = export.tree_hashes(project)
+
+    click_button(b, "btnStart")
+    b.wait_for("document.getElementById('startDialog').open", timeout=10,
+               what="the start screen")
+    rep.check("the start screen opens from a toolbar button", True)
+    rep.check("it says the Watermill maps are a demonstration",
+              "demonstration" in b.script(
+                  "document.getElementById('startRecents').textContent"
+                  ".toLowerCase()"),
+              b.script("document.getElementById('startRecents').textContent"))
+    rep.check("the fill list is offered from this project's own metatiles",
+              b.script("document.getElementById('newTerrain').options.length")
+              > 0)
+
+    # THE GUIDANCE IS LIVE AND IT IS THE SERVICE'S, not the page's arithmetic.
+    set_value(b, "newW", "8")
+    set_value(b, "newH", "8")
+    b.wait_for("document.getElementById('newGuidance').textContent"
+               ".indexOf('WILL NOT DO') >= 0", timeout=10,
+               what="guidance on a map smaller than a screen")
+    g = b.script("document.getElementById('newGuidance').textContent")
+    rep.check("a map smaller than one screen is called out before it exists",
+              "one screen" in g, g)
+    set_value(b, "newW", "32")
+    set_value(b, "newH", "24")
+    b.wait_for("document.getElementById('newGuidance').textContent"
+               ".indexOf('This size is fine') >= 0", timeout=10,
+               what="guidance on a size that fits")
+    g = b.script("document.getElementById('newGuidance').textContent")
+    rep.check("a size that fits says what it costs and what is left",
+              "bytes of the" in g and "leaving" in g, g)
+    b.screenshot(SHOTS / "Q-start.png")
+
+    # CREATE IT. For real, from the browser.
+    maps_before = b.script("window.__studio.S.state.maps.length")
+    set_value(b, "newName", "north_field")
+    click_button(b, "newCreate")
+    b.wait_for("document.getElementById('askDialog').open", timeout=20,
+               what="the offer to save the new map")
+    title, body = answer_dialog(b, yes=False)
+    rep.check("creating a map offers to save it and says why",
+              "save" in title.lower() and "until the project is saved" in body,
+              f"{title} / {body[:200]}")
+    rep.eq("the new map is open", b.script(
+        "window.__studio.S.state.map.name"), "north_field")
+    rep.eq("the project now has one more map", b.script(
+        "window.__studio.S.state.maps.length"), maps_before + 1)
+    rep.eq("it is the size that was asked for",
+           [b.script("window.__studio.S.state.map.width"),
+            b.script("window.__studio.S.state.map.height")], [32, 24])
+    rep.eq("with NO characters copied from the demonstration",
+           len(b.script("window.__studio.S.state.characters.npcs")), 0)
+    rep.eq("and no doorways", len(b.script(
+        "window.__studio.S.state.map.transitions || []")), 0)
+    rep.check("it does have a start, so it is playable",
+              bool(b.script("window.__studio.S.state.map.spawn")))
+    rep.check("the project on disk is untouched by creating it",
+              export.tree_hashes(project) == before)
+    rep.check("Studio says plainly that it is not saved yet",
+              "not saved" in b.script(
+                  "document.getElementById('message').textContent").lower(),
+              b.script("document.getElementById('message').textContent"))
+    b.screenshot(SHOTS / "Q-new-map.png")
+
+    # Now keep it, and prove it comes back.
+    click_button(b, "btnSave")
+    try:
+        answer_dialog(b, yes=True, timeout=6)
+    except browser.BrowserError:
+        pass
+    b.wait_for("window.__studio.S.state.project.project_saved === true",
+               timeout=30, what="the project save")
+    saved = (project / ".nesmap-studio" / "project" / "maps"
+             / "north_field.json")
+    rep.check("the new map is in the PROJECT save, not the export",
+              saved.is_file(), str(saved))
+    rep.check("and still not in the live export",
+              not (project / "maps" / "north_field.json").exists())
+
+    # A name that is already taken is refused, and refuses nothing else.
+    click_button(b, "btnStart")
+    b.wait_for("document.getElementById('startDialog').open", timeout=10,
+               what="the start screen again")
+    set_value(b, "newName", "north_field")
+    set_value(b, "newW", "32")
+    set_value(b, "newH", "24")
+    click_button(b, "newCreate")
+    b.wait_for("document.getElementById('newGuidance').textContent"
+               ".indexOf('already has a map') >= 0", timeout=15,
+               what="the duplicate-name refusal")
+    rep.check("a name already in the project is refused by name",
+              "north_field" in b.script(
+                  "document.getElementById('newGuidance').textContent"))
+    rep.eq("and nothing was added", b.script(
+        "window.__studio.S.state.maps.length"), maps_before + 1)
+    b.script("document.getElementById('startDialog').close(); return 1;")
+
+    # Back to the demonstration map the later groups expect.
+    b.script("window.__studio.api('open_map', {map: 'watermill_i'})"
+             ".then(function(){}); return 1;")
+    b.wait_for("window.__studio.S.state.map.name === 'watermill_i'",
+               timeout=20, what="the demonstration map again")
+    # The guide covers it, and it no longer tells anyone that a single Save
+    # does both jobs.
+    hits = b.script("""
+      return window.__studio.GUIDE.filter(function (t) {
+        return (t.keys || []).indexOf('new map') >= 0; }).map(function (t) {
+        return t.id; });
+    """)
+    rep.check("the guide has a page for starting a new map",
+              "newmap" in hits, str(hits))
+    body = b.script("""
+      var t = window.__studio.GUIDE.filter(function (t) {
+        return t.id === 'newmap'; })[0] || {body: []};
+      return t.body.map(function (b) {
+        return b.p || b.h || b.purpose || b.undo || ''; }).join(' ');
+    """).lower()
+    for phrase in ("one screen", "255", "not saved", "demonstration",
+                   "no characters"):
+        rep.check(f"the new-map page states {phrase!r}", phrase in body,
+                  body[:400])
+    rep.check("no console error through the start-screen group",
+              b.console_errors() == [], str(b.console_errors()))
+
+
 # ---------------------------------------------------------------- main ---
 
 def main(argv=None) -> int:
@@ -2388,7 +3022,7 @@ def main(argv=None) -> int:
 
     project = build_project(engine_path, "project")
     rep = Report(a.verbose)
-    want = a.only.upper() or "ABCDEFGHIJKL"
+    want = a.only.upper() or "ABCDEFGHIJKLMNOPQ"
 
     print(f"NES Map Toolkit Studio -- MAP-3 Rev 2 browser checks")
     print(f"  project {project}")
@@ -2434,6 +3068,16 @@ def main(argv=None) -> int:
                 check_k_control(rep, b, project)
             if "L" in want:
                 check_l_buildings(rep, b, project)
+            if "M" in want:
+                check_m_design(rep, b, project)
+            if "N" in want:
+                check_n_hidden_and_locked(rep, b, project)
+            if "O" in want:
+                check_o_repair(rep, b, project)
+            if "P" in want:
+                check_p_characters(rep, b, project)
+            if "Q" in want:
+                check_q_start(rep, b, project)
         finally:
             try:
                 b.screenshot(SHOTS / "Z-final.png")

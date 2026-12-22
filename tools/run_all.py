@@ -101,6 +101,8 @@ def main() -> int:
                      [py, "tests/test_diagnostics.py", "--engine", engine]))
     steps.append(run("MAP-4: terrain rules, buildings, stamps and pins",
                      [py, "tests/test_map4.py", "--engine", engine]))
+    steps.append(run("MAP-4-R2: the project save, modes and characters",
+                     [py, "tests/test_map4r2.py", "--engine", engine]))
     steps.append(run("MAP-4: regenerate the starter terrain rules",
                      [py, "tools/make_rules.py",
                       "--tileset",
@@ -188,6 +190,16 @@ def main() -> int:
             "MAP-2 item 4: the edited art ROM, verified from PPU data",
             [py, "tools/run_map2_rom.py", "--engine", engine]))
 
+    if a.skip_mesen or a.skip_rom:
+        print("\nSKIPPED: the MAP-4-R2 runtime check (--skip-mesen/--skip-rom)")
+    elif not shutil.which("docker") or not (
+            pathlib.Path.home() / ".local/cc65-2.19/bin/ca65").is_file():
+        print("\nSKIPPED: the MAP-4-R2 runtime check -- needs cc65 and docker")
+    else:
+        steps.append(run(
+            "MAP-4-R2 check F: the moved character, in Mesen",
+            [py, "tools/run_map4r2_runtime.py", "--engine", engine]))
+
     if a.skip_mesen:
         print("\nSKIPPED: the MAP-1 integration run (--skip-mesen)")
     elif not shutil.which("docker") or not (
@@ -240,7 +252,7 @@ def main() -> int:
               "The session and HTTP tests above still cover the logic; what "
               "is skipped is the front end being wired to it.")
     else:
-        steps.append(run("MAP-3/R1/MAP-4: checks A-L in a real desktop browser",
+        steps.append(run("MAP-3/R1/MAP-4/R2: checks A-Q in a real desktop browser",
                          [py, "tools/studio_checks.py", "--engine", engine]))
 
     print(f"\n{'=' * 74}\nsummary")

@@ -46,9 +46,25 @@ window.addEventListener('unhandledrejection', (e) =>
 
     <span class="spacer"></span>
 
+    <!-- TWO MODES, not two tools. Design is for building; Playable is for
+         finding out what still has to be true. Switching edits nothing. -->
+    <span class="group" id="modeGroup" role="radiogroup" aria-label="Mode">
+      <button id="modeDesign" class="mode" type="button" role="radio"
+              aria-checked="true"
+              title="Build freely. Unfinished work saves as a project.">Design</button>
+      <button id="modePlayable" class="mode" type="button" role="radio"
+              aria-checked="false"
+              title="What still has to be true before this can be exported.">Playable</button>
+    </span>
+
+    <button id="btnStart" type="button"
+            title="A blank map, a recent project, or the demonstration">New / Open…</button>
     <button id="btnUndo" type="button" title="Ctrl+Z">Undo</button>
     <button id="btnRedo" type="button" title="Ctrl+Y">Redo</button>
-    <button id="btnSave" type="button" class="primary" title="Ctrl+S">Save</button>
+    <button id="btnSave" type="button" class="primary"
+            title="Ctrl+S — save the whole editable project, conflicts and all">Save project</button>
+    <button id="btnExport" type="button"
+            title="Validate and promote playable engine resources">Export playable…</button>
     <button id="btnDraft" type="button" title="Write a labelled draft outside the live project">Draft</button>
     <button id="btnReopen" type="button" title="Discard edits and reload from disk">Reopen</button>
   </div>
@@ -93,6 +109,17 @@ window.addEventListener('unhandledrejection', (e) =>
       <select id="stampPick" aria-label="Which stamp to place"></select>
     </span>
     <span class="sep"></span>
+    <!-- CHARACTERS ARE NOT TERRAIN. Their own tool, their own visibility and
+         their own lock -- and hiding one does not remove it. -->
+    <span class="group" aria-label="Characters">
+      <button class="tool" data-tool="npc" type="button"
+              title="0 — select, move and place characters">Characters <kbd>0</kbd></button>
+      <label title="Hidden characters are STILL in the project and still checked when you export">
+        <input type="checkbox" id="charsHidden"> show</label>
+      <label title="Locks character editing. The scenery beneath them stays editable.">
+        <input type="checkbox" id="charsLocked"> lock</label>
+    </span>
+    <span class="sep"></span>
     <button id="btnCopy"   type="button" title="Ctrl+C">Copy</button>
     <button id="btnPaste"  type="button" title="Ctrl+V">Paste</button>
     <button id="btnCancel" type="button" title="Escape">Cancel</button>
@@ -134,6 +161,15 @@ window.addEventListener('unhandledrejection', (e) =>
     </div>
     <div id="previewWarn" class="warnbar" hidden role="status"
          aria-live="polite"></div>
+    <!-- A QUIET GROUPED NOTICE, not a modal. The gesture already happened and
+         was correct; this says what to deal with later. -->
+    <div id="conflictNotice" class="noticebar" hidden role="status"
+         aria-live="polite">
+      <span id="noticeText"></span>
+      <span class="spacer"></span>
+      <button id="noticeFix" type="button" class="primary"></button>
+      <button id="noticeLater" type="button">Review later</button>
+    </div>
     <div id="statusbar">
       <span id="coords" class="mono">—</span>
       <span id="message"></span>
@@ -179,6 +215,15 @@ window.addEventListener('unhandledrejection', (e) =>
       <h2>Issues <span id="diagCount" class="chip">—</span></h2>
       <div id="issues" class="panel" aria-live="polite"
            aria-label="Problems to fix"></div>
+
+      <h2>Project <span id="projectChip" class="chip">—</span></h2>
+      <div id="projectPanel" class="panel small"></div>
+
+      <h2>To do later <span id="deferredChip" class="chip">—</span></h2>
+      <div id="deferredPanel" class="panel small"></div>
+
+      <h2>Characters <span id="charsChip" class="chip">—</span></h2>
+      <div id="charsPanel" class="panel small"></div>
 
       <h2>Terrain <span id="terrainChip" class="chip">—</span></h2>
       <div id="terrainPanel" class="panel small"></div>
@@ -302,6 +347,38 @@ window.addEventListener('unhandledrejection', (e) =>
       <div id="artCapacity" class="panel mono small"></div>
       <h3>Tileset findings</h3>
       <ul id="artFindings" class="panel list small"></ul>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="startDialog" aria-labelledby="startTitle">
+  <div class="dlg-head"><h2 id="startTitle">Studio</h2>
+    <span class="spacer"></span>
+    <button id="startClose" type="button">Close</button></div>
+  <div class="dlg-body">
+    <div class="art-col grow">
+      <h3>Open</h3>
+      <div id="startRecents" class="panel small"></div>
+      <p class="muted small">Projects are opened from the command line in this
+         build: <code>./studio --project &lt;path&gt;</code>. The list above is
+         what has been opened before.</p>
+      <h3>New map in this project</h3>
+      <div class="row tight">
+        <label for="newName">Name</label>
+        <input id="newName" size="14" placeholder="north_field">
+        <label for="newW">Size</label>
+        <input id="newW" type="number" value="32" min="1" max="255" size="4">
+        <span>&times;</span>
+        <input id="newH" type="number" value="24" min="1" max="128" size="4">
+        <label for="newTerrain">Filled with</label>
+        <select id="newTerrain"></select>
+      </div>
+      <div class="row tight">
+        <label for="newPeriod">Period (optional)</label>
+        <input id="newPeriod" size="4" placeholder="">
+        <button id="newCreate" type="button" class="primary">Create</button>
+      </div>
+      <pre id="newGuidance" class="mono small"></pre>
     </div>
   </div>
 </dialog>

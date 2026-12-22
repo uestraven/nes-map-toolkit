@@ -27,6 +27,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import pathlib
+import re
 import time
 
 from . import (art, buildings, capacity, compiler, diagnostics, document,
@@ -1527,7 +1528,7 @@ class Session:
         return write_fn
 
     def save(self, allow_destructive=False, localize=False,
-             revision=None) -> dict:
+             revision=None, on_promoted=None, write_fn=None) -> dict:
         """Stage, gate, promote. THERE IS NO SAVE-ANYWAY PATH TO LIVE FILES.
 
         A destructive confirmation authorises `allow_destructive` and nothing
@@ -1566,7 +1567,7 @@ class Session:
                     "state": self.state, "message": self.last_message}
 
         res = compiler.staged_export(
-            self._write_fn(), self.root, self.engine,
+            write_fn or self._write_fn(), self.root, self.engine,
             allow_destructive=allow_destructive,
             shared_policy="localize" if localize else "refuse",
             label="studio save")
@@ -1600,6 +1601,12 @@ class Session:
         # document objects those closures mutate.
         self.history.clear()
         name = self.doc.name
+        # BETWEEN PROMOTION AND RELOAD. The reload below reads the project
+        # store when one exists, so anything that has to agree with what was
+        # just promoted must be brought up to date here -- not before, because
+        # a refused export must leave the editable project untouched too.
+        if on_promoted is not None:
+            on_promoted()
         self._load_tree()
         self.open_map(name)
         self.state = "saved"
@@ -1749,22 +1756,26 @@ class Session:
         """
         before = project_mod.last_export(self.root)
         self.require_revision(revision)
-        # THE PROJECT STORE IS BROUGHT UP TO DATE FIRST. `save` reloads the
-        # tree on success, and `_load_tree` reads the project store when one
-        # exists -- so exporting with a stale store reloaded the stale store
-        # and silently reverted the very edit that had just been exported.
-        # Saving first makes the two agree before anything is promoted, and
-        # costs nothing: an export the designer asked for implies a project
-        # they want kept.
-        try:
-            project_mod.save(self.root, self._write_fn(),
-                             label="project save (before export)")
-        except project_mod.ProjectError as exc:
-            raise SessionError(
-                f"the project could not be saved before exporting, so the "
-                f"export was not attempted: {exc}") from exc
-        out = self.save(allow_destructive=allow_destructive,
-                        localize=localize, revision=None)
+        # THE PROJECT STORE IS BROUGHT UP TO DATE ONLY IF THE EXPORT IS
+        # PROMOTED, and from the SAME writer, so the two cannot disagree.
+        #
+        # Two wrong orders were tried first and both are recorded here because
+        # each looks right. Saving the store AFTERWARDS reverted the edit that
+        # had just been exported: `save` reloads the tree on success and
+        # `_load_tree` reads the store, so the stale store won. Saving it
+        # BEFOREHAND fixed that and broke the promise this whole revision is
+        # built on -- a refused export then left the broken state persisted in
+        # the editable project, and Reopen, which is supposed to discard
+        # edits, brought the broken edit straight back.
+        #
+        # The store is written between promotion and reload instead. A refused
+        # export writes NOTHING: not the resources, not the project.
+        fn = self._write_fn()
+        out = self.save(
+            allow_destructive=allow_destructive, localize=localize,
+            revision=None, write_fn=fn,
+            on_promoted=lambda: project_mod.save(
+                self.root, fn, label="project save (export promoted)"))
         project_mod.note_export(
             self.root,
             maps=[m["name"] for m in self.maps],
@@ -1780,6 +1791,83 @@ class Session:
             project_mod.write_record(self.root, saved_at=project_mod._now(),
                                      mode=self.mode)
         return out
+
+    # ------------------------------------------------------- a new map --
+
+    def map_guidance(self, width, height) -> dict:
+        """What a map of this size would cost, BEFORE it is created."""
+        return project_mod.size_guidance(
+            width, height, self.limits,
+            self.ledger().get("bank_bytes", 8192),
+            existing_bytes=self.ledger().get("used", 0))
+
+    def create_map(self, name, width, height, terrain=None,
+                   place=None, period=None, revision=None) -> dict:
+        """Add a blank map to this project and open it.
+
+        NOTHING IS COPIED FROM THE DEMONSTRATION -- no characters, no
+        transitions, no story. The map is created UNSAVED, so the next project
+        save writes it; it is never promoted to the playable export by this
+        call, which writes no engine resources at all.
+        """
+        self.require_revision(revision)
+        name = str(name or "").strip()
+        if not name:
+            raise SessionError("a map needs a name")
+        if name in self.by_name:
+            raise SessionError(
+                f"this project already has a map called {name!r}. Pick another "
+                f"name -- Studio will not overwrite an existing map.")
+        slug = re.sub(r"[^a-z0-9_]+", "_", name.lower()).strip("_")
+        if not slug:
+            raise SessionError(
+                f"{name!r} has no letters or digits in it, so there is no "
+                f"filename to give it")
+        taken = {pathlib.Path(m["_source_path"]).stem for m in self.maps}
+        if slug in taken:
+            raise SessionError(
+                f"{name!r} would be stored as {slug}.json, which is already "
+                f"taken by another map in this project")
+
+        guide = self.map_guidance(width, height)
+        if guide["problems"]:
+            raise SessionError("; ".join(guide["problems"]))
+
+        # The fill terrain must already be in the tileset, or the map would be
+        # created referring to a metatile that does not exist.
+        names = [mt["name"] for mt in (self.tileset.get("metatiles") or [])]
+        if not names:
+            raise SessionError("this project's tileset has no metatiles, so "
+                               "there is nothing to fill a new map with")
+        if terrain is None:
+            terrain = "grass" if "grass" in names else names[0]
+        if terrain not in names:
+            raise SessionError(
+                f"{terrain!r} is not a metatile in {self.tileset['name']!r}. "
+                f"This project has: {', '.join(sorted(names))}")
+
+        record = project_mod.new_map(
+            name, width, height, terrain,
+            tileset_name=self.tileset.get("name"),
+            map_id=project_mod.next_map_id(self.maps),
+            period=period, place=place)
+        path = pathlib.Path(self.read_from) / "maps" / f"{slug}.json"
+        record["_source_path"] = str(path)
+        self.maps.append(record)
+        self.by_name[name] = record
+        self.docs[name] = document.MapDocument(
+            record, self.tileset, path=str(path), history=self.history,
+            unsaved=True)
+        self.open_map(name)
+        self.state = "unsaved"
+        self.last_message = (
+            f"created {name}: {width}x{height}, filled with {terrain}, one "
+            f"start and nothing else. It is NOT saved yet -- press Ctrl+S to "
+            f"keep it, and {guide['free_after']} bytes of map storage will be "
+            f"left.")
+        return {"ok": True, "name": name, "id": record["id"],
+                "path": str(path), "terrain": terrain, "guidance": guide,
+                "saved": False, "message": self.last_message}
 
     # ===================================================== the characters ==
 
@@ -2158,6 +2246,14 @@ class Session:
             "palette": self.legend_entries(),
             # Terrain automation, and the cells the designer has fixed by
             # hand against it.
+            # MAP-4-R2: which mode, what the characters layer is doing, and
+            # the four states that used to be one word.
+            "mode": self.mode,
+            "characters": {"hidden": self.characters_hidden,
+                           "locked": self.characters_locked,
+                           "npcs": self.npcs(),
+                           "limits": self._npc_limits()},
+            "project": self.project_status(),
             "rules": self.rules_summary(),
             "buildings": self.presets_summary(),
             "stamps": self.stamps(),

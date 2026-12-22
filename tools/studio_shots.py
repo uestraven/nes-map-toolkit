@@ -32,6 +32,16 @@ from nesmap.studio import server as server_mod            # noqa: E402
 OUT = ROOT / "evidence" / "studio"
 
 
+def scroll_to(b, element_id):
+    """Put a side panel where the picture can show it."""
+    b.script(f"""
+      var e = document.getElementById({json.dumps(element_id)});
+      if (e) e.scrollIntoView({{block: 'center'}});
+      return 1;
+    """)
+    time.sleep(0.4)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--engine", required=True)
@@ -68,15 +78,15 @@ def main() -> int:
         b.screenshot(OUT / "01-startup.png")
 
         # Overlays on, so one picture shows what the editor knows.
+        # EVERY box, not a list of names. Matching on label text silently
+        # matched nothing for 'NPCs' (the list said 'npcs'), so the one shot
+        # that claims to show every overlay was taken without the characters.
         b.script("""
-          var want = ['collision', 'entrances', 'npcs', 'routes'];
           var boxes = document.querySelectorAll('#overlays input');
-          var labels = document.querySelectorAll('#overlays label');
-          for (var i = 0; i < labels.length; i++) {
-            if (want.indexOf(labels[i].textContent.trim()) >= 0 &&
-                !boxes[i].checked) boxes[i].click();
+          for (var i = 0; i < boxes.length; i++) {
+            if (!boxes[i].checked) boxes[i].click();
           }
-          return 1;
+          return boxes.length;
         """)
         time.sleep(1.5)
         shots.append(("02-overlays", "every overlay on: collision, spawn, "
@@ -111,20 +121,23 @@ def main() -> int:
         b.screenshot(OUT / "04-artwork.png")
         C.click_button(b, "artClose")
 
-        # A refusal: wall the bridge, press Save, read what it says.
+        # A refusal: wall the bridge, press EXPORT, read what it says. Since
+        # MAP-4-R2 this is an export and not a save -- the same work saves as
+        # a project perfectly well, which is the next shot.
         C.set_tool(b, "pencil")
         C.pick_brush(b, "Z")
         for x in range(14, 18):
             C.click_cell(b, x, 12)
-        C.click_button(b, "btnSave")
+        C.export_now(b)
         b.wait_for("document.getElementById('askDialog').open", timeout=120,
                    what="the refusal")
         time.sleep(0.5)
-        shots.append(("05-refusal", "the save refused: the far bank can no "
+        shots.append(("05-refusal", "the EXPORT refused: the far bank can no "
                                     "longer be reached, nothing was written, "
                                     "and a draft is offered instead"))
         b.screenshot(OUT / "05-refusal.png")
         C.click_button(b, "askNo")
+        C.click_button(b, "modeDesign")
         C.click_button(b, "btnReopen")
         try:
             C.answer_dialog(b, yes=True, timeout=5)
@@ -133,14 +146,14 @@ def main() -> int:
         b.wait_for("window.__studio.S.state.dirty.map === false", timeout=30,
                    what="a clean reopen")
 
-        # A successful save, so the SAVED state is on the record too.
+        # A successful export, so the SAVED state is on the record too.
         C.pick_brush(b, "#")
         C.drag_cells(b, [(2, 16), (3, 16), (4, 16), (5, 16)])
-        C.click_button(b, "btnSave")
+        C.export_now(b)
         b.wait_for("window.__studio.S.state.state === 'saved'", timeout=240,
-                   what="the save")
+                   what="the export")
         time.sleep(0.8)
-        shots.append(("06-saved", "the same project saved: validated, "
+        shots.append(("06-saved", "the same project exported: validated, "
                                   "compiled, promoted, history cleared"))
         b.screenshot(OUT / "06-saved.png")
 
@@ -277,6 +290,130 @@ def main() -> int:
                       "per NES pixel, which is the only honest way to judge it"))
         b.screenshot(OUT / "19-native-scale.png")
         C.click_button(b, "btnFit")
+
+        # ---- MAP-4-R2: the Carter journey, in order ----------------------
+        # The Executive's case, photographed at each step it was asked for:
+        # build over him, save it blocked, come back, move him, export.
+        C.click_button(b, "modeDesign")
+        # BACK TO THE EDITING PANEL. The guide is open from the MAP-3-R1 shots,
+        # and the next six pictures are about what the PROJECT PANEL says.
+        b.script("window.__studio.showPanel('work'); return 1;")
+        C.click_button(b, "btnReopen")
+        try:
+            C.answer_dialog(b, yes=True, timeout=5)
+        except browser.BrowserError:
+            pass
+        b.wait_for("window.__studio.S.state.dirty.map === false", timeout=30,
+                   what="a clean reopen before the Carter sequence")
+        C.open_map_in_browser(b, "watermill_i")
+        C.click_button(b, "btnFit")
+
+        C.set_tool(b, "building")
+        b.script("""
+          var s = document.getElementById('buildPreset');
+          s.value = 'cottage'; s.dispatchEvent(new Event('change'));
+          return 1;
+        """)
+        gx, gy = C.cell_xy(b, 4, 8)
+        tx, ty = C.cell_xy(b, 8, 12)
+        b.pointer([move(gx, gy), down(), pause(90), move(tx, ty, 220),
+                   pause(400), up()])
+        b.wait_for("document.getElementById('conflictNotice').hidden === false",
+                   timeout=30, what="the quiet notice")
+        time.sleep(0.8)
+        shots.append((
+            "20-notice",
+            "a cottage built straight over Carter in Design Mode: the whole "
+            "footprint went down, no dialog interrupted the gesture, and a "
+            "QUIET NOTICE says one character needs repositioning"))
+        b.screenshot(OUT / "20-notice.png")
+        C.click_button(b, "noticeLater")
+
+        C.click_button(b, "btnSave")
+        b.wait_for("window.__studio.S.state.project.project_saved === true",
+                   timeout=120, what="the project save")
+        time.sleep(0.9)
+        shots.append((
+            "21-saved-blocked",
+            "THE SAVED-BUT-BLOCKED PROJECT: the unfinished village is saved, "
+            "offline and ungated, while the panel states plainly that one "
+            "thing still has to be fixed before it can be exported -- and "
+            "that the last playable export is untouched"))
+        scroll_to(b, "projectPanel")
+        b.screenshot(OUT / "21-saved-blocked.png")
+
+        C.export_now(b)
+        b.wait_for("document.getElementById('askDialog').open", timeout=180,
+                   what="the export refusal")
+        time.sleep(0.5)
+        shots.append((
+            "22-export-refused",
+            "pressing Export on the same project: refused, by name, with the "
+            "editable project and the last export both left exactly as they "
+            "were"))
+        b.screenshot(OUT / "22-export-refused.png")
+        C.click_button(b, "askNo")
+        C.click_button(b, "modeDesign")
+
+        C.set_tool(b, "npc")
+        time.sleep(0.6)
+        shots.append((
+            "23-characters",
+            "the Characters layer: every character on the map with its index, "
+            "Carter marked as standing in solid terrain, and show and lock as "
+            "separate controls"))
+        scroll_to(b, "charsPanel")
+        b.screenshot(OUT / "23-characters.png")
+
+        idx = b.script("""
+          var ns = window.__studio.S.state.characters.npcs;
+          for (var i = 0; i < ns.length; i++)
+            if (ns[i].name === 'carter') return ns[i].index;
+          return null;
+        """)
+        b.script(f"window.__studio.selectNpc({idx}); return 1;")
+        mx, my = C.cell_xy(b, 6, 14)
+        b.pointer([move(mx, my), pause(250)])
+        time.sleep(0.6)
+        shots.append((
+            "24-move-preview",
+            "hovering a new square for Carter: the terrain under it is named, "
+            "and whether he could stand there"))
+        b.screenshot(OUT / "24-move-preview.png")
+        b.script("window.__studio.moveNpcTo([6, 14]); return 1;")
+        # `return` written out: a body whose callback contains `return` is
+        # used as written, not wrapped in one. See Marionette.script.
+        b.wait_for("return (window.__studio.S.state.characters.npcs.filter("
+                   "function (n) { return n.name === 'carter'; })[0] || {})"
+                   ".walkable === true;", timeout=60, what="Carter to move")
+        time.sleep(0.8)
+
+        C.export_now(b)
+        b.wait_for("window.__studio.S.state.project.last_export "
+                   "&& window.__studio.S.state.project.last_export.at",
+                   timeout=300, what="the corrected export")
+        time.sleep(0.9)
+        shots.append((
+            "25-exported",
+            "THE CORRECTED EXPORT: Carter moved out of the cottage, every "
+            "gate passed, the playable resources promoted -- and the status "
+            "line says plainly that this is not a ROM"))
+        scroll_to(b, "projectPanel")
+        b.screenshot(OUT / "25-exported.png")
+
+        C.click_button(b, "btnStart")
+        b.wait_for("document.getElementById('startDialog').open", timeout=20,
+                   what="the start screen")
+        C.set_value(b, "newW", "8")
+        C.set_value(b, "newH", "8")
+        time.sleep(1.2)
+        shots.append((
+            "26-new-map",
+            "New / Open: live size guidance from the engine's own limits -- "
+            "8x8 is refused before the map exists, because the engine draws a "
+            "whole screen at once"))
+        b.screenshot(OUT / "26-new-map.png")
+        b.script("document.getElementById('startDialog').close(); return 1;")
     finally:
         b.stop()
         srv.shutdown()

@@ -1,0 +1,31 @@
+{
+  "engine": {
+    "root": "/local/home/paulcoh/workplace/nes-map-toolkit/build/engine-m2f6",
+    "config": "/local/home/paulcoh/workplace/nes-map-toolkit/build/engine-m2f6/config/engine-demo.json",
+    "revision": "",
+    "describe": "(not a git checkout)",
+    "branch": "",
+    "dirty": false,
+    "ahead_of_origin_main": 0
+  },
+  "rom_sha256": "3f60328e9170d65898203bd008f5420f6a1c4261931c57f1b07cb3027737451b",
+  "carter_from": [
+    6,
+    10
+  ],
+  "carter_to": [
+    6,
+    14
+  ],
+  "stand_at": [
+    6,
+    13
+  ],
+  "npc_index": 0,
+  "npc_count": 3,
+  "analysed_route": "drrr",
+  "analysed_route_steps": 4,
+  "project_saved_while_blocked": true,
+  "export_refused_while_blocked": true,
+  "result": "PASS"
+}

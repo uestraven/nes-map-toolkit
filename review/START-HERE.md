@@ -17,10 +17,16 @@ Open a terminal in the repository folder and run:
 ./studio --project review/watermill-map4 --engine build/engine-m2f6
 ```
 
-That is the **MAP-4 review sample**: your own copy, with the terrain brushes
-already set up so you can draw a river in the first ten seconds. Plain
-`./studio` opens the earlier review copy instead, where the brushes still have
-to be switched on.
+That is the **review sample**: your own copy, with the terrain brushes already
+set up so you can draw a river in the first ten seconds. It is rebuilt from
+scratch by `tools/run_all.py`, so if you ever want a clean start, run
+
+```
+python3 tools/make_map4_sample.py --engine build/engine-m2f6 --force
+```
+
+Plain `./studio` opens the earlier review copy instead, where the brushes still
+have to be switched on.
 
 That is the whole command. It will print something like
 
@@ -60,7 +66,8 @@ are most likely to see:
 ## 2. What you are looking at
 
 ```
- Map [watermill_i •▾]  Period [1: watermill_i ▾]  UNSAVED: 1 map    Undo Redo Save Draft Reopen
+ Map [watermill_i •▾]  Period [1: watermill_i ▾]  UNSAVED: 1 map   Design Playable
+ New/Open… Undo Redo  Save project  Export playable…  Draft Reopen
  Pencil1 Rect2 Fill3 Pick4 Select5 | Copy Paste Cancel | − + Fit 1:1 2× | ☑overlays   Artwork… Help
 
  ┌───────────────┬──────────────────────────────────┬────────────────────────┐
@@ -83,9 +90,14 @@ are most likely to see:
   Village has three. Editing one does not touch the others.
 * The **chip** beside it is the honest state: `CLEAN`, `UNSAVED: 2 maps,
   tileset`, `VALIDATING`, `SAVED`, `FAILED` or `DRAFT`.
-* **Tools** — pencil, rectangle, fill, pick, select, **Screen** (`6`), and
-  then the three that do more than one cell at a time: **Terrain** (`7`),
-  **Building** (`8`) and **Stamp** (`9`).
+* **Design / Playable** — the two modes. Design is for building; Playable is
+  the readiness review. Switching changes no data and exports nothing.
+* **Save project** and **Export playable…** — two different acts, §2c.
+* **New / Open…** — a blank map of your own, a recent project, or the
+  demonstration, §2d.
+* **Tools** — pencil, rectangle, fill, pick, select, **Screen** (`6`), the
+  three that do more than one cell at a time — **Terrain** (`7`),
+  **Building** (`8`), **Stamp** (`9`) — and **Characters** (`0`).
 * **Brush** — the terrain you are painting with. Click one; its name,
   whether it blocks the player, and its colour set are underneath.
 * **Capacity** — how much of the cartridge this is using. The numbers come
@@ -173,6 +185,94 @@ deleting the template later cannot disturb the copies you placed.
 it and press **P**. A magenta cross appears. Now paint river right next to it:
 the pinned cell **stays exactly as you left it**, and everything around it still
 shapes itself normally. Press **P** again to release it.
+
+---
+
+## 2c. Carter: build over him now, move him tomorrow
+
+This is MAP-4-R2 in one go, and it is the thing Studio could not do before.
+
+**Build a cottage on top of a character.** Press **8**, pick **Cottage**, and
+drag a footprint over Carter — the character standing north-west of the mill.
+It goes down **whole**: no dialog in the middle, no skipped square, nothing
+cropped. Carter's record is not touched.
+
+A quiet notice appears at the bottom of the map:
+
+> 1 character needs repositioning. Carter is standing inside the cottage.
+> **[Move Carter]**  **[Review later]**
+
+**Finish the street.** Press **Review later** and keep going — press **7**,
+pick **Dirt road**, and drag a road along below the cottage. Nothing
+interrupts you. The thing you put off is in the **To do later** panel on the
+right, and it is still checked when you export.
+
+**Save the unfinished village.** Press **Ctrl+S** or **Save project**. It
+saves. The chip reads **SAVED** and the Project panel says:
+
+> Project saved at … · 1 thing(s) must be fixed before this can be exported:
+> NPC_IN_TERRAIN · Nothing has been exported from this project yet.
+
+That is the point of MAP-4-R2. **A map that fails gameplay validation is still
+a perfectly good editable project.** Saving needs no engine and no compiler,
+and the last playable export on disk is untouched.
+
+**Quit and come back.** Press Ctrl+C in the terminal, then start Studio again
+with the same command. The cottage is there, the road is there, and Carter is
+still standing in the wall.
+
+**Move him.** Press **0** for **Characters**, or click Carter in the Characters
+panel. Hover a square of grass — Studio tells you the terrain and whether it is
+walkable before you click. Click. He moves, and **everything else about him
+stays exactly as it was**: his facing, his behaviour, his interaction id, his
+flags and his place in the order.
+
+**Ctrl+Z** puts him back in the wall; **Ctrl+Y** moves him out again. One step
+each way.
+
+**Export.** Press **Export playable…**. It validates, compiles, and replaces
+the playable resources — and tells you it has written **engine resources, not a
+ROM**.
+
+### Two buttons, not one
+
+* **Save project** keeps your work, playable or not. Offline, no compiler.
+* **Export playable…** validates and promotes a playable result.
+
+A refused export changes **nothing**: not the editable project, not the last
+good export. Studio never quietly falls back to exporting something older.
+
+### Hiding and locking characters
+
+Clear **show** to hide them — but a hidden character **is still in the project
+and still checked when you export**. Tick **lock** to stop character edits
+while still painting the scenery beneath them. A character lock is not a
+terrain pin; they are separate.
+
+---
+
+## 2d. A blank map of your own
+
+Press **New / Open…** in the toolbar.
+
+The panel shows what is open now, recently opened projects, and the fields for
+a new map. **Type a width and a height and watch the guidance line**: it says
+what that map would cost in map storage, how much of the bank is free, and how
+much would be left. Try `8 × 8` — it refuses before the map exists, because the
+engine draws a whole screen at once. Try `255 × 128` — it refuses because it
+will not fit the bank.
+
+Put `north_field` in **Name**, set `32 × 24`, pick a terrain and press
+**Create**. You get exactly that: the size you asked for, filled with the
+terrain you chose, and **one start square** so it is playable from the moment
+it exists. **No characters, no doorways and no story come from the Watermill
+demonstration.**
+
+It is **not saved yet** — Studio says so, and offers to save it. Creating a map
+writes nothing to the playable export.
+
+> The Watermill maps are a **demonstration and a regression fixture**. What you
+> have open is a writable copy; the originals are never edited.
 
 ---
 
@@ -305,15 +405,23 @@ It never stops the gesture and it never moves anything for you.
 
 Stated so you are not surprised:
 
-* It will not save a project the engine's compiler rejects, and it has **no
-  "save anyway"** for a broken route or a failed compile. Drafts exist instead.
+* It will not **export** a project the engine's compiler rejects, and it has
+  **no "export anyway"** for a broken route or a failed compile. Drafts exist
+  instead. It *will* **save the project** in that state — unfinished work is
+  still work, and the last playable export stays exactly where it was.
+* It will not overwrite a map. A new map whose name is already taken is
+  refused by name, and a size that cannot work is refused before the map
+  exists.
 * It will not write outside your copy. Shared art reached through a shortcut
   is **copied into your project** rather than written through — writing into
   another project cannot yet be made safe to interrupt, so it is switched off.
 * It will not reach the network. If your browser shows a connection error, the
   `./studio` terminal has been closed.
-* It will not move a character, repair terrain, or change your map for you.
-  It tells you and leaves the decision alone.
+* It will not repair terrain or change your map for you. It tells you and
+  leaves the decision alone. **It will move a character**, when you tell it
+  to — see §2c.
+* It will not evict one character to make room for another, and it will not
+  remove one whose references it cannot account for.
 * Where a problem is one Studio cannot fix — a map file\'s own shape, a doorway
   that leads nowhere — it says so plainly instead of offering a control that
   does not exist.

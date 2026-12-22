@@ -216,6 +216,43 @@ def exporting_a_blocked_project_is_refused_and_changes_nothing(ctx):
 
 
 @test
+def a_refused_export_does_not_save_the_project_behind_the_designer(ctx):
+    """Export is not a save. A REFUSED one writes nowhere at all.
+
+    This was wrong twice. Bringing the project store up to date BEFORE
+    promotion made a refused export persist the broken state, so Reopen --
+    which exists to discard edits -- brought the broken edit back.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        s = ctx.session(tmp)
+        s.export_playable()                      # a good export to start from
+        s.save_project()
+        tree = export.tree_hashes(s.root)
+        store = project_mod.saved_files(s.root)
+
+        # Wall the bridge: a required route can no longer be walked.
+        s.set_brush(next(ch for ch, n in s.doc.map["legend"].items()
+                         if n == "stone_wall"))
+        bridge = [[x, y] for y in range(s.doc.height)
+                  for x in range(s.doc.width)
+                  if s.doc.map["legend"].get(s.doc.char_at(x, y)) == "bridge"]
+        ok(bridge, "the fixture has a bridge to wall")
+        s.stroke(bridge)
+
+        out = s.export_playable()
+        eq(out["ok"], False, "the export is refused")
+        ok("ROUTE" in " ".join(out["errors"]), " ".join(out["errors"])[:160])
+        eq(export.tree_hashes(s.root), tree, "the export is byte-identical")
+        eq(project_mod.saved_files(s.root), store,
+           "AND the project store never saw the walled bridge")
+
+        s.reopen()
+        eq(s.doc.map["legend"][s.doc.char_at(*bridge[0])], "bridge",
+           "so Reopen really did discard it")
+        eq(s.dirty, False, "with nothing left outstanding")
+
+
+@test
 def an_export_never_falls_back_to_an_older_snapshot(ctx):
     with tempfile.TemporaryDirectory() as tmp:
         s = ctx.session(tmp)
@@ -611,6 +648,58 @@ def new_map_size_guidance_names_the_real_limits(ctx):
         eq(huge["ok"], False, "and so is one that will not fit the bank")
         ok("map storage" in huge["problems"][0]
            or "free in the bank" in huge["problems"][0], huge["problems"])
+
+
+@test
+def a_map_created_in_the_session_survives_a_restart(ctx):
+    with tempfile.TemporaryDirectory() as tmp:
+        s = ctx.session(tmp)
+        before = export.tree_hashes(s.root)
+        out = s.create_map("north_field", 24, 20, terrain="grass")
+        eq(out["ok"], True, json.dumps(out))
+        eq(out["saved"], False, "it is NOT saved by creating it")
+        eq(s.doc.name, "north_field", "and it is the map now open")
+        ok("not saved" in out["message"].lower(), out["message"])
+        ok(s.dirty, "the session knows there is something to keep")
+        eq(export.tree_hashes(s.root), before,
+           "and creating it wrote NOTHING to the live export")
+
+        s.save_project()
+        again = ctx.reopen(s)
+        ok("north_field" in again.by_name, "it came back after the restart")
+        again.open_map("north_field")
+        eq(again.doc.width, 24, "the right width")
+        eq(again.doc.map["npcs"], [], "with no characters")
+        eq(export.tree_hashes(s.root), before,
+           "and the live export is STILL untouched")
+
+
+@test
+def a_new_map_will_not_overwrite_an_existing_one(ctx):
+    with tempfile.TemporaryDirectory() as tmp:
+        s = ctx.session(tmp)
+        before = copy.deepcopy(s.by_name["watermill_i"])
+        raises(session_mod.SessionError,
+               lambda: s.create_map("watermill_i", 24, 20),
+               "already has a map")
+        eq(s.by_name["watermill_i"], before, "and it is untouched")
+        raises(session_mod.SessionError,
+               lambda: s.create_map("mill_interior", 24, 20), "already")
+
+
+@test
+def a_new_map_that_will_not_fit_is_refused_before_it_exists(ctx):
+    with tempfile.TemporaryDirectory() as tmp:
+        s = ctx.session(tmp)
+        names = set(s.by_name)
+        raises(session_mod.SessionError,
+               lambda: s.create_map("tiny", 8, 8), "one screen")
+        raises(session_mod.SessionError,
+               lambda: s.create_map("enormous", 255, 128), "bank")
+        raises(session_mod.SessionError,
+               lambda: s.create_map("odd_fill", 24, 20, terrain="nonesuch"),
+               "not a metatile")
+        eq(set(s.by_name), names, "and nothing was added by any of them")
 
 
 @test
