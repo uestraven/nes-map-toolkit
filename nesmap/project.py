@@ -253,12 +253,19 @@ def recents(recents_path) -> list:
 # ----------------------------------------------------------- new projects --
 
 def new_map(name, width, height, terrain, tileset_name, map_id, period=None,
-            place=None) -> dict:
+            place=None, palette=0) -> dict:
     """A blank authored map. NOTHING IS COPIED FROM A DEMONSTRATION.
 
     No characters, no transitions, no story. `npcs` is initialised to an empty
     list rather than omitted, because the field is required and a map without
     it is one the compiler rejects for a reason that reads like a bug.
+
+    `palette` IS REQUIRED TOO, and leaving it out was exactly that kind of bug:
+    a map created in Studio saved as a project perfectly well and then could
+    not be exported at all, because the validator refuses `palette is None,
+    expected 0-3`. A project save has no gates, so nothing said so until an
+    export was attempted -- which is how it survived a whole revision. The
+    caller passes the fill terrain's own palette, so a grass map gets grass's.
     """
     if not name or not str(name).strip():
         raise ProjectError("a map needs a name")
@@ -267,6 +274,7 @@ def new_map(name, width, height, terrain, tileset_name, map_id, period=None,
         "id": int(map_id),
         "name": str(name).strip(),
         "tileset": tileset_name,
+        "palette": int(palette),
         "width": int(width),
         "height": int(height),
         "legend": {".": terrain},
@@ -304,27 +312,55 @@ def next_map_id(maps) -> int:
 
 
 def size_guidance(width, height, limits, bank_bytes, existing_bytes=0) -> dict:
-    """What a map of this size will cost, before it is created."""
+    """What a map of this size will cost, before it is created.
+
+    FOUR CONSTRAINTS, ALL OF THEM, AND ALL FROM THE ENGINE'S OWN CONFIGURATION.
+    A map has to clear every one of these or the compiler refuses it after the
+    designer has drawn it:
+
+      1. at least one screen, or the engine cannot show it;
+      2. no wider than `max_map_width_metatiles`;
+      3. no taller than `max_map_height_metatiles`;
+      4. no bigger than `max_map_encoded_bytes` ON ITS OWN -- a PER-MAP limit,
+         separate from the bank;
+      5. and small enough to fit what is left of the bank, map table included.
+
+    NUMBERS 3 AND 4 WERE MISSING AND IT MATTERED. The height maximum was the
+    literal 128 rather than the configured one, and the per-map budget was not
+    checked at all -- so a 61x128 map (8,087 bytes) passed this function,
+    because it fits the 8,192-byte bank, and was then REFUSED BY THE COMPILER
+    for exceeding the 8,000-byte per-map budget. The largest legal map of full
+    height is 60x128, at 7,959.
+    """
     w, h = int(width), int(height)
     from . import capacity
     encoded = capacity.hypothetical(w, h, transitions=0, npcs=0)["total"]
     vw = limits["viewport_metatiles_x"]
     vh = limits["viewport_metatiles_y"]
+    w_max = int(limits.get("max_map_width_metatiles", 255))
+    h_max = int(limits.get("max_map_height_metatiles", 128))
+    per_map = int(limits.get("max_map_encoded_bytes", bank_bytes))
     problems = []
     if w < vw or h < vh:
         problems.append(
             f"{w}x{h} is smaller than one screen ({vw}x{vh}); the engine draws "
             f"a whole screen at once, so a map this small cannot be shown")
-    if w > limits.get("max_map_width_metatiles", 255):
-        problems.append(f"{w} is wider than the engine's maximum of "
-                        f"{limits['max_map_width_metatiles']}")
-    if h > 128:
-        problems.append(f"{h} is taller than the engine's maximum of 128")
+    if w > w_max:
+        problems.append(f"{w} is wider than the engine's maximum of {w_max}")
+    if h > h_max:
+        problems.append(f"{h} is taller than the engine's maximum of {h_max}")
+    if encoded > per_map:
+        problems.append(
+            f"one map may not exceed {per_map} bytes and this one encodes to "
+            f"{encoded}; the engine's per-map limit is separate from the "
+            f"{bank_bytes}-byte bank, so a map can fit the cartridge and still "
+            f"be refused on its own")
     free = bank_bytes - existing_bytes
     if encoded + 2 > free:
         problems.append(
             f"it needs {encoded + 2} bytes of map storage and only {free} are "
             f"free in the bank")
     return {"bytes": encoded, "plus_table": 2, "free_before": free,
-            "free_after": free - encoded - 2, "problems": problems,
-            "ok": not problems}
+            "free_after": free - encoded - 2,
+            "per_map_budget": per_map, "width_max": w_max, "height_max": h_max,
+            "problems": problems, "ok": not problems}

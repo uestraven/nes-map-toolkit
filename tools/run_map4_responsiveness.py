@@ -51,7 +51,8 @@ sys.path.insert(0, str(HERE))
 
 import browser                                              # noqa: E402
 from browser import down, move, pause, up                   # noqa: E402
-from nesmap import (capacity, compiler, engineio, export)   # noqa: E402
+from nesmap import (capacity, compiler, engineio, export,    # noqa: E402
+                    project as project_mod)
 from nesmap.studio import server as server_mod              # noqa: E402
 
 OUT = ROOT / "evidence" / "map4-responsiveness"
@@ -68,32 +69,46 @@ def heading(text):
     print(f"\n=== {text} " + "=" * max(0, 62 - len(text)))
 
 
-def biggest_that_fits(limits, bank, *, by):
-    """The widest or tallest single map that fits the RESMAP bank.
+def legal(limits, bank, w, h):
+    """Is a LONE map of this size legal? EVERY applicable constraint.
 
-    COMPUTED FROM THE ENGINE'S OWN NUMBERS. `capacity.hypothetical` is the
-    same arithmetic the capacity panel and the compiler use, so this cannot
-    drift from them; the +2 is the map table's two bytes for the one map.
+    There are five and the first version of this tool checked two, which is
+    how it proposed 61x128. They are, all of them from the engine's own
+    configuration and none of them written in here:
+
+      * `max_map_width_metatiles`
+      * `max_map_height_metatiles`           -- was the literal 128
+      * `max_map_encoded_bytes`, PER MAP     -- was not checked at all
+      * the aggregate bank, map-table entries included
+      * and at least one screen, or the engine cannot show it
+
+    `project.size_guidance` is the function that answers this for a real
+    project with other maps already in it; this one is the same question for a
+    map that would be alone, and it calls that function so the two cannot
+    drift. `existing_bytes=0` is what "alone" means.
+    """
+    g = project_mod.size_guidance(w, h, limits, bank, existing_bytes=0)
+    return g["ok"], g
+
+
+def biggest_that_fits(limits, bank, *, by):
+    """The widest, or tallest, LEGAL lone map -- and the biggest such.
+
+    `by="width"` takes the greatest legal width, then the greatest legal height
+    at that width; `by="height"` the other way round. Searched downward from
+    the configured maximum rather than computed in closed form, because the
+    constraint set is the engine's and may grow another term.
     """
     w_max = int(limits.get("max_map_width_metatiles", 255))
-    h_max = 128
-    best = None
-    fixed = h_max if by == "width" else w_max
-    for n in range(1, (w_max if by == "width" else h_max) + 1):
-        w, h = (n, fixed) if by == "width" else (fixed, n)
-        # Shrink the other dimension until it fits, keeping the named one at
-        # its maximum for as long as the bank allows.
-        for other in range(fixed, 0, -1):
-            w, h = (n, other) if by == "width" else (other, n)
-            if capacity.hypothetical(w, h)["total"] + 2 <= bank:
-                break
-        else:
-            continue
-        if capacity.hypothetical(w, h)["total"] + 2 <= bank:
-            if best is None or (w if by == "width" else h) >= (
-                    best[0] if by == "width" else best[1]):
-                best = (w, h)
-    return best
+    h_max = int(limits.get("max_map_height_metatiles", 128))
+    first_max, second_max = (w_max, h_max) if by == "width" else (h_max, w_max)
+    for first in range(first_max, 0, -1):
+        for second in range(second_max, 0, -1):
+            w, h = (first, second) if by == "width" else (second, first)
+            ok, _ = legal(limits, bank, w, h)
+            if ok:
+                return (w, h)
+    return None
 
 
 def lone_map_project(source, out, name, width, height, terrain="grass"):
@@ -110,19 +125,14 @@ def lone_map_project(source, out, name, width, height, terrain="grass"):
     for existing in (out / "maps").glob("*.json"):
         existing.unlink()
     ts = engineio.load_tileset(engineio.resource_root_tileset(out))
-    record = {
-        "id": 0,
-        "name": name,
-        "tileset": ts.get("name"),
-        "width": int(width),
-        "height": int(height),
-        "legend": {".": terrain},
-        "rows": ["".join("." for _ in range(width)) for _ in range(height)],
-        "spawn": [1, 1],
-        "init_view": [0, 0],
-        "transitions": [],
-        "npcs": [],
-    }
+    # THE SAME FUNCTION STUDIO USES. A hand-rolled record here was missing the
+    # `palette` field, which the validator requires -- and because it was
+    # hand-rolled it hid the same omission in `project.new_map`, so every map
+    # Studio created was unexportable and this tool could not have noticed.
+    fill = next(mt for mt in ts["metatiles"] if mt["name"] == terrain)
+    record = project_mod.new_map(
+        name, width, height, terrain, tileset_name=ts.get("name"), map_id=0,
+        palette=int(fill.get("palette", 0)))
     engineio.save_map(record, out / "maps" / f"{name}.json")
     return out
 
@@ -355,6 +365,10 @@ def main() -> int:
 
     wide = biggest_that_fits(limits, bank, by="width")
     tall = biggest_that_fits(limits, bank, by="height")
+    #: Sizes retained from the earlier, uncorrected run as stress evidence.
+    #: 61x128 is what the two-constraint version of `biggest_that_fits`
+    #: proposed; it exceeds the per-map budget and is not a legal map.
+    stress = [(61, 128)]
     want = capacity.hypothetical(255, 128)["total"]
     print("NES Map Toolkit Studio -- responsiveness, measured")
     print(f"  engine   {engine.root} @ {engine.describe}")
@@ -365,26 +379,48 @@ def main() -> int:
           f"{capacity.hypothetical(*wide)['total']} bytes")
     print(f"  tallest  {tall[0]}x{tall[1]} = "
           f"{capacity.hypothetical(*tall)['total']} bytes")
+    print(f"  per-map  {limits.get('max_map_encoded_bytes')} bytes, SEPARATE "
+          f"from the bank -- a map can fit the cartridge and still be refused")
+    for sw, sh in stress:
+        print(f"  stress   {sw}x{sh} = {capacity.hypothetical(sw, sh)['total']}"
+              f" bytes, NOT a legal map; measured as evidence only")
     print(f"  budgets  instant <= {INSTANT:.0f} ms, "
           f"acceptable <= {ACCEPTABLE:.0f} ms, defect > {DEFECT:.0f} ms")
     print(f"  repeats  {REPEATS} per measurement")
 
     projects = [
-        ("the fixture, 32x24", here(a.source), 32, 24, "watermill_i"),
-        (f"the widest map that fits, {wide[0]}x{wide[1]}",
+        ("the fixture, 32x24", here(a.source), 32, 24, "watermill_i", True),
+        (f"the widest LEGAL map, {wide[0]}x{wide[1]}",
          lone_map_project(here(a.source), work / "wide", "wide_plain", *wide),
-         wide[0], wide[1], "wide_plain"),
-        (f"the tallest map that fits, {tall[0]}x{tall[1]}",
+         wide[0], wide[1], "wide_plain", True),
+        (f"the tallest LEGAL map, {tall[0]}x{tall[1]}",
          lone_map_project(here(a.source), work / "tall", "tall_plain", *tall),
-         tall[0], tall[1], "tall_plain"),
+         tall[0], tall[1], "tall_plain", True),
     ]
+    # RETAINED AS STRESS EVIDENCE, clearly labelled. These sizes are NOT legal
+    # maps -- the first exceeds the per-map budget and is what the uncorrected
+    # tool wrongly proposed as the tallest that fits. Measuring them is still
+    # worth doing: it says how much headroom there is past the legal maximum.
+    # They are excluded from the pass/fail verdict and from compiler
+    # validation, because the compiler would -- correctly -- refuse them.
+    for sw, sh in stress:
+        projects.append((
+            f"STRESS, not a legal map: {sw}x{sh}",
+            lone_map_project(here(a.source), work / f"stress-{sw}x{sh}",
+                             "stress_plain", sw, sh),
+            sw, sh, "stress_plain", False))
 
     report = {"engine": engine.as_dict(), "bank_bytes": bank,
               "budgets_ms": {"instant": INSTANT, "acceptable": ACCEPTABLE,
                              "defect": DEFECT},
               "repeats": REPEATS,
+              "limits": dict(limits),
+              "per_map_budget": limits.get("max_map_encoded_bytes"),
+              "widest_legal": list(wide), "tallest_legal": list(tall),
+              "stress_sizes": [list(s) for s in stress],
               "map_255x128_encoded_bytes": want,
-              "map_255x128_possible": want + 2 <= bank,
+              "map_255x128_possible": bool(
+                  project_mod.size_guidance(255, 128, limits, bank)["ok"]),
               "projects": []}
     rc = 0
 
@@ -392,7 +428,7 @@ def main() -> int:
     b.start()
     try:
         print(f"  browser  {b.script('navigator.userAgent')}")
-        for label, source, w, h, first in projects:
+        for label, source, w, h, first, is_legal in projects:
             heading(label)
             project = work / f"p-{w}x{h}"
             if source != here(a.source) and source.exists():
@@ -409,6 +445,32 @@ def main() -> int:
             # anything; provisioning is a one-off setup act, not a gesture.
             studio.session.apply_provision()
             studio.session.open_map(first)
+
+            # EVERY FIXTURE IS PUT THROUGH THE ACTUAL COMPILER FIRST. A
+            # responsiveness figure measured on a map the engine would refuse
+            # is a figure about nothing -- and the previous version of this
+            # tool measured a 61x128 map, which the compiler rejects for
+            # exceeding the per-map budget. An export has to pass before a
+            # single stopwatch starts.
+            encoded = capacity.hypothetical(w, h)["total"]
+            if is_legal:
+                gate = studio.session.export_playable()
+                if not gate.get("ok"):
+                    print(f"  FIXTURE REFUSED by {gate.get('by')}: "
+                          f"{'; '.join(gate.get('errors') or [])[:300]}",
+                          file=sys.stderr)
+                    rc = 1
+                    srv.shutdown()
+                    srv.server_close()
+                    continue
+                print(f"  compiler validation: every gate passed "
+                      f"({w}x{h}, {encoded} bytes)")
+            else:
+                _ok, g = legal(limits, bank, w, h)
+                print(f"  NOT A LEGAL MAP ({encoded} bytes): "
+                      f"{'; '.join(g['problems'])}")
+                print("  measured anyway, as stress evidence; excluded from "
+                      "the verdict")
             thread = threading.Thread(target=srv.serve_forever, daemon=True)
             thread.start()
             try:
@@ -417,10 +479,13 @@ def main() -> int:
                 srv.shutdown()
                 srv.server_close()
             report["projects"].append({"label": label, "width": w,
-                                       "height": h, "rows": rows})
-            for r in rows:
-                if r["verdict"] == "DEFECT":
-                    rc = 1
+                                       "height": h, "legal": is_legal,
+                                       "encoded_bytes": encoded,
+                                       "rows": rows})
+            if is_legal:
+                for r in rows:
+                    if r["verdict"] == "DEFECT":
+                        rc = 1
     finally:
         b.stop()
 
@@ -429,13 +494,31 @@ def main() -> int:
     lines = ["# Studio responsiveness, measured", "",
              f"Engine `{engine.describe}`, bank {bank} bytes, "
              f"{REPEATS} repeats per figure, every clock inside the page.", "",
-             f"A 255x128 map encodes to **{want} bytes** against an "
-             f"{bank}-byte bank, so it cannot exist; the widest and tallest "
-             f"maps that CAN are measured instead.", "",
+             f"**Five constraints decide whether a map is legal**, all from "
+             f"the engine's configuration: the one-screen minimum, "
+             f"`max_map_width_metatiles` ({limits.get('max_map_width_metatiles')}), "
+             f"`max_map_height_metatiles` ({limits.get('max_map_height_metatiles')}), "
+             f"the **per-map** budget `max_map_encoded_bytes` "
+             f"({limits.get('max_map_encoded_bytes')}), and the aggregate "
+             f"bank ({bank}) including map-table entries. The per-map budget "
+             f"is separate from the bank, so a map can fit the cartridge and "
+             f"still be refused on its own.", "",
+             f"A 255x128 map encodes to **{want} bytes** and cannot exist. "
+             f"The widest and tallest LEGAL maps are "
+             f"**{wide[0]}x{wide[1]}** ({capacity.hypothetical(*wide)['total']}"
+             f" bytes) and **{tall[0]}x{tall[1]}** "
+             f"({capacity.hypothetical(*tall)['total']} bytes); each was put "
+             f"through the actual compiler before a stopwatch started.", "",
              "Budgets: instant <= 100 ms, acceptable <= 250 ms, "
              "defect > 1000 ms.", ""]
     for p in report["projects"]:
         lines += [f"## {p['label']}", "",
+                  (f"{p['encoded_bytes']} encoded bytes. "
+                   + ("Compiler validation passed before measuring."
+                      if p.get("legal") else
+                      "**NOT A LEGAL MAP** — retained as stress evidence "
+                      "only, excluded from the verdict and from compiler "
+                      "validation.")), "",
                   "| | p50 ms | p95 ms | max ms | verdict | |",
                   "|---|---:|---:|---:|---|---|"]
         for r in p["rows"]:

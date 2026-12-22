@@ -23,7 +23,9 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import samples                                                # noqa: E402
 from nesmap import compiler, export, session as session_mod   # noqa: E402
 
 STAMP = ".nesmap-map4-sample.json"
@@ -59,16 +61,11 @@ def main() -> int:
               file=sys.stderr)
         return 2
 
-    stamp_path = out / STAMP
-    if out.exists() and stamp_path.is_file() and not a.force:
-        was = json.loads(stamp_path.read_text()).get("files") or {}
-        if fingerprint(out) != was:
-            print(f"error: {out} has been edited since it was made.\n\n"
-                  f"  That is the point of a sample, so it is not thrown away "
-                  f"by accident.\n  Pass --force to reset it.", file=sys.stderr)
-            return 3
-    if out.exists():
-        shutil.rmtree(out)
+    # ONE GUARD, SHARED. Absent, unreadable or incomplete metadata all mean
+    # PROTECTED -- see tools/samples.py for the hole this closed.
+    rc = samples.guard(out, STAMP, fingerprint, a.force, what="review sample")
+    if rc:
+        return rc
 
     export.materialize(here(a.source), out)
     links = [p for p in out.rglob("*") if p.is_symlink()]
@@ -92,15 +89,6 @@ def main() -> int:
     if not res["ok"]:
         print(f"error: the sample would not save: {res}", file=sys.stderr)
         return 5
-
-    stamp_path.write_text(json.dumps({
-        "source": str(a.source),
-        "engine": engine.as_dict(),
-        "rules": str(a.rules),
-        "buildings": str(a.buildings),
-        "provisioned": added["names"],
-        "files": fingerprint(out),
-    }, indent=1) + "\n")
 
     (out / "README-MAP4-SAMPLE.md").write_text(
         f"# Watermill — MAP-4 review sample\n\n"
@@ -126,6 +114,20 @@ def main() -> int:
         f"There is no symlink anywhere in this copy, so no save it performs "
         f"can reach\nthe engine checkout, the source fixtures or any other "
         f"project.\n")
+
+    # THE STAMP IS WRITTEN LAST, after every file it describes. It used to be
+    # written before the README, so the README was never in its file list and
+    # every later run reported the sample as "edited" -- which is why the only
+    # way anyone ever regenerated it was --force, and why the guard that was
+    # supposed to protect it had never once been exercised in anger.
+    (out / STAMP).write_text(json.dumps({
+        "source": str(a.source),
+        "engine": engine.as_dict(),
+        "rules": str(a.rules),
+        "buildings": str(a.buildings),
+        "provisioned": added["names"],
+        "files": fingerprint(out),
+    }, indent=1) + "\n")
 
     print(f"\nready: {out}")
     print(f"  map tiles  {before['metatiles']['used']} -> "

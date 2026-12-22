@@ -1,0 +1,47 @@
+safeguarding 2 review project(s): watermill-map4, watermill-review
+
+==========================================================================
+link the fixture against this engine checkout
+  $ /home/linuxbrew/.linuxbrew/opt/python@3.15/bin/python3.15 tools/link_fixture.py --engine /local/home/paulcoh/workplace/nes-map-toolkit/build/engine-does-not-exist
+  ! error: /local/home/paulcoh/workplace/nes-map-toolkit/build/engine-does-not-exist/assets/world is not a directory
+  -> exit 2 in 0.0s
+
+==========================================================================
+regenerate the disposable fixture
+  $ /home/linuxbrew/.linuxbrew/opt/python@3.15/bin/python3.15 -I tools/make_watermill_fixture.py --out fixtures/watermill
+  wrote fixtures/watermill/maps/watermill_i.json  (32x24, id 0)
+  wrote fixtures/watermill/maps/watermill_ii.json  (32x24, id 1)
+  wrote fixtures/watermill/maps/watermill_iii.json  (32x24, id 2)
+  wrote fixtures/watermill/maps/mill_interior.json  (16x15, id 3)
+  -> exit 0 in 0.0s
+
+==========================================================================
+step 1: inventory the engine, the limits and the ledger
+  $ /home/linuxbrew/.linuxbrew/opt/python@3.15/bin/python3.15 -m nesmap.cli --engine /local/home/paulcoh/workplace/nes-map-toolkit/build/engine-does-not-exist inventory --root /local/home/paulcoh/workplace/nes-map-toolkit/build/engine-does-not-exist/assets/world
+  ! error: /local/home/paulcoh/workplace/nes-map-toolkit/build/engine-does-not-exist: no tools/gen_world_assets.py
+  -> exit 1 in 0.1s
+
+==========================================================================
+step 1: the fixture's own inventory
+  $ /home/linuxbrew/.linuxbrew/opt/python@3.15/bin/python3.15 -m nesmap.cli --engine /local/home/paulcoh/workplace/nes-map-toolkit/build/engine-does-not-exist inventory --root fixtures/watermill
+  ! error: /local/home/paulcoh/workplace/nes-map-toolkit/build/engine-does-not-exist: no tools/gen_world_assets.py
+  -> exit 1 in 0.1s
+
+==========================================================================
+the suite ABORTED: FileNotFoundError: [Errno 2] No such file or directory: '/local/home/paulcoh/workplace/nes-map-toolkit/build/engine-does-not-exist/assets/world'
+
+==========================================================================
+review projects: unchanged?
+  ok    watermill-map4: 21 file(s) byte-identical
+  ok    watermill-review: 21 file(s) byte-identical
+
+==========================================================================
+summary
+  FAIL     0.0s  link the fixture against this engine checkout
+  ok       0.0s  regenerate the disposable fixture
+  FAIL     0.1s  step 1: inventory the engine, the limits and the ledger
+  FAIL     0.1s  step 1: the fixture's own inventory
+  FAIL     0.0s  the suite aborted: FileNotFoundError: [Errno 2] No such file or directory: '/local/home/paulcoh/workplace/nes-map-toolkit/build/engine-does-not-exist/assets/world'
+  ok       0.0s  review projects left byte-identical
+
+2 of 6 steps passed

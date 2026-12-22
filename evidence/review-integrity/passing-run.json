@@ -1,0 +1,16 @@
+{
+  "qualification_result": "PASS",
+  "failed_steps": [],
+  "before": {
+    "watermill-map4": 21,
+    "watermill-review": 21
+  },
+  "after": {
+    "watermill-map4": 21,
+    "watermill-review": 21
+  },
+  "problems": [],
+  "result": "IDENTICAL",
+  "qualify_root": "build/qualify",
+  "note": "Every file under review/, the editor's own project save and stamps included, hashed before the first qualification step and after the last one -- on a failing run as well as a passing one."
+}

@@ -168,6 +168,18 @@ def tree_hashes(root, skip=(JOURNAL_DIR, EDITOR_DIR)) -> dict:
         if any(part in skip for part in rel_dir.parts):
             continue
         for name in sorted(filenames):
+            # SKIP MATCHES FILES TOO, not only directories. It used to filter
+            # `dirnames` and the directory parts of the path and nothing else,
+            # so a caller passing a FILE name -- which both sample generators
+            # do, to exclude their own metadata stamp from the fingerprint
+            # they write into it -- was silently not skipping anything. The
+            # stamp was therefore absent from the list it recorded and present
+            # in every later comparison, so every generated sample reported
+            # itself as "edited" from the moment it was made, and the guard
+            # that was meant to protect authored work had never once been
+            # exercised on a sample that really was untouched.
+            if name in skip:
+                continue
             item = pathlib.Path(dirpath) / name
             rel = rel_dir / name if str(rel_dir) != "." else pathlib.Path(name)
             try:

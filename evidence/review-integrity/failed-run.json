@@ -1,0 +1,21 @@
+{
+  "qualification_result": "FAIL",
+  "failed_steps": [
+    "link the fixture against this engine checkout",
+    "step 1: inventory the engine, the limits and the ledger",
+    "step 1: the fixture's own inventory",
+    "the suite aborted: FileNotFoundError: [Errno 2] No such file or directory: '/local/home/paulcoh/workplace/nes-map-toolkit/build/engine-does-not-exist/assets/world'"
+  ],
+  "before": {
+    "watermill-map4": 21,
+    "watermill-review": 21
+  },
+  "after": {
+    "watermill-map4": 21,
+    "watermill-review": 21
+  },
+  "problems": [],
+  "result": "IDENTICAL",
+  "qualify_root": "build/qualify",
+  "note": "Every file under review/, the editor's own project save and stamps included, hashed before the first qualification step and after the last one -- on a failing run as well as a passing one."
+}

@@ -27,7 +27,9 @@ import shutil
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import samples                                                 # noqa: E402
 from nesmap import art, compiler, engineio, export, shared, validate
 
 STAMP = ".nesmap-review-copy.json"
@@ -66,22 +68,12 @@ def main() -> int:
         return 2
 
     # ---- do not clobber the Executive's own work ------------------------
-    stamp_path = out / STAMP
-    if out.exists() and stamp_path.is_file() and not a.force:
-        stamp = json.loads(stamp_path.read_text())
-        now = fingerprint(out)
-        edited = sorted(k for k in now if stamp["files"].get(k) != now[k])
-        if edited:
-            print(f"{out} already exists and has been EDITED:")
-            for k in edited[:10]:
-                print(f"  {k}")
-            print("\nNothing was changed. Pass --force to replace it, or move "
-                  "it aside first.")
-            return 1
-        print(f"{out} already exists and is unedited; refreshing it.")
-
-    if out.exists():
-        shutil.rmtree(out)
+    # ONE GUARD, SHARED with the MAP-4 sample generator. Absent, unreadable or
+    # incomplete metadata all mean PROTECTED; see tools/samples.py for the hole
+    # that closed.
+    rc = samples.guard(out, STAMP, fingerprint, a.force, what="review copy")
+    if rc:
+        return rc
     out.parent.mkdir(parents=True, exist_ok=True)
 
     # ---- MATERIALIZE: no symlink survives into the review copy -----------
@@ -146,7 +138,9 @@ def main() -> int:
         f"overwrite this folder once you have edited it. Pass `--force` if you "
         f"really mean to throw your edits away.\n")
 
-    stamp_path.write_text(json.dumps(
+    # WRITTEN LAST, after every file it describes -- see the same note in
+    # tools/make_map4_sample.py.
+    (out / STAMP).write_text(json.dumps(
         {"source": str(source), "engine": engine.as_dict(),
          "files": fingerprint(out)}, indent=1) + "\n")
     print(f"\nready: {out}")

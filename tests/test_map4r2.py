@@ -646,8 +646,13 @@ def new_map_size_guidance_names_the_real_limits(ctx):
         ok("one screen" in small["problems"][0], small["problems"][0])
         huge = project_mod.size_guidance(255, 128, s.limits, s.bank_bytes, 0)
         eq(huge["ok"], False, "and so is one that will not fit the bank")
-        ok("map storage" in huge["problems"][0]
-           or "free in the bank" in huge["problems"][0], huge["problems"])
+        # BOTH reasons, in the order the limits apply: the per-map budget
+        # first, the bank second. This used to assert on `problems[0]` alone
+        # and would have passed while the per-map limit went unchecked -- see
+        # tests/test_preserve.py, where MAP-4-HQ-001 is settled in full.
+        joined = " | ".join(huge["problems"])
+        ok("one map may not exceed" in joined, joined)
+        ok("free in the bank" in joined, joined)
 
 
 @test

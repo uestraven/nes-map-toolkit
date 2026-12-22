@@ -1846,11 +1846,18 @@ class Session:
                 f"{terrain!r} is not a metatile in {self.tileset['name']!r}. "
                 f"This project has: {', '.join(sorted(names))}")
 
+        # THE MAP'S PALETTE COMES FROM ITS FILL TERRAIN, not from a default.
+        # It is a required field and omitting it made every new map
+        # unexportable -- saveable, because a project save has no gates, and
+        # then refused by the validator the first time anyone pressed Export.
+        fill = next(mt for mt in self.tileset["metatiles"]
+                    if mt["name"] == terrain)
         record = project_mod.new_map(
             name, width, height, terrain,
             tileset_name=self.tileset.get("name"),
             map_id=project_mod.next_map_id(self.maps),
-            period=period, place=place)
+            period=period, place=place,
+            palette=int(fill.get("palette", 0)))
         path = pathlib.Path(self.read_from) / "maps" / f"{slug}.json"
         record["_source_path"] = str(path)
         self.maps.append(record)
